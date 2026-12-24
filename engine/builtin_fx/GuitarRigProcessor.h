@@ -359,6 +359,8 @@ public:
 
     bool isReady() const noexcept {return ready_&&core_.isReady();}
     void sealForRealtime() noexcept override {published_=true;}
+    // Both durable banks and the accepted watermark belong to CONTROL.
+    bool supportsLiveStateSnapshot() const noexcept override {return true;}
     bool stateSnapshotQuiescent() const noexcept override {
         // CONTROL only: closed editors cannot strand accepted completions.
         const_cast<GuitarRigProcessor*>(this)->serviceCompletions();
@@ -380,7 +382,7 @@ public:
     }
 
     void getStateInformation(juce::MemoryBlock& destination) override {
-        serviceCompletions(); // CONTROL only; host holds FX snapshot gate.
+        serviceCompletions(); // CONTROL only; no access to live GuitarRigCore.
         // GRX1 v4: magic, storage version, active bank, ID watermark, then two bounded
         // program blocks. Stable field-by-field schema, not struct memcpy.
         // Legacy v1 single-tone snapshots are accepted below.

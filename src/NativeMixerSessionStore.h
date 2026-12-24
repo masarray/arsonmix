@@ -226,8 +226,16 @@ public:
         const auto payload=juce::JSON::toString(root,false);
         const auto bytes=payload.getNumBytesAsUTF8();
         const auto expected=juce::SHA256(payload.toRawUTF8(),bytes);
-        if(!staging.getFile().replaceWithData(payload.toRawUTF8(),bytes))
+        // TemporaryFile is already a fresh, private sibling. replaceWithData
+        // would allocate another nested TemporaryFile (and a longer path);
+        // direct write avoids the second replacement and Windows path limit.
+        auto output=staging.getFile().createOutputStream();
+        if(!output||!output->openedOk()||!output->write(payload.toRawUTF8(),bytes))
             return "Could not write mixer file; previous file preserved";
+        output->flush();
+        if(output->getStatus().failed())
+            return "Could not flush mixer file; previous file preserved";
+        output.reset(); // close before checksum and final atomic overwrite
         if(staging.getFile().getSize()!=static_cast<juce::int64>(bytes) ||
            juce::SHA256(staging.getFile())!=expected)
             return "Mixer file verification failed; previous file preserved";
@@ -342,7 +350,8 @@ public:
     };
 
     // IO worker only. Export to the exact user-selected file; never advance
-    // durable HEAD. A controls-only fallback must not replace an existing file.
+    // durable HEAD. A recovery snapshot using cached or omitted FX state
+    // is not a current complete Save and must never replace an existing file.
     juce::String exportLiveSnapshot(const juce::File& file,MixerSessionDocument draft,
                                     LivePortableResult& result) const {
         result={};
@@ -351,6 +360,11 @@ public:
         std::vector<armix::shows::BinaryState> states;
         const auto count=draft.inserts.size();
         if(count){
+            // Exact rack identity does NOT prove that its current parameters
+            // equal the previously verified FX blob. This path was entered
+            // because a fresh complete capture could not be obtained.
+            if(file.exists())
+                return "FX settings not ready to save. Previous mixer preserved; retry Save or choose a new name for a recovery copy.";
             const auto head=root_.getChildFile("HEAD");
             const auto generation=readPointer(head);
             MixerSessionDocument verified;
@@ -364,8 +378,6 @@ public:
                 draft=std::move(candidate);
                 result.usedVerifiedFx=true;
             }else{
-                if(file.exists())
-                    return "Previous mixer preserved: current FX settings are unavailable. Save to a new file for controls only.";
                 // Do not reindex a half-matched rack (MIDI/shortcuts are
                 // slot-sensitive). An empty rack in the recovery copy can
                 // open normally; the running rack is untouched.

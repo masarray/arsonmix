@@ -3633,6 +3633,117 @@ static void verifyLiveInsertWithSecondaryMainTap(){
     std::cout<<"LIVE_RACK_ARCHIVE_RESTORE_PCM_PASS\n";
     std::cout<<"LIVE_INSERT_SECONDARY_MAIN_TAP_PASS\n";
 }
+// Focused actual session test can execute independently of historical
+// broad routing/GUI fixtures. It exercises installed ChannelId owners,
+// real callback PCM, current accepted FX bytes and atomic disk replacement.
+static void verifyLiveSameNameMixerSave(){
+    FixtureDevice device(true);device.outputMask.clear();device.outputMask.setRange(0,2,true);
+    auto storage=std::make_unique<LiveDryRoutingLab>();
+    auto& mixer=*storage;mixer.prepareDevice(&device);
+    armix::device::JuceActivePortSnapshot pins;
+    armix::device::JuceActivePortSnapshot::Fault fault{};
+    assert(armix::device::JuceActivePortSnapshot::capture(&device,mixer.epoch(),pins,fault));
+    auto doc=makeSession();
+    doc.binding={"ASIO","Verified ASIO","Verified ASIO","3","3",48000.,480,
+        device.getInputChannelNames(),device.getOutputChannelNames()};
+    doc.request.maxFrames=480;doc.rackBypassed.clear();
+    juce::AudioPluginFormatManager formats;
+    std::shared_ptr<DynamicChannelFxLeaseBank> bank;
+    assert(NativeMixerSessionFxRestore::prepare(doc,{},formats,48000.,480,pins.epoch,
+        mixer.nativeGraphRevisionForRestore(),bank).isEmpty());
+    assert(mixer.restoreNativeMixerSession(doc,std::move(bank),pins,true).isEmpty());
+    std::array<float,480> inL{},inR{},outL{},outR{};
+    inL.fill(.1f);inR.fill(.1f);
+    const float* in[]={inL.data(),inR.data()};float* out[]={outL.data(),outR.data()};
+    auto render=[&] {
+        std::array<float*,2> splitTap{};
+        std::array<int,2> mainPair{};
+        const auto lease=mixer.captureNativeOutputLease();
+        assert(mixer.process(in,2,out,2,480,1.f,false,nullptr,nullptr,false,
+             &mainPair,nullptr,false,{},false,&lease,false,&splitTap));
+        for(int i=0;i<480;++i)assert(std::isfinite(outL[i])&&std::isfinite(outR[i]));
+        return outL.back();
+    };
+    render();assert(render()>.01f);
+    auto revisions=[&] {
+        const auto state=mixer.nativeBusStatus();std::uint64_t rev=0,roster=0;
+        assert(parseDecimal(state.getProperty("graphRevision",{}),rev));
+        assert(parseDecimal(state.getProperty("rosterRevision",{}),roster));
+        return std::array<std::uint64_t,2>{rev,roster};
+    };
+    auto add=[&](const char* id,ChannelId target,std::array<std::uint64_t,2> base) {
+        const auto* fx=armix::builtin_fx::findNativeBuiltInFx(id);assert(fx);
+        auto processor=fx->prepare(48000.,480,nullptr,0);assert(processor);
+        auto owner=std::make_shared<LiveChannelFxGraph::FxInstance>(std::move(processor),
+             fx->id,fx->name,LiveDryRoutingLab::Block::hardFrameLimit);
+        return mixer.attachNativeInsert(pins.epoch,base[0],base[1],target,
+             fx->id,std::move(owner),true,false);
+    };
+    const auto directory=juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getNonexistentChildFile("armix-live-save-","",false);
+    assert(directory.createDirectory().wasOk());
+    // Owner-facing regression: a performer saves, adds a previously
+    // unsupported FX during live audio, then overwrites that SAME file.
+    // Do not require a prior checkpoint for the new instance.
+    const auto project=directory.getChildFile("Karaoke.smix");
+    const auto saveLive=[&](MixerSessionDocument& file,std::vector<BinaryState>& blobs){
+        assert(mixer.captureNativeMixerSession(file,blobs,false,true,true).isEmpty());
+        file.id=doc.id;file.savedMs=doc.savedMs;file.binding=doc.binding;
+        return NativeMixerSessionStore::writeFile(project,file,blobs);
+    };
+    MixerSessionDocument initialSave;
+    std::vector<BinaryState> firstBlobs;
+    assert(saveLive(initialSave,firstBlobs).isEmpty());
+    const auto firstHash=juce::SHA256(project);
+    const auto freshDelay=add("armix.builtin.vocal-delay.v2",{1},revisions());
+    assert(freshDelay.accepted);
+    render();render();
+    const auto freshDeEzzer=add("armix.builtin.de-ezzer.v1",{1},revisions());
+    assert(freshDeEzzer.accepted);
+    render();render();assert(render()>.01f);
+    using DeEzzer=armix::builtin_fx::DeEzzerProcessor;
+    DeEzzer* edited=nullptr;
+    mixer.forEachNativeProcessor([&](ChannelId channel,juce::AudioProcessor* p){
+        if(channel.value==1)if(auto* candidate=dynamic_cast<DeEzzer*>(p))edited=candidate;
+    });
+    assert(edited);
+    auto changed=edited->readback().settings;
+    changed.amount=.41f;
+    const auto sequence=edited->queueNativeEditor(changed);
+    assert(sequence!=0);
+    render();
+    armix::builtin_fx::de_ezzer::Ack ack{};
+    assert(edited->pollAck(ack)&&ack.sequence==sequence&&ack.code==armix::builtin_fx::de_ezzer::AckCode::Applied);
+    MixerSessionDocument updated;
+    std::vector<BinaryState> updatedBlobs;
+    assert(saveLive(updated,updatedBlobs).isEmpty());
+    assert(juce::SHA256(project)!=firstHash);
+    assert(updated.inserts.size()==initialSave.inserts.size()+2);
+    MixerSessionDocument reopened;
+    std::vector<BinaryState> reopenedBlobs;
+    assert(NativeMixerSessionStore::readFile(project,reopened,reopenedBlobs).isEmpty());
+    assert(Codec::encode(reopened)==Codec::encode(updated));
+    assert(reopenedBlobs.size()==updatedBlobs.size());
+    for(const auto& blob:updatedBlobs)
+        assert(std::any_of(reopenedBlobs.begin(),reopenedBlobs.end(),[&](const auto& saved){
+            return saved.sha256==blob.sha256&&saved.bytes==blob.bytes;
+        }));
+    const auto insert=std::find_if(reopened.inserts.begin(),reopened.inserts.end(),[](const auto& row){
+        return row.channel.value==1&&row.catalogId==DeEzzer::catalogIdentity;
+    });
+    assert(insert!=reopened.inserts.end());
+    const auto blob=std::find_if(reopenedBlobs.begin(),reopenedBlobs.end(),[&](const auto& state){
+        return state.sha256==insert->sha256;
+    });
+    assert(blob!=reopenedBlobs.end());
+    std::unique_ptr<juce::AudioProcessor> restored;
+    assert(NativeMixerSessionFxRestore::prepareProcessor(*insert,&*blob,formats,48000.,480,restored).isEmpty());
+    auto* restoredDeEzzer=dynamic_cast<DeEzzer*>(restored.get());
+    assert(restoredDeEzzer&&std::abs(restoredDeEzzer->readback().settings.amount-.41f)<1.e-6f);
+    assert(render()>.01f);
+    std::cout<<"LIVE_SAME_FILE_SAVE_NEW_FX_REOPEN_PASS\n";
+    assert(directory.deleteRecursively());
+}
 static void checkCheckpointCadenceAndRecoveredMute() {
     SessionCheckpointCadence cadence;
     CheckpointStamp stamp;
@@ -3740,8 +3851,8 @@ static void checkLiveControlsCheckpoint() {
     assert(states.size()==1&&states[0].bytes==blob.bytes);
     assert(loaded.roster.find({1})->faderLinear==.32f);
 
-    // Save during playback uses the requested name and atomically replaces
-    // a selected file only if the capture can preserve its current rack.
+    // A fresh complete Save atomically replaces the selected filename.
+    // A recovery copy of cached FX must not overwrite an existing project.
     NativeMixerSessionStore::LivePortableResult portable;
     const auto exactFile=studio.getChildFile("Mixer custom name.SMiX");
     assert(store.exportLiveSnapshot(exactFile,live,portable).isEmpty());
@@ -3750,10 +3861,33 @@ static void checkLiveControlsCheckpoint() {
     assert(loaded.masterGain==.21f&&loaded.inserts.front().bypass&&states[0].bytes==blob.bytes);
     auto updatedLive=live;
     updatedLive.masterGain=.25f;
-    assert(store.exportLiveSnapshot(exactFile,updatedLive,portable).isEmpty());
-    assert(portable.usedVerifiedFx&&portable.omittedFx==0);
+    const auto oldFileHash=juce::SHA256(exactFile);
+    // Matching catalog/instance identity alone does not prove the bytes
+    // from an earlier checkpoint are the latest external plugin settings.
+    assert(store.exportLiveSnapshot(exactFile,updatedLive,portable).isNotEmpty());
+    assert(juce::SHA256(exactFile)==oldFileHash);
+    assert(!portable.usedVerifiedFx&&portable.omittedFx==0);
     assert(NativeMixerSessionStore::readFile(exactFile,loaded,states).isEmpty());
-    assert(loaded.masterGain==.25f&&states[0].bytes==blob.bytes);
+    assert(loaded.masterGain==.21f&&states[0].bytes==blob.bytes);
+    // Once a fresh verified state is available, ordinary same-name Save works.
+    auto fullUpdate=updatedLive;
+    auto updatedFxState=blob;
+    updatedFxState.bytes.append("new",3);
+    updatedFxState.sha256=juce::SHA256(updatedFxState.bytes).toHexString();
+    fullUpdate.inserts[0].sha256=updatedFxState.sha256;
+    assert(NativeMixerSessionStore::writeFile(exactFile,fullUpdate,{updatedFxState}).isEmpty());
+    assert(NativeMixerSessionStore::readFile(exactFile,loaded,states).isEmpty());
+    assert(loaded.masterGain==.25f&&states[0].bytes==updatedFxState.bytes);
+    // No-FX metadata is a complete snapshot, not a stale binary fallback.
+    auto noFxSnapshot=live;noFxSnapshot.inserts.clear();noFxSnapshot.rackBypassed.clear();
+    auto noFxRows=noFxSnapshot.roster.channels();noFxRows[0].insertCatalogIds.clear();
+    assert(noFxSnapshot.roster.restoreExact(noFxSnapshot.acceptedRevision,noFxRows));
+    const auto noFxFile=studio.getChildFile("No FX.smix");
+    assert(store.exportLiveSnapshot(noFxFile,noFxSnapshot,portable).isEmpty());
+    noFxSnapshot.masterGain=.45f;
+    assert(store.exportLiveSnapshot(noFxFile,noFxSnapshot,portable).isEmpty());
+    assert(NativeMixerSessionStore::readFile(noFxFile,loaded,states).isEmpty());
+    assert(loaded.masterGain==.45f&&states.empty());
     assert(!studio.getChildFile("Mixer custom name - live snapshot.smix").exists());
     // A clean recovery export keeps its own UUID, even if a slot identifier
     // happens to collide with the previous checkpoint. Never borrow old FX.
@@ -4377,7 +4511,12 @@ static void verifyLinkedLogicalScalar(){
     assert(std::abs(workspace.document().roster.find({2})->faderLinear-std::pow(10.,-18./20.))<1.e-6);
 }
 
-int main(){
+int main(int argc,char** argv){
+    if(argc==2&&std::string_view(argv[1])=="--live-save-regression"){
+        checkLiveControlsCheckpoint();
+        verifyLiveSameNameMixerSave();
+        return 0;
+    }
     verifyLinkedLogicalScalar();
     verifyAuditedFallbackCheckpoint();
     checkAuxLimiterSessionRoundTrip();
@@ -4821,12 +4960,19 @@ int main(){
     assert(!MixerDeviceBindingPolicy::isPhysicalAsioMicOne("Maono Line In 1"));
     assert(!MixerDeviceBindingPolicy::isPhysicalAsioMicOne("Maono Loopback Mic In 1"));
     assert(!MixerDeviceBindingPolicy::isPhysicalAsioMicOne("Maono VC Mic In 1"));
-    auto stoppedAtLaunch=maonoSaved;stoppedAtLaunch.resumeMain=false;
+    // Current policy performs an actual projected binding, rather than
+    // the removed standalone eligibility helper. Isolate each negative
+    // case by clearing fixture masterMute before testing.
+    auto projectable=legacyMaono;projectable.masterMute=false;
+    auto coldMain=projectable;
+    assert(MixerDeviceBindingPolicy::projectColdAsioMain(coldMain,liveMaono,8));
+    assert(coldMain.resumeMain==true);
+    auto stoppedAtLaunch=projectable;stoppedAtLaunch.resumeMain=false;
     assert(!MixerDeviceBindingPolicy::projectColdAsioMain(stoppedAtLaunch,liveMaono,8));
-    auto separateMon=legacyMaono;separateMon.outputs.monitorEnabled=true;
-    assert(!MixerDeviceBindingPolicy::eligibleColdAsioMainRecovery(separateMon));
-    auto alteredIdentity=legacyMaono;alteredIdentity.binding.capture="Different capture device";
-    assert(!MixerDeviceBindingPolicy::eligibleColdAsioMainRecovery(alteredIdentity));
+    auto separateMon=projectable;separateMon.outputs.monitorEnabled=true;
+    assert(!MixerDeviceBindingPolicy::projectColdAsioMain(separateMon,liveMaono,8));
+    auto alteredIdentity=projectable;alteredIdentity.binding.capture="Different capture device";
+    assert(!MixerDeviceBindingPolicy::projectColdAsioMain(alteredIdentity,liveMaono,8));
     auto strictStart=maonoSaved;
     const auto exactPair=MixerDeviceBindingPolicy::proposedOutputs(
         maonoSaved,liveMaono,8,BindingMode::exact);

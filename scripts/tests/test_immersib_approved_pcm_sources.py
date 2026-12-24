@@ -14,7 +14,7 @@ from verify_immersib_approved_pcm_sources import (  # noqa: E402
     REQUIRED_ROOTS, SCHEMA, APPROVED_SHA, APPROVED_FILE_COUNT, github_blob_hash, validate,
     APPROVED_ORIGINAL_BLOB, OPTIMIZED_BLOB, OPTIMIZED_PATH,
     OPTIMIZED_PROVENANCE_PATH, SONKU_CONTROL_PATH, SONKU_CONTROL_ORIGINAL, SONKU_CONTROL_VARIANT,
-    SONKU_FIELD_PINS, SONKU_FIELD_RECEIPT,
+    SONKU_FIELD_PINS, SONKU_FIELD_RECEIPT, SONKU_LIVE_SAVE_BLOB, sonku_field_blob,
 )
 
 
@@ -42,8 +42,28 @@ class ApprovedImmerSIBSourceLockTests(unittest.TestCase):
         self.assertNotEqual(OPTIMIZED_BLOB, APPROVED_ORIGINAL_BLOB)
         self.assertEqual(next(x["blob"] for x in self.manifest["files"]
                              if x["path"]==SONKU_CONTROL_PATH), SONKU_CONTROL_ORIGINAL)
-        self.assertEqual(github_blob_hash((ROOT/SONKU_CONTROL_PATH).read_bytes().replace(b"\r\n",b"\n")),
+        adapter=(ROOT/SONKU_CONTROL_PATH).read_bytes().replace(b"\r\n",b"\n")
+        self.assertEqual(github_blob_hash(adapter), SONKU_LIVE_SAVE_BLOB)
+        self.assertEqual(sonku_field_blob(SONKU_CONTROL_PATH, SONKU_LIVE_SAVE_BLOB),
                          SONKU_FIELD_PINS[SONKU_CONTROL_PATH][1])
+        # Removing exactly the three accepted-state persistence changes must
+        # reconstruct the previous P106 blob byte-for-byte, not merely PCM.
+        for new,old in (
+            (b"return trackControlEdit(queue_.push(Edit{requestId,canonical,holdOrbitPhase}));",
+             b"return queue_.push(Edit{requestId,canonical,holdOrbitPhase});"),
+            (b"if(!settleControlEdit(complete_.pop(done)))return false;",
+             b"if(!complete_.pop(done))return false;"),
+            (b"    // Serialize accepted CONTROL settings only. The outstanding edit count\n"
+             b"    // covers the queue-pop -> completion interval even during a live render.\n"
+             b"    bool supportsLiveStateSnapshot() const noexcept override {return true;}\n"
+             b"    bool stateSnapshotQuiescent() const noexcept override {\n"
+             b"        return controlEditsSettled()&&queue_.empty()&&complete_.empty()",
+             b"    bool stateSnapshotQuiescent() const noexcept override {\n"
+             b"        return queue_.empty()&&complete_.empty()"),
+        ):
+            self.assertEqual(adapter.count(new),1)
+            adapter=adapter.replace(new,old)
+        self.assertEqual(github_blob_hash(adapter),SONKU_FIELD_PINS[SONKU_CONTROL_PATH][1])
         self.assertTrue(REQUIRED_ROOTS.issubset(
             {item["path"] for item in self.manifest["files"]}
         ))
@@ -144,7 +164,7 @@ class ApprovedImmerSIBSourceLockTests(unittest.TestCase):
             resealed = copy.deepcopy(self.manifest)
             for entry in resealed["files"]:
                 if entry["path"] in SONKU_FIELD_PINS:
-                    entry["blob"] = SONKU_FIELD_PINS[entry["path"]][1]
+                    entry["blob"] = github_blob_hash((temp_root/entry["path"]).read_bytes().replace(b"\r\n",b"\n"))
             with self.assertRaisesRegex(ValueError, "HISTORICAL_PINSET_CHANGED"):
                 validate(temp_root, resealed)
 

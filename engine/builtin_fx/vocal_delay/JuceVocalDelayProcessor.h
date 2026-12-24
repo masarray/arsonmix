@@ -92,6 +92,8 @@ public:
             if(p.smartStage&&!p.bpmQuarter&&p.timeMs>=140.f)follow_.enable(true,p.timeMs);
         }
     }
+    // NativeSession::save serializes accepted CONTROL settings, not the delay line.
+    bool supportsLiveStateSnapshot() const noexcept override{return true;}
     bool stateSnapshotQuiescent() const noexcept override{return active_&&session_.quiescent()&&!singer_.pending()&&!singer_.fault();}
     Submit submit(const Edit& edit) noexcept{
         if(localMailbox_)return Submit::invalid;
