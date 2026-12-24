@@ -13,7 +13,7 @@ jobs:
       ${{ github.repository == 'masarray/arsonmix' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.head_ref == 'feature/arsonlink-r0-policy' &&
-          github.event.before == '6e998d1eb6fbbf5a287371a767d393789c4251f6' }}
+          github.event.before == 'dbd111f8aa84141df381fd6eae363771da65cca3' }}
     runs-on: windows-2022
     timeout-minutes: 75
     env:
@@ -30,12 +30,12 @@ jobs:
         shell: pwsh
         run: |
           if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_SOURCE_SHA) { throw 'NATIVE_MIXER_FIELD_HEAD_MISMATCH' }
-          $canonical = 'edf0c57185988ca44a573fb0459d590f5a23d2b7'
+          $canonical = '85427a90346dec76fdba3b5bab513d4cf438e83c'
           git merge-base --is-ancestor $canonical HEAD
           if ($LASTEXITCODE -ne 0) { throw 'COMBINED_CANONICAL_MAIN_ANCESTRY_MISSING' }
-          git diff --quiet $canonical HEAD -- assets/fx/enhancer-native/v2 cmake/NativeEnhancerArtwork.cmake engine/builtin_fx/EnhancerNativeEditor.h engine/builtin_fx/enhancer src/FxCaptionPowerControl.h tests/native_enhancer_editor_test.cpp src/native_mixer/NativeBrowserWorkspace.h
-          if ($LASTEXITCODE -ne 0) { throw 'COMBINED_ENHANCER_OR_BROWSER_ARTWORK_DRIFT' }
-          Write-Host 'COMBINED_CANONICAL_ENHANCER_BROWSER_SOURCE_MATCH'
+          git diff --quiet $canonical HEAD -- assets/fx/enhancer-native/v2 cmake/NativeEnhancerArtwork.cmake engine/builtin_fx/EnhancerNativeEditor.h engine/builtin_fx/enhancer src/FxCaptionPowerControl.h tests/native_enhancer_editor_test.cpp src/native_mixer/NativeBrowserWorkspace.h cmake/AntiValsNative.cmake .github/workflows/native-mixer-hardware.yml
+          if ($LASTEXITCODE -ne 0) { throw 'COMBINED_ENHANCER_BROWSER_OR_ANTIVALS_SOURCE_DRIFT' }
+          Write-Host 'COMBINED_CANONICAL_ENHANCER_BROWSER_ANTIVALS_SOURCE_MATCH'
           node scripts/check_console_puzzle.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p approved_native_gui_bundle_test.py -v
@@ -53,7 +53,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: masarray/antivals
-          ref: 27f5ecd8b96afe2d1ec87be534b312d0c9da3997
+          ref: 11cd0d1157533fb3b7226a7c35231380fcd9b11a
           path: av-source
           persist-credentials: false
       - name: Stage pinned AntiVals editor atlas
@@ -201,7 +201,7 @@ jobs:
           if ($manifest.sourceCommit -ne $env:EXPECTED_SOURCE_SHA) { throw 'FIELD_PREVIEW_SOURCE_SHA_MISMATCH' }
           if ($manifest.immersibAcousticProfile -cne 'P102_3_OWNER_APPROVED_REFERENCE') { throw 'NATIVE_FIELD_IMMERSIB_WRONG_PROFILE' }
           $avHead = (git -C av-source rev-parse HEAD).Trim()
-          if ($LASTEXITCODE -ne 0 -or $avHead -cne '27f5ecd8b96afe2d1ec87be534b312d0c9da3997') { throw 'FIELD_ANTIVALS_PIN_MISMATCH' }
+          if ($LASTEXITCODE -ne 0 -or $avHead -cne '11cd0d1157533fb3b7226a7c35231380fcd9b11a') { throw 'FIELD_ANTIVALS_PIN_MISMATCH' }
           $manifest | Add-Member -NotePropertyName antiValsSourceCommit -NotePropertyValue $avHead
           $manifest | Add-Member -NotePropertyName antiValsLicenseSha256 -NotePropertyValue (Get-FileHash av-source/LICENSE -Algorithm SHA256).Hash.ToLowerInvariant()
           $rcFlags=@()
@@ -272,9 +272,10 @@ jobs:
           $prefix = $env:ARSONLINK_OPENSSL_ROOT
           @{
             sourceCommit = $manifest.sourceCommit
-            canonicalMainCommit = 'edf0c57185988ca44a573fb0459d590f5a23d2b7'
+            canonicalMainCommit = '85427a90346dec76fdba3b5bab513d4cf438e83c'
             enhancerV2 = 'Exact canonical main assets/editor/DSP verified'
             browserMojibake = 'Exact canonical NativeBrowserWorkspace source retained'
+            antiValsSourceCommit = $manifest.antiValsSourceCommit
             executableSha256 = $manifest.exeSha256
             boringsslSourceCommit = '9ad24e37bd811266de61a78e96e79b115c74ce1a'
             windowsCrt = 'Static /MT; actual native TLS loopback passed before app build'
