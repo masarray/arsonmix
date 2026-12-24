@@ -62,12 +62,20 @@ inline std::vector<std::size_t> filterFxChoices(const std::vector<FxCatalogChoic
 }
 // Keep the anchor and arrow intact. Fit a tall scrollable picker on the side
 // with the most room; prefer below when it fits at full height.
-inline constexpr int fxPickerPreferredHeight=620, fxPickerCalloutBorder=15;
+inline constexpr int fxPickerPreferredWidth=320,fxPickerPreferredHeight=620,fxPickerCalloutBorder=15;
+// A non-empty center-point area lets JUCE choose the intended arrow side;
+// a box exactly as large as the fit area can lose that placement freedom.
+inline constexpr int fxPickerPlacementSlack=8;
+inline juce::Point<int> fxPickerContentSize(juce::Rectangle<int> fit){
+    constexpr int margin=2*fxPickerCalloutBorder+fxPickerPlacementSlack;
+    return {std::min(fxPickerPreferredWidth,std::max(1,fit.getWidth()-margin)),
+            std::min(fxPickerPreferredHeight,std::max(1,fit.getHeight()-margin))};
+}
 inline juce::Rectangle<int> fxPickerFitArea(juce::Rectangle<int> clip,juce::Rectangle<int> slot) {
     const auto safe=clip.reduced(5);
     const auto below=safe.withTop(juce::jlimit(safe.getY(),safe.getBottom(),slot.getBottom()-6));
     const auto above=safe.withBottom(juce::jlimit(safe.getY(),safe.getBottom(),slot.getY()+6));
-    if(below.getHeight()>=fxPickerPreferredHeight+2*fxPickerCalloutBorder)return below;
+    if(below.getHeight()>=fxPickerPreferredHeight+2*fxPickerCalloutBorder+fxPickerPlacementSlack)return below;
     if(below.getHeight()>=185&&below.getHeight()>=above.getHeight())return below;
     if(above.getHeight()>=185)return above;
     // Neither side can accommodate search plus results: use the visible mixer.
@@ -76,7 +84,7 @@ inline juce::Rectangle<int> fxPickerFitArea(juce::Rectangle<int> clip,juce::Rect
 
 class NativeFxCatalogPicker final:public juce::Component,private juce::ListBoxModel {
 public:
-    static constexpr int preferredWidth=320,preferredHeight=fxPickerPreferredHeight,calloutBorder=fxPickerCalloutBorder;
+    static constexpr int preferredWidth=fxPickerPreferredWidth,preferredHeight=fxPickerPreferredHeight,calloutBorder=fxPickerCalloutBorder;
     NativeFxCatalogPicker(juce::String title,std::vector<FxCatalogChoice> rows,
                           bool scanning,std::function<void(juce::String)> choose,std::function<void()> manage={},
                           std::function<juce::String()> unavailable={})

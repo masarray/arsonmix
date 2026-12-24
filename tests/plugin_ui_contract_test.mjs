@@ -361,5 +361,6 @@ test('native Add FX is tall, groups internal first, and never commits section ro
   assert.match(quick,/setTitle\(builtin\?"Internal FX":"External VST3"\)/);
   assert.match(quick,/action->setEnabled\(false\);action->onClick=\{\}/);
   assert.match(quick,/if\(submitted\|\|!effect\|\|!onChoose\)return/);
-  assert.match(bank,/std::min\(NativeFxCatalogPicker::preferredHeight,fit\.getHeight\(\)-2\*frame\)/);
+  assert.match(picker,/fxPickerPlacementSlack=8/);
+  assert.match(bank,/const auto size=fxPickerContentSize\(fit\);\s*content->setSize\(size\.x,size\.y\)/);
 });

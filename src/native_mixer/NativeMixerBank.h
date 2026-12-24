@@ -2965,9 +2965,8 @@ private:
         }
         if(anchor.isEmpty()||clip.getWidth()<145||clip.getHeight()<145)return;
         const auto fit=fxPickerFitArea(clip,anchor);
-        constexpr int frame=NativeFxCatalogPicker::calloutBorder;
-        content->setSize(std::min(NativeFxCatalogPicker::preferredWidth,fit.getWidth()-2*frame),
-                         std::min(NativeFxCatalogPicker::preferredHeight,fit.getHeight()-2*frame));
+        const auto size=fxPickerContentSize(fit);
+        content->setSize(size.x,size.y);
         // Same continuous outline as Pad Settings; constrain the viewport
         // on the selected visible side of this slot without shifting its anchor.
         auto& box=juce::CallOutBox::launchAsynchronously(std::move(picker),anchor,this);

@@ -4401,8 +4401,8 @@ int runBankProbe(int argc,char** argv){
             const juce::Rectangle<int> slot{436,156,124,28};
             const auto fit=fxPickerFitArea(owner.getLocalBounds(),slot);
             NativeFxCatalogPicker panel("MAIN - FX 4",choices,false,[](auto){});
-            panel.setSize(NativeFxCatalogPicker::preferredWidth,
-                          juce::jmin(NativeFxCatalogPicker::preferredHeight,fit.getHeight()-30));
+            const auto size=fxPickerContentSize(fit);
+            panel.setSize(size.x,size.y);
             NativeAnchoredCalloutLook look{true,&HardwareArtwork::drawPopupChassis};
             juce::CallOutBox box(panel,slot,&owner);
             box.setLookAndFeel(&look);box.setArrowSize(12.f);box.updatePosition(slot,fit);
@@ -4434,6 +4434,24 @@ int runBankProbe(int argc,char** argv){
             const auto above=fxPickerFitArea({0,0,580,800},lowSlot);
             check(narrow.getY()==68&&cramped.getY()==5&&above.getBottom()==lowSlot.getY()+6,
                   "prefer below or the taller above side, with a visible-area fallback");
+            const auto narrowSize=fxPickerContentSize(narrow);
+            check(narrowSize.x+2*NativeFxCatalogPicker::calloutBorder<narrow.getWidth()&&
+                  narrowSize.y+2*NativeFxCatalogPicker::calloutBorder<narrow.getHeight(),
+                  "reserve placement freedom inside a narrow clip for a correct native arrow");
+            {
+                juce::Component upperOwner;upperOwner.setSize(580,800);
+                NativeFxCatalogPicker upper("MAIN - FX 4",choices,false,[](auto){});
+                const auto upperSize=fxPickerContentSize(above);
+                upper.setSize(upperSize.x,upperSize.y);
+                NativeAnchoredCalloutLook upperLook{true,&HardwareArtwork::drawPopupChassis};
+                juce::CallOutBox upperBox(upper,lowSlot,&upperOwner);
+                upperBox.setLookAndFeel(&upperLook);upperBox.setArrowSize(12.f);upperBox.updatePosition(lowSlot,above);
+                const auto upperBody=upperOwner.getLocalArea(&upper,upper.getLocalBounds());
+                const auto upperTip=upperBox.getLocalPoint(&upperOwner,juce::Point<int>{lowSlot.getCentreX(),lowSlot.getY()-4});
+                check(above.contains(upperBox.getBounds())&&upperBody.getBottom()<lowSlot.getY()&&
+                      upperBox.hitTest(upperTip.x,upperTip.y),"low slot places a tall callout above with its pointer still attached");
+                upperBox.setLookAndFeel(nullptr);
+            }
         }
         {
             auto many=choices;
@@ -4447,9 +4465,8 @@ int runBankProbe(int argc,char** argv){
             const juce::Rectangle<int> slot{436,248,124,28};
             const auto fit=fxPickerFitArea(owner.getLocalBounds(),slot);
             NativeFxCatalogPicker panel("MAIN - FX 4",many,false,[](auto){},[]{});
-            constexpr int frame=NativeFxCatalogPicker::calloutBorder;
-            panel.setSize(std::min(NativeFxCatalogPicker::preferredWidth,fit.getWidth()-2*frame),
-                          std::min(NativeFxCatalogPicker::preferredHeight,fit.getHeight()-2*frame));
+            const auto size=fxPickerContentSize(fit);
+            panel.setSize(size.x,size.y);
             NativeAnchoredCalloutLook look{true,&HardwareArtwork::drawPopupChassis};
             juce::CallOutBox box(panel,slot,&owner);
             box.setLookAndFeel(&look);box.setArrowSize(12.f);box.updatePosition(slot,fit);
@@ -4518,9 +4535,8 @@ int runBankProbe(int argc,char** argv){
             juce::Component owner;owner.setSize(580,800);
             const juce::Rectangle<int> slot{436,248,124,28};
             const auto fit=fxPickerFitArea(owner.getLocalBounds(),slot);
-            constexpr int frame=NativeFxCatalogPicker::calloutBorder;
-            picker.setSize(std::min(NativeFxCatalogPicker::preferredWidth,fit.getWidth()-2*frame),
-                           std::min(NativeFxCatalogPicker::preferredHeight,fit.getHeight()-2*frame));
+            const auto size=fxPickerContentSize(fit);
+            picker.setSize(size.x,size.y);
             NativeAnchoredCalloutLook look{true,&HardwareArtwork::drawPopupChassis};
             juce::CallOutBox box(picker,slot,&owner);
             box.setLookAndFeel(&look);box.setArrowSize(12.f);box.updatePosition(slot,fit);
