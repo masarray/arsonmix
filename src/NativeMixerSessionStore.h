@@ -226,8 +226,16 @@ public:
         const auto payload=juce::JSON::toString(root,false);
         const auto bytes=payload.getNumBytesAsUTF8();
         const auto expected=juce::SHA256(payload.toRawUTF8(),bytes);
-        if(!staging.getFile().replaceWithData(payload.toRawUTF8(),bytes))
+        // TemporaryFile is already a fresh, private sibling. replaceWithData
+        // would allocate another nested TemporaryFile (and a longer path);
+        // direct write avoids the second replacement and Windows path limit.
+        auto output=staging.getFile().createOutputStream();
+        if(!output||!output->openedOk()||!output->write(payload.toRawUTF8(),bytes))
             return "Could not write mixer file; previous file preserved";
+        output->flush();
+        if(output->getStatus().failed())
+            return "Could not flush mixer file; previous file preserved";
+        output.reset(); // close before checksum and final atomic overwrite
         if(staging.getFile().getSize()!=static_cast<juce::int64>(bytes) ||
            juce::SHA256(staging.getFile())!=expected)
             return "Mixer file verification failed; previous file preserved";

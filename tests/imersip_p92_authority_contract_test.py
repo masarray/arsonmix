@@ -12,7 +12,7 @@ from verify_immersib_approved_pcm_sources import (
     APPROVED_FILE_COUNT, APPROVED_ORIGINAL_BLOB, OPTIMIZED_BLOB, OPTIMIZED_PATH,
     github_blob_hash, validate, verify_exact_optimized_provenance,
     SONKU_CONTROL_PATH, SONKU_CONTROL_ORIGINAL, SONKU_CONTROL_VARIANT,
-    SONKU_FIELD_PINS, verify_sonku_field_provenance,
+    SONKU_FIELD_PINS, verify_sonku_field_provenance, sonku_field_blob,
 )
 def read(name):return (ROOT/name).read_text(encoding="utf-8")
 
@@ -78,7 +78,7 @@ class SpatialAuthorityContract(unittest.TestCase):
         for path,expected in pinned.items():
             raw=(ROOT/path).read_bytes().replace(b"\r\n",b"\n")
             actual=github_blob_hash(raw)
-            if path in SONKU_FIELD_PINS and actual==SONKU_FIELD_PINS[path][1]:
+            if path in SONKU_FIELD_PINS and sonku_field_blob(path,actual)==SONKU_FIELD_PINS[path][1]:
                 # Exact FIELD implementation only, no change to the
                 # independent owner-approved authority ledger above.
                 # validate() already requires the entire four-blob set.

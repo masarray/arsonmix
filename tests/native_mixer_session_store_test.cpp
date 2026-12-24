@@ -3629,6 +3629,66 @@ static void verifyLiveInsertWithSecondaryMainTap(){
         assert(mixer.captureRackFile(pins.epoch,current[0],current[1],{16},-1,{},check,true).isEmpty());
         assert(check.effects[0].binary==originalBytes&&check.effects[0].bypass);
     }
+    // Owner-facing regression: a performer saves, adds a previously
+    // unsupported FX during live audio, then overwrites that SAME file.
+    // Do not require a prior checkpoint for the new instance.
+    const auto project=directory.getChildFile("Karaoke.smix");
+    const auto saveLive=[&](MixerSessionDocument& file,std::vector<BinaryState>& blobs){
+        assert(mixer.captureNativeMixerSession(file,blobs,false,true,true).isEmpty());
+        file.id=doc.id;file.savedMs=doc.savedMs;file.binding=doc.binding;
+        return NativeMixerSessionStore::writeFile(project,file,blobs);
+    };
+    MixerSessionDocument initialSave;
+    std::vector<BinaryState> firstBlobs;
+    assert(saveLive(initialSave,firstBlobs).isEmpty());
+    const auto firstHash=juce::SHA256(project);
+    const auto freshDelay=add("armix.builtin.vocal-delay.v2",{1},revisions());
+    assert(freshDelay.accepted);
+    render();render();
+    const auto freshDeEzzer=add("armix.builtin.de-ezzer.v1",{1},revisions());
+    assert(freshDeEzzer.accepted);
+    render();render();assert(render()>.01f);
+    using DeEzzer=armix::builtin_fx::DeEzzerProcessor;
+    DeEzzer* edited=nullptr;
+    mixer.forEachNativeProcessor([&](ChannelId channel,juce::AudioProcessor* p){
+        if(channel.value==1)if(auto* candidate=dynamic_cast<DeEzzer*>(p))edited=candidate;
+    });
+    assert(edited);
+    auto changed=edited->readback().settings;
+    changed.amount=.41f;
+    const auto sequence=edited->queueNativeEditor(changed);
+    assert(sequence!=0);
+    render();
+    armix::builtin_fx::de_ezzer::Ack ack{};
+    assert(edited->pollAck(ack)&&ack.sequence==sequence&&ack.code==armix::builtin_fx::de_ezzer::AckCode::Applied);
+    MixerSessionDocument updated;
+    std::vector<BinaryState> updatedBlobs;
+    assert(saveLive(updated,updatedBlobs).isEmpty());
+    assert(juce::SHA256(project)!=firstHash);
+    assert(updated.inserts.size()==initialSave.inserts.size()+2);
+    MixerSessionDocument reopened;
+    std::vector<BinaryState> reopenedBlobs;
+    assert(NativeMixerSessionStore::readFile(project,reopened,reopenedBlobs).isEmpty());
+    assert(Codec::encode(reopened)==Codec::encode(updated));
+    assert(reopenedBlobs.size()==updatedBlobs.size());
+    for(const auto& blob:updatedBlobs)
+        assert(std::any_of(reopenedBlobs.begin(),reopenedBlobs.end(),[&](const auto& saved){
+            return saved.sha256==blob.sha256&&saved.bytes==blob.bytes;
+        }));
+    const auto insert=std::find_if(reopened.inserts.begin(),reopened.inserts.end(),[](const auto& row){
+        return row.channel.value==1&&row.catalogId==DeEzzer::catalogIdentity;
+    });
+    assert(insert!=reopened.inserts.end());
+    const auto blob=std::find_if(reopenedBlobs.begin(),reopenedBlobs.end(),[&](const auto& state){
+        return state.sha256==insert->sha256;
+    });
+    assert(blob!=reopenedBlobs.end());
+    std::unique_ptr<juce::AudioProcessor> restored;
+    assert(NativeMixerSessionFxRestore::prepareProcessor(*insert,&*blob,formats,48000.,480,restored).isEmpty());
+    auto* restoredDeEzzer=dynamic_cast<DeEzzer*>(restored.get());
+    assert(restoredDeEzzer&&std::abs(restoredDeEzzer->readback().settings.amount-.41f)<1.e-6f);
+    assert(render()>.01f);
+    std::cout<<"LIVE_SAME_FILE_SAVE_NEW_FX_REOPEN_PASS\n";
     assert(directory.deleteRecursively());
     std::cout<<"LIVE_RACK_ARCHIVE_RESTORE_PCM_PASS\n";
     std::cout<<"LIVE_INSERT_SECONDARY_MAIN_TAP_PASS\n";

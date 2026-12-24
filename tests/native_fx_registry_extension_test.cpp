@@ -8,6 +8,7 @@
 #include "../src/DeEzzerNativeBridgeContract.h"
 #include "../src/EnhancerNativeBridgeContract.h"
 #include "../engine/core/LiveChannelFxGraph.h"
+#include "../engine/core/RealtimeRenderPermit.h"
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -649,15 +650,19 @@ static void verifyDeEzzerNativeInsert() {
         assert(typed->queue(command));
         juce::MemoryBlock captured;
         assert(!fx.tryCaptureState(captured)); // pending command blocks Show capture
+        assert(!fx.captureLiveState(captured));
         fx.bypassFade.prepare(true,rate,0);
         fx.bypassRequested.store(true,std::memory_order_relaxed);
         l.fill(.125f);r.fill(-.125f);a=l;b=r;
         fx.render(l.data(),r.data(),128);
         assert(l==a&&r==b); // audience dry even with continuous detector processing
         assert(!fx.tryCaptureState(captured)); // pending ACK still blocks capture
+        assert(!fx.captureLiveState(captured));
         Ack ack;assert(typed->pollAck(ack)&&ack.code==AckCode::Applied&&ack.sequence==command.sequence);
         assert(!typed->pollAck(ack)); // bypass hook and processBlock never double-consume
         assert(fx.tryCaptureState(captured)&&captured.getSize()==StateCodec::Bytes{}.size());
+        {armix::rt::RealtimeRenderPermit held(fx.processing);assert(held);
+         juce::MemoryBlock live;assert(fx.captureLiveState(live)&&live==captured);}
         auto restored=descriptor->prepare(rate,128,captured.getData(),static_cast<int>(captured.getSize()));
         assert(restored);
         juce::MemoryBlock roundtrip;restored->getStateInformation(roundtrip);
@@ -704,6 +709,8 @@ static void verifyVocalDelayNativeInsert() {
     assert(l[0]==.1f&&r[0]==-.1f&&!fx.tryCaptureState(captured));
     typed->serviceSingerControl();typed->endSingerEditor();
     assert(fx.tryCaptureState(captured)&&captured.getSize()==48);
+    {armix::rt::RealtimeRenderPermit held(fx.processing);assert(held);
+     juce::MemoryBlock live;assert(fx.captureLiveState(live)&&live==captured);}
     auto detached=descriptor->prepare(48000.,128,captured.getData(),48);
     auto* editorOwner=dynamic_cast<vd::JuceVocalDelayProcessor*>(detached.get());
     assert(editorOwner&&editorOwner->isDetached()&&editorOwner->beginSingerEditor());
@@ -982,6 +989,48 @@ int main() {
         arverb::parameterInfo(arverb::Parameter::Mix).id,arverb::parameterInfo(arverb::Parameter::Size).id);
     verifyVocalDelayNativeInsert();
     verifyDeEzzerNativeInsert();
+    // The previously unsupported native FX (including wet delay return)
+    // must support complete live Save. The processing flag simulates the
+    // active audio owner and proves state capture cannot gate the callback.
+    for(const auto& descriptor:armix::builtin_fx::nativeBuiltInFx){
+        const std::string_view id=descriptor.id;
+        using namespace armix::builtin_fx;
+        if(id!=DeEzzerProcessor::catalogIdentity&&id!=GuitarRigProcessor::catalogIdentity&&
+           id!=SonKuSpatialProcessor::catalogIdentity&&id!="armix.builtin.imersip.v1"&&
+           id!=vocal_delay::JuceVocalDelayProcessor::catalogIdentity&&
+           id!=vocal_delay::JuceVocalDelayProcessor::wetReturnIdentity)continue;
+        auto processor=descriptor.prepare(48000.,128,nullptr,0);assert(processor);
+        armix::mixer::LiveChannelFxGraph::FxInstance fx(std::move(processor),descriptor.id,descriptor.name,128);
+        juce::MemoryBlock bytes;
+        if(auto* spatial=dynamic_cast<SonKuSpatialProcessor*>(fx.processor.get())){
+            // Do not save unacknowledged parameters, including during the
+            // queue-pop/completion gap; save the actually applied value.
+            auto changed=spatial->acceptedSettings();changed.outputTrim*=.95f;
+#if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
+            auto* immersive=dynamic_cast<ImerSipP92Processor*>(spatial);
+            assert(immersive?immersive->queueSettings(changed,101):spatial->queueSettings(changed,101));
+#else
+            assert(spatial->queueSettings(changed,101));
+#endif
+            assert(!fx.captureLiveState(bytes));
+            std::array<float,128> left{},right{};left.fill(.1f);right.fill(.1f);
+            fx.render(left.data(),right.data(),128);
+            assert(!fx.captureLiveState(bytes));
+            SonKuSpatialProcessor::Completion ack{};
+#if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
+            assert(immersive?immersive->pollCompletion(ack):spatial->pollCompletion(ack));
+#else
+            assert(spatial->pollCompletion(ack));
+#endif
+            assert(ack.applied&&ack.requestId==101&&spatial->acceptedSettings().outputTrim==changed.outputTrim);
+        }
+        {armix::rt::RealtimeRenderPermit held(fx.processing);assert(held);
+         assert(fx.supportsLiveStateSnapshot()&&fx.captureLiveState(bytes)&&!bytes.isEmpty());}
+        auto reopened=descriptor.prepare(48000.,128,bytes.getData(),static_cast<int>(bytes.getSize()));
+        assert(reopened);
+        juce::MemoryBlock restored;reopened->getStateInformation(restored);
+        assert(restored==bytes);
+    }
 #if defined(ARMIX_NATIVE_ENHANCER_CANDIDATE)
     verifyEnhancerNativeInsert();
 #else

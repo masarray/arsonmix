@@ -192,10 +192,10 @@ public:
             return false;
         auto canonical=next;
         if(sonkuProduct_)canonical.spatialMix=1.f;
-        return queue_.push(Edit{requestId,canonical,holdOrbitPhase});
+        return trackControlEdit(queue_.push(Edit{requestId,canonical,holdOrbitPhase}));
     }
     bool pollCompletion(Completion& done) noexcept {
-        if(!complete_.pop(done))return false;
+        if(!settleControlEdit(complete_.pop(done)))return false;
         if(done.applied)accepted_=done.settings;
         return true;
     }
@@ -208,8 +208,11 @@ public:
         return observedAzimuthDegrees_.load(std::memory_order_relaxed);
     }
     void sealForRealtime() noexcept override {published_=true;}
+    // Serialize accepted CONTROL settings only. The outstanding edit count
+    // covers the queue-pop -> completion interval even during a live render.
+    bool supportsLiveStateSnapshot() const noexcept override {return true;}
     bool stateSnapshotQuiescent() const noexcept override {
-        return queue_.empty()&&complete_.empty()
+        return controlEditsSettled()&&queue_.empty()&&complete_.empty()
 #if defined(ARMIX_SONKU_EXPERIMENTAL_P83_NATIVE_RT) && ARMIX_SONKU_EXPERIMENTAL_P83_NATIVE_RT
             && !modeTransitionPending_.load(std::memory_order_acquire)
 #endif
