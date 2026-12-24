@@ -301,17 +301,41 @@ class ReleaseCatalogContract(unittest.TestCase):
         self.assertIn(verified["platforms"]["linux"]["url"], rendered)
         self.assertIn(verified["platforms"]["macos"]["url"], rendered)
 
-    def test_beta12_security_floor_never_falls_back_to_old_or_wrong_bytes(self):
+    def test_beta13_custody_verifier_rejects_modified_archive_and_receipts(self):
+        # Publication uses the immutable candidate rather than a reconstructed Setup.
+        receipt_spec = importlib.util.spec_from_file_location(
+            "verify_beta13_receipt", ROOT / "scripts/verify_native_beta13_receipt.py")
+        receipt = importlib.util.module_from_spec(receipt_spec)
+        receipt_spec.loader.exec_module(receipt)
+        with tempfile.TemporaryDirectory() as folder:
+            candidate = Path(folder) / "unqualified.zip"
+            candidate.write_bytes(b"not the qualified archive")
+            with self.assertRaisesRegex(ValueError, "archive SHA-256 mismatch"):
+                receipt.verify(candidate)
+        # A textual truth value cannot stand in for a tested boolean receipt.
+        with self.assertRaisesRegex(ValueError, "preservedUserFiles"):
+            receipt.require_equal({"preservedUserFiles": "true"},
+                                  {"preservedUserFiles": True}, "Migration")
+        # An unverified draft may not replace the publicly downloadable Beta.12.
+        old = release("v0.5.0-beta.12")
+        old["assets"][1]["digest"] = "sha256:06ca42a0eca4db8eb4f49f424984e705fcab0f000297414a94b7ee5d53f8b50e"
+        new = release("v0.5.0-beta.13")
+        new["draft"] = True
+        new["assets"][1]["digest"] = "sha256:" + receipt.PIN["setup"]
+        self.assertEqual(mod.catalog([new, old])["platforms"]["windows"]["tag"],
+                         "v0.5.0-beta.12")
+
+    def test_beta13_security_floor_never_falls_back_to_old_or_wrong_bytes(self):
         html = (ROOT / "site/index.html").read_text("utf-8")
         self.assertIn(mod.WINDOWS_MIN_MARKER, html)
-        for tag in ("v0.5.0-beta.9", "v0.5.0-beta.10", "v0.5.0-beta.11", "v0.5.0-beta.12"):
+        for tag in ("v0.5.0-beta.9", "v0.5.0-beta.10", "v0.5.0-beta.11", "v0.5.0-beta.12", "v0.5.0-beta.13"):
             wrong = mod.catalog([release(tag)])
             self.assertIsNone(mod.site_catalog(wrong, html)["platforms"]["windows"])
             self.assertNotIn(wrong["platforms"]["windows"]["url"], mod.hydrate_landing(html, wrong))
         exact = release(mod.WINDOWS_MIN_RELEASE)
-        exact["assets"][1]["digest"] = "sha256:" + mod.BETA12_SETUP_SHA
+        exact["assets"][1]["digest"] = "sha256:" + mod.BETA13_SETUP_SHA
         public = mod.catalog([exact, release("v0.5.0-beta.11")])
-        self.assertEqual(mod.site_catalog(public, html)["platforms"]["windows"]["sha256"], mod.BETA12_SETUP_SHA)
+        self.assertEqual(mod.site_catalog(public, html)["platforms"]["windows"]["sha256"], mod.BETA13_SETUP_SHA)
         self.assertIn(public["platforms"]["windows"]["url"], mod.hydrate_landing(html, public))
 
     def test_publisher_does_not_replace_last_good_site_with_empty_catalog(self):
