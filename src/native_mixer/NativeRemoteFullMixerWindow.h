@@ -3,6 +3,8 @@
 #include "NativeMixerPilotWindow.h"
 #include "../remote/NativeRemoteSurfaceBridge.h"
 #include "NativeRemoteHeaderDrag.h"
+#include <charconv>
+#include <cmath>
 
 namespace armix::native_mixer {
 // A second *view* of the host mixer, never a second local audio engine.
@@ -55,6 +57,31 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             }
             for(auto* key:playerKeys())ribbon.addChildComponent(*key);
             ribbon.addChildComponent(browserToggle);
+            ribbon.addChildComponent(sceneChoices);
+            sceneChoices.setLookAndFeel(&look);sceneChoices.setTextWhenNothingSelected("Choose a Show");
+            sceneChoices.setComponentID("arsonlink.full.scene.choices");sceneChoices.onChange=[this]{refreshScenes();};
+            sceneBrowse.setComponentID("arsonlink.full.scene.browse");sceneSave.setComponentID("arsonlink.full.scene.save");sceneRecall.setComponentID("arsonlink.full.scene.recall");
+            using SceneAction=armix::remote::SceneAction;
+            sceneBrowse.onClick=[this]{submitScene(SceneAction::browse);};sceneSave.onClick=[this]{submitScene(SceneAction::save);};
+            sceneRecall.onClick=[this]{submitScene(SceneAction::recall,selectedSceneToken());};
+            ribbon.addChildComponent(dlmsChoices);dlmsChoices.setLookAndFeel(&look);dlmsChoices.setTextWhenNothingSelected("Choose output");
+            dlmsChoices.setComponentID("arsonlink.full.dlms.output");dlmsChoices.onChange=[this]{refreshDlms();};
+            dlmsPrepare.setComponentID("arsonlink.full.dlms.prepare");
+            dlmsPrepare.onClick=[this]{
+                const auto view=client->dlmsView();
+                if(active&&workflow==Workflow::dlms&&!dlmsTicket&&view&&view->preparable){dlmsTicket=client->submitDlmsPrepare();dlmsResultKnown=false;refreshDlms();}
+            };
+            const auto setupDlms=[this](juce::Label& label,juce::TextEditor& field,const char* caption,const char* id,armix::remote::DlmsField kind){
+                ribbon.addChildComponent(label);label.setText(caption,juce::dontSendNotification);label.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f));
+                label.setColour(juce::Label::textColourId,juce::Colour(0xffc1d6dc));label.setInterceptsMouseClicks(false,false);
+                ribbon.addChildComponent(field);field.setLookAndFeel(&look);panelCenteredSearch(field);field.setTitle(caption);field.setComponentID(id);
+                field.setInputRestrictions(10,"-0123456789.");field.setTooltip("Enter untuk menerapkan nilai ke host");
+                field.onReturnKey=[this,&field,kind]{submitDlms(field,kind);};
+                field.onEscapeKey=[this,&field]{field.giveAwayKeyboardFocus();refreshDlms();};
+            };
+            setupDlms(dlmsGainLabel,dlmsGain,"Gain dB","arsonlink.full.dlms.gain",armix::remote::DlmsField::gain);
+            setupDlms(dlmsDelayLabel,dlmsDelay,"Delay ms","arsonlink.full.dlms.delay",armix::remote::DlmsField::delay);
+            setupDlms(dlmsCeilingLabel,dlmsCeiling,"Limit dBFS","arsonlink.full.dlms.ceiling",armix::remote::DlmsField::ceiling);
             playerPrevious.setComponentID("arsonlink.full.player.previous");playerToggle.setComponentID("arsonlink.full.player.toggle");
             playerStop.setComponentID("arsonlink.full.player.stop");playerNext.setComponentID("arsonlink.full.player.next");
             using PlayerOp=armix::remote::PlayerTransportOperation;
@@ -97,6 +124,10 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
         ~Content()override{
             if(browserSubscribed)client->selectBrowserTransport(false);
             if(playerSubscribed)client->selectPlayerTransport(false);
+            if(sceneSubscribed)client->selectScenes(false);
+            if(dlmsSubscribed)client->selectDlms(false);
+            dlmsChoices.setLookAndFeel(nullptr);for(auto* f:dlmsFields())f->setLookAndFeel(nullptr);
+            sceneChoices.setLookAndFeel(nullptr);
             if(bridge)bridge->reset();
             for(auto* b:commands())b->setLookAndFeel(nullptr);
             end.setLookAndFeel(nullptr);
@@ -112,7 +143,7 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             }
             const bool changed=active!=value;active=value;
             deviceAvailable=canDevice;rosterAvailable=canRoster;
-            if(!active){browserTicket=0;playerTicket=0;}
+            if(!active){browserTicket=0;playerTicket=0;sceneTicket=0;dlmsTicket=0;}
             syncSubscriptions();refreshAvailability();
             if(changed)repaint(getLocalBounds().withHeight(headerHeight));
         }
@@ -123,7 +154,7 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             latest=std::move(view);
             if(latest->data.isObject())lastDrawable=latest;
             bridge->observeNativeSnapshot(latest);
-            if(wasLive&&!latest->live){surface.closeRouting();surface.closeFxManager();}
+            if(wasLive&&!latest->live)surface.closeRouting(); // host catalog/scan remains available offline
             refreshAvailability();visibleRefresh();
         }
         void visibleRefresh(){
@@ -153,7 +184,13 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
                 playerTicket=0;playerReceipt=playerAck.result;
             }
             if(workflow==Workflow::browser&&isShowing())refreshBrowser();
+            armix::remote::SceneAck sceneAck;
+            while(client->takeSceneAck(sceneAck))if(sceneAck.ticket==sceneTicket){sceneTicket=0;sceneReceipt=sceneAck.result;}
             if(workflow==Workflow::player&&isShowing())refreshPlayer();
+            if(workflow==Workflow::scenes&&isShowing())refreshScenes();
+            armix::remote::DlmsAck dlmsAck;
+            while(client->takeDlmsAck(dlmsAck))if(dlmsAck.ticket==dlmsTicket){dlmsTicket=0;dlmsLastAccepted=dlmsAck.accepted;dlmsResultKnown=true;}
+            if(workflow==Workflow::dlms&&isShowing())refreshDlms();
         }
         void resized()override{
             auto r=getLocalBounds();auto h=r.removeFromTop(headerHeight).reduced(10,7);
@@ -195,8 +232,10 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             void paint(juce::Graphics& g)override{armix::ribbon_glass::drawDesktopRibbon(g,getLocalBounds());}
         };
         std::array<NativeWorkflowTab*,10> tabs(){return {&mixerTab,&browserTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&recordTab,&dlmsTab,&remoteTab};}
-        std::array<juce::TextButton*,6> commands(){return {&io,&routes,&channels,&plugins,&wire,&sof};}
+        std::array<juce::TextButton*,10> commands(){return {&io,&routes,&channels,&plugins,&wire,&sof,&sceneBrowse,&sceneSave,&sceneRecall,&dlmsPrepare};}
         std::array<prism::OpticalKey*,4> playerKeys(){return {&playerPrevious,&playerToggle,&playerStop,&playerNext};}
+        std::array<juce::TextEditor*,3> dlmsFields(){return {&dlmsGain,&dlmsDelay,&dlmsCeiling};}
+        std::array<juce::Label*,3> dlmsLabels(){return {&dlmsGainLabel,&dlmsDelayLabel,&dlmsCeilingLabel};}
         bool live()const noexcept{return active&&latest&&latest->live;}
         bool hasFxCatalog()const{return active&&latest&&latest->data.getProperty("remoteFxCatalog",{}).isObject();}
         void selectWorkflow(Workflow next,bool present=true){
@@ -223,12 +262,20 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             io.setVisible(ioMode);channels.setVisible(ioMode||routeMode);routes.setVisible(routeMode);
             wire.setVisible(routeMode);sof.setVisible(routeMode);plugins.setVisible(fxMode);
             browserToggle.setVisible(browserMode);
+            const bool sceneMode=workflow==Workflow::scenes;
+            sceneChoices.setVisible(sceneMode);sceneBrowse.setVisible(sceneMode);sceneSave.setVisible(sceneMode);sceneRecall.setVisible(sceneMode);
+            const bool dlmsMode=workflow==Workflow::dlms;const bool showDlmsFields=dlmsMode&&!dlmsPrepareMode;
+            dlmsPrepare.setVisible(dlmsMode&&dlmsPrepareMode);dlmsChoices.setVisible(showDlmsFields);
+            for(auto* field:dlmsFields())field->setVisible(showDlmsFields);for(auto* label:dlmsLabels())label->setVisible(showDlmsFields);
             for(auto* key:playerKeys())key->setVisible(playerMode);
             if(ioMode){place(io,103);place(channels,100);}
             else if(routeMode){place(routes,104);place(wire,118);place(sof,94);place(channels,100);}
             else if(fxMode)place(plugins,123);
             else if(browserMode)place(browserToggle,lane.getHeight());
             else if(playerMode)for(auto* key:playerKeys())place(*key,lane.getHeight());
+            else if(sceneMode){place(sceneChoices,juce::jlimit(140,245,lane.getWidth()/3));place(sceneBrowse,86);place(sceneSave,94);place(sceneRecall,76);}
+            else if(dlmsMode&&dlmsPrepareMode)place(dlmsPrepare,118);
+            else if(dlmsMode){place(dlmsChoices,155);place(dlmsGainLabel,48);place(dlmsGain,65);place(dlmsDelayLabel,54);place(dlmsDelay,65);place(dlmsCeilingLabel,62);place(dlmsCeiling,65);}
             ribbonStatus.setBounds(lane);
         }
         void ribbonNotice(juce::String next){
@@ -244,7 +291,7 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             channels.setEnabled(active&&rosterAvailable&&bool(onRoster));
             routes.setEnabled(live());wire.setEnabled(live());sof.setEnabled(live());
             plugins.setEnabled(hasFxCatalog());
-            refreshBrowser();refreshPlayer();
+            refreshBrowser();refreshPlayer();refreshScenes();refreshDlms();
             end.setEnabled(active);
             if(!active){ribbonNotice("Koneksi berakhir");return;}
             switch(workflow){
@@ -252,7 +299,7 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
                 case Workflow::audioIo:ribbonNotice(deviceAvailable?"Pengaturan perangkat host":"Pengaturan I/O belum tersedia");break;
                 case Workflow::routing:ribbonNotice(live()?"Routing host":"Hubungkan perangkat audio terlebih dahulu");break;
                 case Workflow::fx:ribbonNotice(hasFxCatalog()?"Katalog FX host":"Katalog FX belum tersedia");break;
-                case Workflow::browser:case Workflow::player:break; // already refreshed above
+                case Workflow::browser:case Workflow::player:case Workflow::scenes:case Workflow::dlms:break; // already refreshed above
                 case Workflow::remote:ribbonNotice("Sesi bantuan aktif");break;
                 default:ribbonNotice("Kontrol host belum tersedia");break;
             }
@@ -264,6 +311,10 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             }
             const bool wantPlayer=active&&isShowing()&&workflow==Workflow::player;
             if(wantPlayer!=playerSubscribed){playerSubscribed=wantPlayer;client->selectPlayerTransport(wantPlayer);}
+            const bool wantScenes=active&&isShowing()&&workflow==Workflow::scenes;
+            if(wantScenes!=sceneSubscribed){sceneSubscribed=wantScenes;client->selectScenes(wantScenes);}
+            const bool wantDlms=active&&isShowing()&&workflow==Workflow::dlms;
+            if(wantDlms!=dlmsSubscribed){dlmsSubscribed=wantDlms;client->selectDlms(wantDlms);}
         }
         void refreshBrowser(){
             using Result=armix::remote::BrowserTransportResult;
@@ -322,6 +373,110 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
                 default:ribbonNotice("Player host siap");break;
             }
         }
+        std::uint64_t selectedSceneToken()const noexcept{
+            const auto i=sceneChoices.getSelectedId()-1;
+            return i>=0&&std::size_t(i)<sceneRows.size()?sceneRows[std::size_t(i)].token:0;
+        }
+        void submitScene(armix::remote::SceneAction action,std::uint64_t token=0){
+            if(!active||workflow!=Workflow::scenes||sceneTicket)return;
+            const auto view=client->sceneView();if(!view||!view->allows(action,token))return;
+            sceneTicket=client->submitSceneAction(action,token);
+            if(sceneTicket)sceneReceipt=armix::remote::SceneResult::idle;
+            refreshScenes();
+        }
+        void refreshScenes(){
+            using Action=armix::remote::SceneAction;using Result=armix::remote::SceneResult;
+            const auto view=client->sceneView();
+            const bool available=active&&client->sceneViewAvailable()&&bool(view);
+            const bool ready=available&&!view->busy&&!sceneTicket;
+            if(workflow==Workflow::scenes&&available){
+                const auto& rows=view->rows;
+                const bool changed=rows.size()!=sceneRows.size()||!std::equal(rows.begin(),rows.end(),sceneRows.begin(),
+                    [](const auto& a,const auto& b){return a.token==b.token&&a.name==b.name&&a.needsRecovery==b.needsRecovery;});
+                if(changed){
+                    const auto old=selectedSceneToken();sceneRows=rows;sceneChoices.clear(juce::dontSendNotification);
+                    int i=0,keep=0;
+                    for(const auto& row:sceneRows){sceneChoices.addItem(row.name+(row.needsRecovery?" (Recovery)":""),++i);if(row.token==old)keep=i;}
+                    sceneChoices.setSelectedId(keep,juce::dontSendNotification);
+                }
+            }
+            sceneChoices.setEnabled(ready&&view->verifiedList);
+            sceneBrowse.setEnabled(ready&&view->allows(Action::browse));
+            sceneSave.setEnabled(ready&&view->allows(Action::save));
+            sceneRecall.setEnabled(ready&&selectedSceneToken()&&view->allows(Action::recall,selectedSceneToken()));
+            if(workflow!=Workflow::scenes)return;
+            if(!active){ribbonNotice("Koneksi berakhir");return;}
+            if(!available){ribbonNotice("Kontrol Scenes belum tersedia");return;}
+            if(sceneTicket||view->busy){ribbonNotice("Menunggu konfirmasi Scenes");return;}
+            if(sceneReceipt==Result::outcomeUnknown){ribbonNotice("Status belum diketahui; Browse untuk cek");return;}
+            if(sceneReceipt==Result::rejected){ribbonNotice("Operasi Scenes ditolak oleh host");return;}
+            if(!view->outputsDisarmed){ribbonNotice("Browse tersedia; output harus dinonaktifkan sebelum Save/Recall");return;}
+            if(sceneReceipt==Result::accepted){ribbonNotice("Operasi Scenes selesai");return;}
+            ribbonNotice(view->verifiedList?"Pilih Show":"Browse Show host");
+        }
+        std::uint64_t selectedDlmsToken()const noexcept{
+            const auto i=dlmsChoices.getSelectedId()-1;
+            return i>=0&&std::size_t(i)<dlmsRows.size()?dlmsRows[std::size_t(i)].token:0;
+        }
+        void submitDlms(juce::TextEditor& field,armix::remote::DlmsField kind){
+            if(!active||workflow!=Workflow::dlms||dlmsTicket)return;
+            const auto token=selectedDlmsToken();const auto view=client->dlmsView();
+            if(!token||!view||!view->editable)return;
+            const auto raw=field.getText().trim().toStdString();double value=0.;
+            const auto parsed=std::from_chars(raw.data(),raw.data()+raw.size(),value);
+            if(parsed.ec!=std::errc{}||parsed.ptr!=raw.data()+raw.size()||!std::isfinite(value)){
+                ribbonNotice("Masukkan angka yang benar");return;
+            }
+            using Kind=armix::remote::DlmsField;
+            const double lo=kind==Kind::delay?0.:-60.;
+            const double hi=kind==Kind::gain?6.:kind==Kind::delay?500.:0.;
+            if(value<lo||value>hi){ribbonNotice("Nilai di luar rentang");return;}
+            dlmsTicket=client->submitDlms(kind,token,value);dlmsResultKnown=false;
+            if(!dlmsTicket){ribbonNotice("Pengaturan DLMS belum diterima");return;}
+            refreshDlms();
+        }
+        void refreshDlms(){
+            const auto view=client->dlmsView();
+            const bool available=active&&client->dlmsAvailable()&&bool(view);
+            const bool prepareMode=available&&view->preparable;
+            if(dlmsPrepareMode!=prepareMode){dlmsPrepareMode=prepareMode;if(workflow==Workflow::dlms)layoutCommands();}
+            dlmsPrepare.setEnabled(prepareMode&&!dlmsTicket);
+            if(workflow==Workflow::dlms&&available){
+                const auto& rows=view->rows;
+                const bool changed=rows.size()!=dlmsRows.size()||!std::equal(rows.begin(),rows.end(),dlmsRows.begin(),
+                    [](const auto& a,const auto& b){return a.token==b.token&&a.section==b.section&&a.side==b.side;});
+                if(changed){
+                    const auto old=selectedDlmsToken();
+                    const auto previous=std::find_if(dlmsRows.begin(),dlmsRows.end(),[&](const auto& x){return x.token==old;});
+                    const int section=previous==dlmsRows.end()?-1:previous->section,side=previous==dlmsRows.end()?-1:previous->side;
+                    dlmsRows=rows;dlmsChoices.clear(juce::dontSendNotification);
+                    int i=0,keep=0;
+                    for(const auto& row:rows){dlmsChoices.addItem("OUT "+juce::String(int(row.token))+"  Band "+juce::String(row.section+1)+(row.side?" R":" L"),++i);if(row.token==old&&row.section==section&&row.side==side)keep=i;}
+                    dlmsChoices.setSelectedId(keep,juce::dontSendNotification);
+                }else{
+                    for(std::size_t i=0;i<rows.size();++i)dlmsRows[i]=rows[i];
+                }
+            }
+            const auto token=selectedDlmsToken();
+            const auto row=std::find_if(dlmsRows.begin(),dlmsRows.end(),[&](const auto& x){return x.token==token;});
+            const bool ready=available&&view->editable&&!dlmsTicket;
+            dlmsChoices.setEnabled(ready&&!dlmsRows.empty());
+            for(auto* field:dlmsFields())field->setEnabled(ready&&row!=dlmsRows.end());
+            if(workflow!=Workflow::dlms)return;
+            if(!active){ribbonNotice("Koneksi berakhir");return;}
+            if(!available){ribbonNotice("Kontrol DLMS belum tersedia");return;}
+            if(row!=dlmsRows.end()){
+                const auto set=[](juce::TextEditor& f,double value){
+                    if(!f.hasKeyboardFocus(false)){const juce::String next(value,1);if(f.getText()!=next)f.setText(next,false);}
+                };
+                set(dlmsGain,row->gainDb);set(dlmsDelay,row->delayMs);set(dlmsCeiling,row->ceilingDbfs);
+            }
+            if(dlmsTicket){ribbonNotice("Menunggu konfirmasi DLMS");return;}
+            if(view->preparable){ribbonNotice("Siapkan desain DLMS host");return;}
+            if(!view->editable){ribbonNotice("Desain DLMS host belum dapat diubah");return;}
+            if(dlmsResultKnown){ribbonNotice(dlmsLastAccepted?"DLMS diperbarui":"DLMS tidak berubah");return;}
+            ribbonNotice(row!=dlmsRows.end()&&!row->limiterEnabled?"Output DLMS · Limiter OFF":"Pengaturan output DLMS");
+        }
         void freezeProjection(){
             if(!lastDrawable||!lastDrawable->data.isObject()||!isShowing())return;
             auto frozen=juce::JSON::parse(juce::JSON::toString(lastDrawable->data,true));
@@ -349,15 +504,20 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
         Ribbon ribbon;
         juce::Label ribbonStatus;
         juce::TextButton io{"Audio Setup"},routes{"Matrix"},channels{"Channels"},plugins{"Plugin Manager"},
-            wire{"WIRE Navigator"},sof{"SOF"},end{"Akhiri"};
+            wire{"WIRE Navigator"},sof{"SOF"},end{"Akhiri"},sceneBrowse{"Browse"},sceneSave{"Save Show"},sceneRecall{"Recall"},dlmsPrepare{"Prepare DLMS"};
+        juce::ComboBox sceneChoices;std::vector<armix::remote::SceneRow> sceneRows;
+        juce::ComboBox dlmsChoices;std::vector<armix::remote::DlmsOutputRow> dlmsRows;
+        juce::Label dlmsGainLabel,dlmsDelayLabel,dlmsCeilingLabel;
+        juce::TextEditor dlmsGain,dlmsDelay,dlmsCeiling;
         prism::OpticalKey browserToggle{"Play / Pause",NativeMixerArtworkBinary::player_optical_play_svg,NativeMixerArtworkBinary::player_optical_play_svgSize,19};
         std::shared_ptr<const View> latest,lastDrawable;
         prism::OpticalKey playerPrevious{"Previous",NativeMixerArtworkBinary::player_optical_prev_svg,NativeMixerArtworkBinary::player_optical_prev_svgSize,15},
             playerToggle{"Play",NativeMixerArtworkBinary::player_optical_play_svg,NativeMixerArtworkBinary::player_optical_play_svgSize,19},
             playerStop{"Stop",NativeMixerArtworkBinary::player_optical_stop_svg,NativeMixerArtworkBinary::player_optical_stop_svgSize,19},
             playerNext{"Next",NativeMixerArtworkBinary::player_optical_next_svg,NativeMixerArtworkBinary::player_optical_next_svgSize,15};
-        bool active=false,deviceAvailable=false,rosterAvailable=false,browserSubscribed=false,playerSubscribed=false,playerPlaying=false;
-        std::uint64_t browserTicket=0,playerTicket=0,browserWorkspace=0,browserContext=0,playerWorkspace=0,playerContext=0;
+        bool active=false,deviceAvailable=false,rosterAvailable=false,browserSubscribed=false,playerSubscribed=false,playerPlaying=false,sceneSubscribed=false,dlmsSubscribed=false,dlmsResultKnown=false,dlmsLastAccepted=false,dlmsPrepareMode=false;
+        std::uint64_t browserTicket=0,playerTicket=0,sceneTicket=0,dlmsTicket=0,browserWorkspace=0,browserContext=0,playerWorkspace=0,playerContext=0;
+        armix::remote::SceneResult sceneReceipt=armix::remote::SceneResult::idle;
         armix::remote::PlayerTransportResult playerReceipt=armix::remote::PlayerTransportResult::idle;
         armix::remote::BrowserTransportResult browserReceipt=armix::remote::BrowserTransportResult::idle;
         NativeRemoteHeaderDrag headerDrag;

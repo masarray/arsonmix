@@ -256,6 +256,12 @@ public:
     bool editorControlReady() const noexcept {
         return active_&&active_->ready()&&!offeredToAudio_&&!reprepare_.load(std::memory_order_acquire);
     }
+    // CONTROL-remote may read parameters, but a local vendor editor or
+    // ongoing Orbit owns this exact instance. Do not write over that owner.
+    bool remoteParameterLocalOwnerActive() const noexcept {
+        return active_&&active_->shared()&&(editorResult_==EditorResult::pending||closeRequested_||
+            active_->shared()->editorOpen.load(std::memory_order_acquire)||orbitBusyOrActive());
+    }
     bool editorSupported() const noexcept {
         return active_&&active_->shared()&&active_->shared()->editorAvailable.load(std::memory_order_acquire);
     }

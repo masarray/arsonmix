@@ -7,8 +7,11 @@
 #include "NativeRemoteRosterGateway.h"
 #include "NativeRemoteDeviceGateway.h"
 #include "NativeRemoteBrowserTransport.h"
+#include "../../engine/remote/RemotePhysicalInputContract.h"
 #include "../../engine/remote/RemoteWireCodec.h"
 #include "../../engine/remote/RemotePlayerTransport.h"
+#include "NativeRemoteSceneGateway.h"
+#include "../../engine/remote/RemoteDlmsControl.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <atomic>
 #include <chrono>
@@ -182,6 +185,37 @@ public:
         if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1,std::memory_order_release);browserBusy_.store(false);return 0;}
         return cmd.browserIntent.sequence;
     }
+    std::uint64_t submitPhysicalInput(PhysicalInputIntent q){
+        const auto v=nativeSnapshot();
+        if(stop_.load()||phase()!=HelperPhase::active||!rosterAvailable()||!v||!v->live||serial_==UINT64_MAX)return 0;
+        const auto p=armix::native_mixer::MixerProjection::read(v->data);
+        if(!p||!p->admitted||!p->liveRosterVerified||p->logicalOnly||q.observed!=Revision{p->workspace,p->epoch,p->revision,p->roster})return 0;
+        bool expected=false;if(!rosterBusy_.compare_exchange_strong(expected,true))return 0;
+        q.sequence=++serial_;
+        if(!q.valid()){rosterBusy_.store(false);return 0;}
+        Command cmd;cmd.roster=true;cmd.physicalInput=true;cmd.physical=q;
+        pendingCount_.fetch_add(1,std::memory_order_release);
+        if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1);rosterBusy_.store(false);return 0;}
+        return q.sequence;
+    }
+    bool sceneViewAvailable()const noexcept{return sceneAvailable_.load(std::memory_order_acquire);}
+    void selectScenes(bool selected)noexcept{
+        if(sceneSelected_.exchange(selected,std::memory_order_acq_rel)!=selected){
+            sceneAvailable_.store(false,std::memory_order_release);sceneView_.store({},std::memory_order_release);
+        }
+    }
+    std::shared_ptr<const SceneView> sceneView()const noexcept{return sceneView_.load(std::memory_order_acquire);}
+    bool takeSceneAck(SceneAck& ack)noexcept{return sceneAcks_.tryPop(ack);}
+    std::uint64_t submitSceneAction(SceneAction action,std::uint64_t token=0){
+        const auto view=sceneView();
+        if(stop_.load()||phase()!=HelperPhase::active||!sceneSelected_.load()||!sceneViewAvailable()||
+           !view||!view->allows(action,token)||serial_==UINT64_MAX)return 0;
+        bool expected=false;if(!sceneBusy_.compare_exchange_strong(expected,true,std::memory_order_acq_rel))return 0;
+        Command q;q.scene=true;q.sceneRequest={++serial_,view->workspace,view->context,token,action};
+        pendingCount_.fetch_add(1,std::memory_order_release);
+        if(!commands_.tryPush(q)){pendingCount_.fetch_sub(1,std::memory_order_release);sceneBusy_.store(false,std::memory_order_release);return 0;}
+        return q.sceneRequest.ticket;
+    }
     bool playerTransportAvailable()const noexcept{return playerAvailable_.load(std::memory_order_acquire);}
     void selectPlayerTransport(bool selected)noexcept{
         if(playerSelected_.exchange(selected,std::memory_order_acq_rel)!=selected){
@@ -200,6 +234,27 @@ public:
         if(!commands_.tryPush(q)){pendingCount_.fetch_sub(1,std::memory_order_release);playerBusy_.store(false,std::memory_order_release);return 0;}
         return q.playerRequest.ticket;
     }
+    bool dlmsAvailable()const noexcept{return dlmsAvailable_.load(std::memory_order_acquire);}
+    void selectDlms(bool selected)noexcept{
+        if(dlmsSelected_.exchange(selected,std::memory_order_acq_rel)!=selected){
+            dlmsAvailable_.store(false,std::memory_order_release);dlmsView_.store({},std::memory_order_release);
+        }
+    }
+    std::shared_ptr<const DlmsView> dlmsView()const noexcept{return dlmsView_.load(std::memory_order_acquire);}
+    bool takeDlmsAck(DlmsAck& ack)noexcept{return dlmsAcks_.tryPop(ack);}
+    std::uint64_t submitDlmsPrepare(){return submitDlms(DlmsField::prepare,0,0.);}
+    std::uint64_t submitDlms(DlmsField field,std::uint64_t token,double value){
+        const auto view=dlmsView();
+        if(stop_.load()||phase()!=HelperPhase::active||!dlmsSelected_.load()||!dlmsAvailable()||
+           !view||!dlmsValueAllowed(field,value)||serial_==UINT64_MAX)return 0;
+        if(field==DlmsField::prepare){if(!view->preparable||token!=0)return 0;}
+        else if(!view->editable||!token||token>view->rows.size())return 0;
+        bool expected=false;if(!dlmsBusy_.compare_exchange_strong(expected,true,std::memory_order_acq_rel))return 0;
+        Command cmd;cmd.dlms=true;cmd.dlmsRequest={++serial_,view->workspace,view->epoch,view->revision,token,field,value};
+        pendingCount_.fetch_add(1,std::memory_order_release);
+        if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1,std::memory_order_release);dlmsBusy_.store(false,std::memory_order_release);return 0;}
+        return cmd.dlmsRequest.ticket;
+    }
     void selectDevice(bool selected)noexcept{deviceSelected_.store(selected,std::memory_order_release);}
     std::shared_ptr<const HelperAuxView> deviceView()const noexcept{return deviceView_.load(std::memory_order_acquire);}
     bool takeDeviceAck(HelperDetailAck& ack)noexcept{return deviceAcks_.tryPop(ack);}
@@ -216,11 +271,13 @@ public:
         return cmd.deviceSequence;
     }
 private:
-    struct Command {bool edit=false;Intent scalar{};DetailIntent detail{};bool parameter=false;ParamIntent param{};bool roster=false;RosterIntent rosterIntent{};bool device=false;NativeRemoteDeviceGateway::Choice deviceChoice{};
+    struct Command {bool edit=false;Intent scalar{};DetailIntent detail{};bool parameter=false;ParamIntent param{};bool roster=false;RosterIntent rosterIntent{};bool physicalInput=false;PhysicalInputIntent physical{};bool device=false;NativeRemoteDeviceGateway::Choice deviceChoice{};
         bool browserToggle=false;BrowserTransportIntent browserIntent{};
         std::uint64_t deviceWorkspace=0,deviceRevision=0,deviceSequence=0;
         bool pluginScan=false;std::uint64_t pluginWorkspace=0,pluginSequence=0;
-        bool player=false;PlayerTransportRequest playerRequest{};};
+        bool player=false;PlayerTransportRequest playerRequest{};
+        bool scene=false;SceneRequest sceneRequest{};
+        bool dlms=false;DlmsRequest dlmsRequest{};};
     using Clock=std::chrono::steady_clock;
     static constexpr std::array<Operation,4> operations{Operation::faderDb,Operation::pan,Operation::mute,Operation::solo};
     static std::optional<std::size_t> index(Operation op){
@@ -573,6 +630,42 @@ private:
         next->live=projection->admitted&&projection->liveRosterVerified&&!projection->logicalOnly;next->revision=++nativeViewSerial_;
         nativeView_.store(next,std::memory_order_release);return true;
     }
+    bool refreshScenes(LanClient& c){
+        LanFrame answer;if(!exchange(c,"SCSTATE",answer))return false;
+        const auto raw=answer.view();
+        if(raw=="SCENE_UNAVAILABLE"||raw.starts_with("ERROR\t")){
+            sceneAvailable_.store(false,std::memory_order_release);sceneView_.store({},std::memory_order_release);return true;
+        }
+        const auto json=juce::JSON::parse(juce::String::fromUTF8(raw.data(),static_cast<int>(raw.size())));
+        const auto next=decodeSceneView(json);if(!next)return false;
+        // Canonical recall replaced the workspace: discard old partial view
+        // and cached plugin presentation even if the catalog hash is unchanged.
+        const auto native=nativeSnapshot();
+        if(native){const auto w=armix::native_mixer::decimalId(native->data.getProperty("workspaceGeneration",{}),true);
+            if(w&&*w!=next->workspace)unavailableNative();}
+        const auto old=sceneView();
+        if(!old||old->workspace!=next->workspace||old->revision!=next->revision)
+            sceneView_.store(std::make_shared<const SceneView>(*next),std::memory_order_release);
+        sceneAvailable_.store(true,std::memory_order_release);return true;
+    }
+    bool sceneResponse(std::string_view wire,std::uint64_t ticket,std::string_view prefix,bool& force){
+        const auto ack=decodeSceneAck(wire,prefix);if(!ack||ack->ticket!=ticket)return false;
+        if(ack->result==SceneResult::pending)return true;
+        activeScene_.reset();force=true;finishScene_=*ack;return true;
+    }
+    bool refreshDlms(LanClient& c){
+        LanFrame answer;if(!exchange(c,"DLMS_GET",answer))return false;
+        const auto raw=answer.view();auto v=decodeDlmsView(raw);
+        if(v){
+            const auto prior=dlmsView();
+            if(!prior||*prior!=*v)dlmsView_.store(std::make_shared<DlmsView>(std::move(*v)),std::memory_order_release);
+            dlmsAvailable_.store(true,std::memory_order_release);
+        }else{
+            if(raw!="DLMS_UNAVAILABLE"&&!raw.starts_with("ERROR\t"))return false;
+            dlmsAvailable_.store(false,std::memory_order_release);dlmsView_.store({},std::memory_order_release);
+        }
+        return true;
+    }
     bool refreshPlayerTransport(LanClient& c){
         LanFrame answer;if(!exchange(c,"PLYSTATE",answer))return false;
         const auto wire=answer.view();
@@ -608,6 +701,8 @@ private:
                     ok=true;auto refreshAt=Clock::now(),detailAt=refreshAt,resultAt=refreshAt,paramAt=refreshAt,paramResultAt=refreshAt,rosterAt=refreshAt,rosterResultAt=refreshAt,deviceAt=refreshAt,deviceResultAt=refreshAt;
                     auto nativeAt=refreshAt,browserAt=refreshAt,browserResultAt=refreshAt;bool priorBrowser=false;
                     auto playerAt=refreshAt,playerResultAt=refreshAt;bool priorPlayer=false,forcePlayer=false;
+                    auto sceneAt=refreshAt,sceneResultAt=refreshAt;bool priorScene=false,forceScene=false;
+                    auto dlmsAt=refreshAt;bool priorDlms=false;
                     bool forceReceipt=false,forceDetail=false,forceParam=false,forceRoster=false,forceDevice=false;bool priorRoster=false,priorDevice=false;std::shared_ptr<const ParamSelection> priorParam;std::uint64_t priorSelection=0;
                     while(!stop_.load(std::memory_order_acquire)){
                         const auto selection=selectedDetail_.load(std::memory_order_acquire);
@@ -619,15 +714,35 @@ private:
                         if(deviceSelected!=priorDevice){priorDevice=deviceSelected;forceDevice=true;deviceAt=Clock::now();}
                         const bool browserSelected=browserSelected_.load(std::memory_order_acquire);
                         if(browserSelected!=priorBrowser){priorBrowser=browserSelected;browserAt=Clock::now();}
+                        const bool sceneSelected=sceneSelected_.load(std::memory_order_acquire);
+                        if(sceneSelected!=priorScene){priorScene=sceneSelected;forceScene=true;sceneAt=Clock::now();}
                         const bool playerSelected=playerSelected_.load(std::memory_order_acquire);
                         if(playerSelected!=priorPlayer){priorPlayer=playerSelected;forcePlayer=true;playerAt=Clock::now();}
+                        const bool dlmsSelected=dlmsSelected_.load(std::memory_order_acquire);
+                        if(dlmsSelected!=priorDlms){priorDlms=dlmsSelected;dlmsAt=Clock::now();}
                         Command q;
                         if(commands_.tryPop(q)){
                             pendingCount_.fetch_sub(1,std::memory_order_acq_rel);
-                            if(q.browserToggle){
+                            if(q.dlms){
+                                LanFrame answer;
+                                if(!exchange(c,encodeDlmsRequest(q.dlmsRequest),answer)){ok=false;break;}
+                                const auto ack=decodeDlmsAck(answer.view());
+                                if(!ack||ack->ticket!=q.dlmsRequest.ticket){ok=false;break;}
+                                // Terminal native receipt plus the latest host
+                                // snapshot. A subsequent local edit may already
+                                // have changed the value; never replay.
+                                if(dlmsSelected&&!refreshDlms(c)){ok=false;break;}
+                                if(!dlmsAcks_.tryPush(*ack)){ok=false;break;}
+                                dlmsBusy_.store(false,std::memory_order_release);dlmsAt=Clock::now()+700ms;
+                            }else if(q.browserToggle){
                                 LanFrame answer;activeBrowser_=q.browserIntent.sequence;
                                 if(!exchange(c,encodeBrowserToggle(q.browserIntent),answer)||!browserTransportResponse(answer.view(),q.browserIntent.sequence,"BROWSER_ACK")){ok=false;break;}
                                 browserResultAt=Clock::now()+120ms;
+                            }else if(q.scene){
+                                LanFrame answer;activeScene_=q.sceneRequest.ticket;
+                                if(!exchange(c,encodeSceneRequest(q.sceneRequest),answer)||
+                                   !sceneResponse(answer.view(),q.sceneRequest.ticket,"SC_ACK",forceScene)){ok=false;break;}
+                                sceneResultAt=Clock::now()+200ms;
                             }else if(q.player){
                                 LanFrame answer;activePlayer_=q.playerRequest.ticket;
                                 if(!exchange(c,encodePlayerTransportRequest(q.playerRequest),answer)||
@@ -646,9 +761,9 @@ private:
                                 if(!exchange(c,wire,answer)||!deviceResponse(answer.view(),q.deviceSequence,"IO_ACK",forceDevice)){ok=false;break;}
                                 deviceResultAt=Clock::now();
                             }else if(q.roster){
-                                LanFrame answer;activeRoster_=q.rosterIntent.sequence;
-                                if(!exchange(c,encodeRosterEdit(q.rosterIntent),answer)||
-                                   !rosterResponse(answer.view(),q.rosterIntent.sequence,"ROSTER_ACK",forceRoster)){ok=false;break;}
+                                LanFrame answer;const auto sequence=q.physicalInput?q.physical.sequence:q.rosterIntent.sequence;activeRoster_=sequence;
+                                if(!exchange(c,q.physicalInput?encodePhysicalInput(q.physical):encodeRosterEdit(q.rosterIntent),answer)||
+                                   !rosterResponse(answer.view(),sequence,"ROSTER_ACK",forceRoster)){ok=false;break;}
                                 rosterResultAt=Clock::now()+150ms;
                             }else if(q.parameter){
                                 LanFrame answer;activeParam_=q.param.sequence;
@@ -675,6 +790,9 @@ private:
                                 forceReceipt=true;refreshAt=Clock::now();
                             }
                         }
+                        if(dlmsSelected&&!pendingCount_.load(std::memory_order_acquire)&&Clock::now()>=dlmsAt){
+                            if(!refreshDlms(c)){ok=false;break;}dlmsAt=Clock::now()+700ms;
+                        }else if(!dlmsSelected&&dlmsView())dlmsView_.store({},std::memory_order_release);
                         if(activeBrowser_&&Clock::now()>=browserResultAt){
                             LanFrame answer;const auto seq=*activeBrowser_;
                             if(!exchange(c,"BRESULT\t"+std::to_string(seq),answer)||
@@ -689,6 +807,21 @@ private:
                             // Do not allow a stale tab snapshot to survive close/reopen.
                             if(browserTransportView())browserView_.store({},std::memory_order_release);
                             if(finishBrowser_){finishBrowser_=false;browserBusy_.store(false,std::memory_order_release);}
+                        }
+                        if(activeScene_&&Clock::now()>=sceneResultAt){
+                            LanFrame answer;const auto ticket=*activeScene_;
+                            if(!exchange(c,"SCRESULT\t"+std::to_string(ticket),answer)||
+                               !sceneResponse(answer.view(),ticket,"SC_RESULT",forceScene)){ok=false;break;}
+                            sceneResultAt=Clock::now()+300ms;
+                        }
+                        if(finishScene_||(sceneSelected&&(forceScene||Clock::now()>=sceneAt))){
+                            if(!refreshScenes(c)){ok=false;break;}
+                            if(finishScene_){
+                                const auto receipt=*finishScene_;finishScene_.reset();
+                                if(!sceneAcks_.tryPush(receipt)){ok=false;break;}
+                                sceneBusy_.store(false,std::memory_order_release);
+                            }
+                            forceScene=false;sceneAt=Clock::now()+900ms;
                         }
                         if(activePlayer_&&Clock::now()>=playerResultAt){
                             LanFrame answer;const auto ticket=*activePlayer_;
@@ -766,6 +899,8 @@ private:
         browserTransportAvailable_.store(false,std::memory_order_release);browserView_.store({},std::memory_order_release);
         browserBusy_.store(false,std::memory_order_release);
         playerAvailable_.store(false,std::memory_order_release);playerView_.store({},std::memory_order_release);playerBusy_.store(false,std::memory_order_release);
+        sceneAvailable_.store(false,std::memory_order_release);sceneView_.store({},std::memory_order_release);sceneBusy_.store(false,std::memory_order_release);
+        dlmsAvailable_.store(false,std::memory_order_release);dlmsBusy_.store(false,std::memory_order_release);dlmsView_.store({},std::memory_order_release);
         phase_.store(ok||stop_.load()?HelperPhase::ended:HelperPhase::failed,std::memory_order_release);
         done_.store(true,std::memory_order_release);
     }
@@ -796,10 +931,17 @@ private:
     std::atomic<std::shared_ptr<const BrowserTransportView>> browserView_;
     armix::rt::SpscQueue<BrowserTransportAck,32> browserAcks_;
     std::optional<std::uint64_t> activeBrowser_;bool finishBrowser_=false,browserUnsupported_=false;
+    std::atomic<bool> sceneSelected_{false},sceneBusy_{false},sceneAvailable_{false};
+    std::atomic<std::shared_ptr<const SceneView>> sceneView_;
+    armix::rt::SpscQueue<SceneAck,32> sceneAcks_;
+    std::optional<std::uint64_t> activeScene_;std::optional<SceneAck> finishScene_;
     std::atomic<bool> playerSelected_{false},playerBusy_{false},playerAvailable_{false};
     std::atomic<std::shared_ptr<const PlayerTransportView>> playerView_;
     armix::rt::SpscQueue<PlayerTransportAck,32> playerAcks_;
     std::optional<std::uint64_t> activePlayer_;std::optional<PlayerTransportAck> finishPlayer_;
+    std::atomic<bool> dlmsSelected_{false},dlmsAvailable_{false},dlmsBusy_{false};
+    std::atomic<std::shared_ptr<const DlmsView>> dlmsView_;
+    armix::rt::SpscQueue<DlmsAck,32> dlmsAcks_;
     std::atomic<bool> nativeSelected_{false};
     std::atomic<PluginScanStatus> pluginScanStatus_{PluginScanStatus::idle};
     std::atomic<std::shared_ptr<const HelperAuxView>> nativeView_;

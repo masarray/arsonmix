@@ -329,7 +329,7 @@ int main(int argc,char** argv){
     full.setSize(1078,890);
     juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
     png(full,out.getChildFile("arsonlink-native-full-1078.png"));
-    const auto remoteTab=[&](juce::DocumentWindow& window,const char* id){
+    const auto findWorkflowTab=[&](juce::DocumentWindow& window,const char* id){
         return dynamic_cast<NativeWorkflowTab*>(window.getContentComponent()->findChildWithID(id));
     };
     const auto assertFullTabs=[&](juce::DocumentWindow& window){
@@ -338,7 +338,7 @@ int main(int argc,char** argv){
             "arsonlink.full.tab.record","arsonlink.full.tab.dlms","arsonlink.full.tab.remote"};
         int right=0,selected=0;
         for(auto id:ids){
-            auto* tab=remoteTab(window,id);require(tab&&tab->isShowing()&&tab->getWidth()>=52,
+            auto* tab=findWorkflowTab(window,id);require(tab&&tab->isShowing()&&tab->getWidth()>=52,
                 "each real shared workflow tab remains visible at compact and normal size");
             require(tab->getX()>=right&&tab->getRight()<=window.getContentComponent()->getWidth(),
                 "nonoverlapping native tab hit boxes, no clipping");
@@ -352,28 +352,38 @@ int main(int argc,char** argv){
         for(int i=0;i<root.getNumChildComponents();++i)if(auto* c=self(*root.getChildComponent(i),id,self))return c;
         return nullptr;
     };
-    auto* browserTab=remoteTab(full,"arsonlink.full.tab.browser");require(browserTab,"browser workflow");
+    auto* browserTab=findWorkflowTab(full,"arsonlink.full.tab.browser");require(browserTab,"browser workflow");
     browserTab->onClick();
     auto* browserControl=findRemoteControl(*full.getContentComponent(),"arsonlink.full.browser.playPause",findRemoteControl);
     require(browserTab->getToggleState()&&browserControl&&browserControl->isShowing()&&!browserControl->isEnabled(),
         "missing host Browser capability is never simulated by local browser");
     png(full,out.getChildFile("arsonlink-native-browser-workflow.png"));
-    auto* routingTab=remoteTab(full,"arsonlink.full.tab.routing");routingTab->onClick();
+    auto* routingTab=findWorkflowTab(full,"arsonlink.full.tab.routing");routingTab->onClick();
     auto* matrixControl=findRemoteControl(*full.getContentComponent(),"arsonlink.full.routing",findRemoteControl);
     require(matrixControl&&matrixControl->isShowing()&&matrixControl->isEnabled()&&!browserControl->isShowing(),
         "routing ribbon exposes existing actual native matrix, hides previous tools");
     png(full,out.getChildFile("arsonlink-native-routing-workflow.png"));
-    auto* fxTab=remoteTab(full,"arsonlink.full.tab.effects");fxTab->onClick();
+    auto* fxTab=findWorkflowTab(full,"arsonlink.full.tab.effects");fxTab->onClick();
     auto* pluginControl=findRemoteControl(*full.getContentComponent(),"arsonlink.full.plugins",findRemoteControl);
     require(pluginControl&&pluginControl->isShowing()&&pluginControl->isEnabled()&&!matrixControl->isShowing(),
         "Effects shows real host-catalog Plugin Manager, no local plugin owner");
     png(full,out.getChildFile("arsonlink-native-effects-workflow.png"));
-    auto* playerTab=remoteTab(full,"arsonlink.full.tab.player");playerTab->onClick();
+    auto* playerTab=findWorkflowTab(full,"arsonlink.full.tab.player");playerTab->onClick();
     auto* playerControl=findRemoteControl(*full.getContentComponent(),"arsonlink.full.player.toggle",findRemoteControl);
     require(playerControl&&playerControl->isShowing()&&!playerControl->isEnabled()&&!pluginControl->isShowing(),
         "Player opens shared transport ribbon without a local media owner");
     png(full,out.getChildFile("arsonlink-native-player-workflow.png"));
-    remoteTab(full,"arsonlink.full.tab.mixer")->onClick();
+    auto* scenesTab=findWorkflowTab(full,"arsonlink.full.tab.scenes");scenesTab->onClick();
+    auto* sceneControl=findRemoteControl(*full.getContentComponent(),"arsonlink.full.scene.recall",findRemoteControl);
+    require(sceneControl&&sceneControl->isShowing()&&!sceneControl->isEnabled()&&!playerControl->isShowing(),
+        "Scenes has a real ribbon without invented host scene authority");
+    png(full,out.getChildFile("arsonlink-native-scenes-workflow.png"));
+    auto* dlmsTab=findWorkflowTab(full,"arsonlink.full.tab.dlms");dlmsTab->onClick();
+    auto* dlmsControl=findRemoteControl(*full.getContentComponent(),"arsonlink.full.dlms.gain",findRemoteControl);
+    require(dlmsControl&&dlmsControl->isShowing()&&!dlmsControl->isEnabled()&&!sceneControl->isShowing(),
+        "DLMS real fields only enabled after host design capability");
+    png(full,out.getChildFile("arsonlink-native-dlms-workflow.png"));
+    findWorkflowTab(full,"arsonlink.full.tab.mixer")->onClick();
     require(nativeHelperWrites==0,"tab navigation never mutates host");
 
     // Same production opposite-skin method, while the real authenticated
@@ -455,10 +465,10 @@ int main(int argc,char** argv){
     require(audioIo&&audioIo->isShowing()&&audioIo->isEnabled(),"audio setup remains accessible offline");
     assertFullTabs(offlineFull);
     int requestedDevicePanel=0;offlineFull.onOpenDevice()=[&]{++requestedDevicePanel;};
-    remoteTab(offlineFull,"arsonlink.full.io")->onClick();
+    findWorkflowTab(offlineFull,"arsonlink.full.io")->onClick();
     require(requestedDevicePanel==1,"offline Audio I/O tab opens the actual supplied device port once");
     png(offlineFull,out.getChildFile("arsonlink-native-offline-io-workflow.png"));
-    remoteTab(offlineFull,"arsonlink.full.tab.mixer")->onClick();
+    findWorkflowTab(offlineFull,"arsonlink.full.tab.mixer")->onClick();
     const auto dragHeader=[&](juce::Component& h,juce::DocumentWindow& w){
         auto source=juce::Desktop::getInstance().getMainMouseSource();
         const auto previousPointer=source.getScreenPosition();

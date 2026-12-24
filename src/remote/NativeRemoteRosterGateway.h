@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../../engine/remote/RemoteRosterContract.h"
+#include "../../engine/remote/RemotePhysicalInputContract.h"
+#include "../native_mixer/NativePhysicalPatch.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <functional>
 #include <limits>
@@ -22,11 +24,11 @@ public:
     enum class Result {unknown,pending,accepted,rejected,outcomeUnknown};
     struct Started {juce::var request;Result result=Result::rejected;};
     explicit NativeRemoteRosterGateway(LocalOwns owns={}):localOwns_(std::move(owns)){}
-    void reset(){gate_.invalidate();pending_={};sequence_=generation_=created_=0;signature_.clear();result_=Result::unknown;}
+    void reset(){physical_.invalidate();gate_.invalidate();pending_={};sequence_=generation_=created_=0;signature_.clear();result_=Result::unknown;}
     bool busy()const noexcept{return result_==Result::pending;}
     Result result(std::uint64_t seq)const noexcept{return seq&&seq==sequence_?result_:Result::unknown;}
     std::uint64_t created(std::uint64_t seq)const noexcept{return result(seq)==Result::accepted?created_:0;}
-    void localChanged(std::uint64_t){signature_.clear();}
+    void localChanged(std::uint64_t channel){signature_.clear();if(busy()&&pending_.physical&&(!channel||channel==pending_.channel)){physical_.invalidate();result_=Result::outcomeUnknown;}}
     static std::string_view name(Result r)noexcept{
         switch(r){case Result::pending:return "PENDING";case Result::accepted:return "ACCEPTED";case Result::rejected:return "REJECTED";case Result::outcomeUnknown:return "OUTCOME_UNKNOWN";default:return "UNKNOWN";}
     }
@@ -118,8 +120,33 @@ public:
         sequence_=q.sequence;created_=0;pending_=std::move(next);result_=Result::pending;
         return {request,result_};
     }
+    Started beginPhysical(const Projection& p,const juce::var& snapshot,const PhysicalInputIntent& q,const Scope& scope,double now){
+        using namespace armix::native_mixer;
+        if(!live(p)||!scope||!q.valid()||busy()||q.sequence<=sequence_||
+           q.observed!=revision(p)||!scope(ChannelId{q.channel})||owned(q.channel)||owned(0)||
+           !physicalPatchAdmitted(p,snapshot))return {};
+        const auto* c=p.find(q.channel);if(!c||!c->known||c->role!="INPUT")return {};
+        const auto source=physicalRow(snapshot.getProperty("graph",{}).getProperty("channels",{}),q.channel,"id").getProperty("source",{});
+        if(source.getProperty("bindingState",{})==juce::var("NEEDS_REMAP")||
+           source.getProperty("requestedSwitchTicket",{}).toString()!=source.getProperty("appliedSwitchTicket",{}).toString())return {};
+        const int left=int(q.left)-1,right=int(q.right)-1;
+        auto choices=physicalChoices(p,snapshot,q.channel,false);
+        const auto mode=q.right?"STEREO":q.left?"MONO":"NONE";
+        auto chosen=std::find_if(choices.begin(),choices.end(),[&](const auto& x){return x.mode==mode&&x.left==left&&x.right==right;});
+        std::optional<PhysicalChoice> custom;
+        if(chosen==choices.end()&&q.right)custom=customStereoInputChoice(p,snapshot,q.channel,left,right);
+        if(chosen==choices.end()&&!custom)return {};
+        const auto& choice=custom?*custom:*chosen;
+        auto request=physical_.begin(p,snapshot,q.channel,false,choice,now);
+        if(!request.isObject())return {};
+        Pending next;next.physical=true;next.context=q.observed;next.channel=q.channel;next.started=now;
+        next.id=request.getProperty("requestId",{}).toString();
+        sequence_=q.sequence;created_=0;pending_=std::move(next);result_=Result::pending;
+        return {request,result_};
+    }
     bool acceptAck(const juce::var& ack){
         if(!busy()||ack.getProperty("requestId",{})!=juce::var(pending_.id))return false;
+        if(pending_.physical){if(!physical_.acceptAck(ack))return false;if(!physical_.pending)result_=Result::rejected;return true;}
         if(pending_.ack)return true;
         if(pending_.gated){
             if(!gate_.acceptAck(ack))return false;
@@ -141,13 +168,14 @@ public:
     void service(const std::optional<Projection>& p,const juce::var& snapshot,double now){
         if(!busy())return;
         if(now-pending_.started>16000.){
-            gate_.invalidate();result_=Result::outcomeUnknown;return;
+            physical_.invalidate();gate_.invalidate();result_=Result::outcomeUnknown;return;
         }
         if(!p)return;
         if(p->workspace!=pending_.context.workspace||p->epoch!=pending_.context.device){
             gate_.invalidate();result_=Result::outcomeUnknown;return;
         }
         if(!live(*p))return;
+        if(pending_.physical){physical_.observe(*p,snapshot,now);if(!physical_.pending)result_=physical_.status=="Physical patch verified"?Result::accepted:Result::outcomeUnknown;return;}
         if(pending_.gated){
             gate_.observe(*p,now);
             if(!gate_.pending)result_=gate_.status=="Accepted"?Result::accepted:Result::outcomeUnknown;
@@ -164,7 +192,7 @@ public:
         }
     }
 private:
-    struct Pending {RosterKind kind{};Revision context{};std::uint64_t channel=0,acceptedGraph=0,appearance=0;double started=0;bool ack=false,gated=false;juce::String id,expectedName;};
+    struct Pending {RosterKind kind{};Revision context{};std::uint64_t channel=0,acceptedGraph=0,appearance=0;double started=0;bool ack=false,gated=false,physical=false;juce::String id,expectedName;};
     static bool live(const Projection& p){return p.admitted&&p.liveRosterVerified&&!p.logicalOnly;}
     static bool eligible(const Channel& c,const Projection& p){return c.known&&c.id!=p.main&&(c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN");}
     bool owned(std::uint64_t channel)const{return localOwns_&&localOwns_(channel);}
@@ -190,7 +218,7 @@ private:
         }
         return generation_;
     }
-    Gate gate_;LocalOwns localOwns_;
+    Gate gate_;armix::native_mixer::PhysicalPatchIntent physical_;LocalOwns localOwns_;
     Pending pending_;Result result_=Result::unknown;
     std::uint64_t sequence_=0,generation_=0,created_=0;
     juce::String signature_;

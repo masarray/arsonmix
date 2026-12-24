@@ -1637,7 +1637,7 @@ public:
                         if(remoteHelp_)remoteHelp_->ack(ack);
                         if(error.isEmpty())emitApprovedNativeSnapshot();
                     }else if(action=="routingM4Control"||action=="routingNativeFxRackBypass"||action=="routingNativeFxInsertBypass"||
-                            action=="routingNativeTrackCreate"||action=="routingNativeBusCreate"||action=="routingNativeTrackDelete"||action=="routingNativeBusDelete")onAction(request);
+                            action=="routingNativeTrackCreate"||action=="routingNativeBusCreate"||action=="routingNativeTrackDelete"||action=="routingNativeBusDelete"||action=="routingNativeSourcePatch")onAction(request);
                     else handleApprovedNativeControl(request);
                 },
                 [this](const armix::remote::ControlTarget& target){
@@ -1674,6 +1674,10 @@ public:
             });
             remoteHelp_->setPlayerTransport([this]{return remotePlayerTransportSnapshot();},
                 [this](armix::remote::PlayerTransportOperation operation){return dispatchRemotePlayerTransport(operation);});
+            remoteHelp_->setSceneTransport([this]{return remoteSceneHostState();},
+                [this](const juce::var& request){onAction(request);});
+            remoteHelp_->setDlmsControl([this]{return remoteDlmsSnapshot();},
+                [this](const armix::remote::DlmsRequest& q){return dispatchRemoteDlms(q);});
             nativeMixerHost_->setRemoteHelpWorkspace(&remoteHelp_->workspace(),&remoteHelp_->toolbar());
             nativeMixerHost_->onRemoteWorkspaceOpen=[this]{if(remoteHelp_)remoteHelp_->open();};
             nativeMixerHost_->onRemoteWorkspaceClose=[this]{if(remoteHelp_)remoteHelp_->close();};
@@ -5861,8 +5865,8 @@ private:
         return target;
     }
 #if defined(ARMIX_ARSONLINK_LAN_DEV)
-    // Use the existing built-in parameter descriptors and audio mailbox, not
-    // arbitrary setStateInformation or a second DSP state/parameter owner.
+    // Use the existing built-in audio mailbox and isolated VST3 worker
+    // receipts, not arbitrary setStateInformation or a second DSP owner.
     armix::mixer::LiveChannelFxGraph::InstanceLease remoteBuiltinParamLease(
         const armix::remote::ParamSelection& s) {
         const auto instance=armix::remote::NativeRemoteParamGateway::jstr(s.instance);
@@ -5874,13 +5878,16 @@ private:
         if(!p||!p->admitted||!p->liveRosterVerified||p->logicalOnly||!row||!row->known)return {};
         for(std::size_t i=0;i<row->effects.size();++i){
             const auto& f=row->effects[i];
-            if(f.instance!=instance||f.catalog!=catalog)continue;
+            if(f.instance!=instance||armix::remote::NativeRemotePluginCatalog::wireId(f.catalog)!=catalog)continue;
             auto owner=engine_.leaseNativeVst3Editor(p->epoch,p->revision,
                 armix::mixer::ChannelId{s.channel},i,instance);
             if(!owner||!owner->processor||owner->processFaulted()||
-               owner->instanceId!=instance||owner->catalogId!=catalog)return {};
-            if(!dynamic_cast<armix::builtin_fx::NativeMidiScalarOwner*>(owner->processor.get()))return {};
-            return owner;
+               owner->instanceId!=instance||owner->catalogId!=f.catalog)return {};
+            if(dynamic_cast<armix::builtin_fx::NativeMidiScalarOwner*>(owner->processor.get()))return owner;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+            if(dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(owner->processor.get()))return owner;
+#endif
+            return {};
         }
         return {};
     }
@@ -5888,8 +5895,27 @@ private:
         const armix::remote::ParamSelection& s) {
         auto lease=remoteBuiltinParamLease(s);
         if(!lease)return {};
-        auto& scalar=*dynamic_cast<armix::builtin_fx::NativeMidiScalarOwner*>(lease->processor.get());
         armix::remote::NativeRemoteParamGateway::Rows rows;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(auto* runtime=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(lease->processor.get())){
+            // Canonical vendor parameter identities from the host worker.
+            // The remote UI is normalized controls, not the vendor editor.
+            const bool localOwner=runtime->remoteParameterLocalOwnerActive();
+            for(const auto& info:runtime->browseParameters()){
+                if(rows.size()>=128)break;
+                armix::remote::DetailToken<128> stable;
+                if(!stable.assign(info.id.toStdString())||stable.view().empty())continue;
+                const auto rd=runtime->midiParameterReadback(info.id,info.toggle);if(!rd)continue;
+                armix::midi::Accepted a{rd->value,1,rd->pendingTicket,rd->settledTicket,
+                    rd->pendingValue,rd->settledValue,rd->settledOk,rd->steps};
+                if(!armix::midi::valid(a)||std::any_of(rows.begin(),rows.end(),[&](const auto& r){return r.id==info.id;}))continue;
+                rows.push_back({info.id,armix::remote::NativeRemotePluginCatalog::label(info.name,"Parameter",48),a,
+                    !localOwner&&!rd->pendingTicket});
+            }
+            return rows;
+        }
+#endif
+        auto& scalar=*dynamic_cast<armix::builtin_fx::NativeMidiScalarOwner*>(lease->processor.get());
         if(scalar.midiCount()>128)return rows;
         for(std::size_t i=0;i<scalar.midiCount();++i){
             const auto spec=scalar.midiSpec(i);const auto accepted=scalar.midiRead(i);
@@ -5907,6 +5933,20 @@ private:
         const armix::remote::ParamSelection& s,const juce::String& id,double normalized,
         const std::shared_ptr<std::atomic<std::uint64_t>>& fence,std::uint64_t generation) {
         auto lease=remoteBuiltinParamLease(s);if(!lease)return {};
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(auto* runtime=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(lease->processor.get())){
+            if(runtime->remoteParameterLocalOwnerActive())return {};
+            for(const auto& info:runtime->browseParameters())if(info.id==id){
+                const auto before=runtime->midiParameterReadback(id,info.toggle);
+                if(!before||before->pendingTicket||
+                   !runtime->queueMidiParameterValue(id,info.toggle,float(normalized),fence,generation))return {};
+                const auto accepted=runtime->midiParameterReadback(id,info.toggle);if(!accepted)return {};
+                const auto ticket=accepted->pendingTicket?accepted->pendingTicket:accepted->settledTicket;
+                return {ticket!=0&&ticket!=before->settledTicket,ticket};
+            }
+            return {};
+        }
+#endif
         auto& scalar=*dynamic_cast<armix::builtin_fx::NativeMidiScalarOwner*>(lease->processor.get());
         if(scalar.midiPending()||!scalar.midiNativeQuiescent())return {};
         const auto token=id.toStdString();
@@ -14937,6 +14977,9 @@ private:
     }
 
     void publishNativeShowReceipt(const juce::String& event,juce::var ack){
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+        if(remoteHelp_&&remoteHelp_->acceptSceneReceipt(event,ack))return;
+#endif
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         // The native renderer may never have created a WebView. A worker
         // receipt must still reach the originating Show library.
@@ -14969,6 +15012,23 @@ private:
         emitNotice(error.isEmpty()?"Verified ChannelId Show operation complete · OUTPUT remains MUTED":
                                   "ChannelId Show unchanged: "+error,error.isNotEmpty());
     }
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+    std::optional<armix::remote::SceneHostState> remoteSceneHostState(){
+        if(sessionLifecycleShuttingDown_||updaterProbeMode_)return {};
+        const auto stamp=engine_.sessionCheckpointStamp();
+        armix::remote::SceneHostState state;
+        state.workspace=workspaceGeneration_;state.device=stamp.epoch;state.graph=stamp.graph;
+        state.output=engine_.outputArmRevision();state.outputsDisarmed=engine_.allOutputsDisarmed();
+        state.canBrowse=!deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_;
+        // Preserve the actual modern ChannelId Show capture/recall contract.
+        // Browse still works without active audio; mutations never auto-mute.
+        const auto lab=engine_.status().getProperty("dryRoutingLab",{});
+        const bool canonical=bool(lab.getProperty("nativeChannelIdPcmActive",false));
+        const bool ready=canonical&&state.canBrowse&&stamp.epoch&&stamp.graph&&channelShowCurrent(stamp)&&state.outputsDisarmed;
+        state.canSave=ready&&!vendorSafeRecoveryActive()&&!engine_.hasRuntimeFxFault();
+        state.canRecall=ready;return state;
+    }
+#endif
     bool channelShowCurrent(const armix::session::CheckpointStamp& stamp) {
         return !sessionLifecycleShuttingDown_&&!deviceApply_.busy()&&
             !studioBackupBusy_&&!catalog_.busy()&&!mixerSessionWorker_.busy()&&
@@ -17188,6 +17248,65 @@ private:
     }
 
 #if defined(ARMIX_ARSONLINK_LAN_DEV)
+    std::optional<armix::remote::DlmsView> remoteDlmsSnapshot() const {
+        if(updaterProbeMode_||sessionLifecycleShuttingDown_)return {};
+        const auto& draft=engine_.dlmsDesign();
+        armix::remote::DlmsView view;
+        view.workspace=workspaceGeneration_;view.epoch=engine_.dryRoutingLabEpoch();view.revision=engine_.dlmsDesignRevision();
+        // The exact workspace/profile owner must have completed its startup
+        // restore before remote design edits, independent of PCM admission.
+        view.editable=dlmsProfileLoaded_&&dlmsProfileSession_==mixerSessionId_&&
+            dlmsProfileWorkspace_==workspaceGeneration_&&!deviceApply_.busy()&&!pendingDeviceApply_;
+        if(!draft){
+            view.preparable=view.editable&&engine_.dlmsCanPrepareEmptyDesign();
+            view.editable=false;
+            return view.preparable?std::optional<armix::remote::DlmsView>(std::move(view)):std::nullopt;
+        }
+        if(draft->outputs.empty()||draft->outputs.size()>armix::remote::dlmsMaxRows)return {};
+        view.rows.reserve(draft->outputs.size());
+        for(const auto& row:draft->outputs)view.rows.push_back({view.rows.size()+1,row.section,row.sourceSide,
+            row.gainDb,row.delayMs,row.ceilingDbfs,row.limiterEnabled});
+        return armix::remote::validDlmsView(view)?std::optional<armix::remote::DlmsView>(std::move(view)):std::nullopt;
+    }
+    bool dispatchRemoteDlms(const armix::remote::DlmsRequest& q){
+        const auto before=remoteDlmsSnapshot();const auto& draft=engine_.dlmsDesign();
+        if(!before||q.workspace!=before->workspace||q.epoch!=before->epoch||q.revision!=before->revision||
+           !armix::remote::dlmsValueAllowed(q.field,q.value))return false;
+        if(q.field==armix::remote::DlmsField::prepare){
+            if(!before->preparable||q.token!=0||!engine_.dlmsCanPrepareEmptyDesign())return false;
+            // Same owner and default as first local DLMS presentation.
+            // No route or endpoint is assigned and all new outputs are muted.
+            auto next=armix::lms::OfflineSpeakerEditor::newStereoFourWay();
+            if(!engine_.replaceDlmsDesign(q.revision,std::move(next)))return false;
+            const auto& accepted=engine_.dlmsDesign();
+            if(!accepted||accepted->outputs.size()!=8||!engine_.dlmsRoutes().empty())return false;
+            for(const auto& row:accepted->outputs)engine_.updateDlmsPendingMute(row.outputId,true);
+            const auto& intents=engine_.dlmsLocalIntents();
+            if(intents.size()!=8)return false;
+            for(const auto& row:accepted->outputs){
+                const auto it=intents.find(row.outputId);
+                if(it==intents.end()||it->second.type!=armix::lms::LocalOutputIntent::Type::none||
+                   it->second.identity.isNotEmpty()||it->second.device.isNotEmpty()||it->second.port.isNotEmpty()||
+                   it->second.pin!=-1||!it->second.mute)return false;
+            }
+            return engine_.dlmsRoutes().empty();
+        }
+        if(!before->editable||!draft||!q.token||q.token>draft->outputs.size())return false;
+        using F=armix::lms::ui::DlmsWorkspaceViewModel::Field;
+        F field=F::gain;
+        switch(q.field){
+            case armix::remote::DlmsField::gain:field=F::gain;break;
+            case armix::remote::DlmsField::delay:field=F::delay;break;
+            case armix::remote::DlmsField::ceiling:field=F::ceiling;break;
+            case armix::remote::DlmsField::prepare:return false;
+        }
+        // Same canonical DLMS scalar transaction as local gain/delay/limiter.
+        // Stable ID resolved at host from current accepted revision. Never
+        // call setDlmsRoute, mute/unmute, or create another audio graph.
+        const auto id=draft->outputs[static_cast<std::size_t>(q.token-1)].outputId;
+        armix::lms::ui::DlmsWorkspaceViewModel model(engine_);
+        return model.scalar(id,false,false,field,0,q.value,q.revision,draft->designRateHz);
+    }
     std::optional<armix::remote::PlayerTransportSnapshot> remotePlayerTransportSnapshot() const {
         using namespace armix::remote;
         using S=PlayerTransportState;using O=PlayerTransportOperation;
@@ -18293,13 +18412,15 @@ private:
     {
         auto action = args.getProperty ("action", {}).toString();
 #if defined(ARMIX_ARSONLINK_LAN_DEV)
-        if(remoteHelp_&&(action=="routingNativeTrackCreate"||action=="routingNativeBusCreate"||action=="routingNativeTrackDelete"||action=="routingNativeBusDelete"))remoteHelp_->localIntent(args);
+        if(remoteHelp_&&(action=="routingNativeTrackCreate"||action=="routingNativeBusCreate"||action=="routingNativeTrackDelete"||action=="routingNativeBusDelete"||action=="routingFxEditor"||action=="routingNativeSourcePatch"))remoteHelp_->localIntent(args);
         if(remoteHelp_&&(action=="playerPlay"||action=="playerPause"||action=="playerStop"||action=="playerPrevious"||action=="playerNext"||
             action=="playerSelect"||action=="playerPlayNow"||action=="playerSeek"||action=="playerChooseOutput"||
             action=="playerSelectSetlist"||action=="playerDeleteSetlist"||action=="playerNewSetlist"||action=="playerMoveSong"||
             action=="playerRemoveSong"||action=="playerUndoRemove"||action=="playerQueueNext"||action=="playerQueueAppend"||
             action=="playerQueueRemove"||action=="playerQueueMove"||action=="playerLoopToggle"||action=="playerCueGoIn"))
             remoteHelp_->localPlayerIntent();
+        if(remoteHelp_&&!nativeShowBusy_&&(action=="routingDryShowSave"||action=="routingDryShowRecall"||action=="routingDryShowRecover"))
+            remoteHelp_->localSceneIntent();
 #endif
 #if defined(_WIN32)
         if(action=="applicationInputList"||action=="applicationInputSelect"||action=="applicationInputStop")

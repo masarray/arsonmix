@@ -60,3 +60,17 @@ Visual references: [silver native helper](https://www.figma.com/design/fI4OYD8s0
 Professional benchmarks: [Yamaha DM3 Editor](https://id.yamaha.com/id/audio/portable-pa/products/apps-software/dm3-editor/),
 [Allen & Heath SQ remote layers](https://support.allen-heath.com/hc/en-gb/articles/46774266673425-SQ5-SQ6-SQ7-Getting-Started-Guide),
 [Soundcraft Ui24R](https://www.soundcraft.com/en-US/news/harman-professional-solutions-releases-soundcraft-ui24r-3-0-firmware-update.html).
+
+
+## R15 — full workflow shell and actual host control expansion (developer FIELD)
+
+The desktop helper now uses the original ten native workflow tabs, glass/optical ribbon controls, shared mixer bank and opposite hardware skin. Browser/Player/Scenes/DLMS domain polling is on demand only while the matching visible tab is selected; independent pending receipts still settle on hidden tabs. No second audio engine, browser media, remote filesystem or OS control. Plugin inventory changes alone trigger catalog retransmission, not every meter frame. All existing host-side controls remain subject to real capability and exact accepted readback; one authorized desktop session, phone scope remains narrow.
+
+- Audio I/O: actual driver/endpoints, supported rate/buffer and 64-bit enabled physical pin masks. Matrix input: actual scoped mono/stereo/unassign using verified host pins. Existing internal WIRE/SOF and rack retained. MAIN/MON/EXT output pair and vendor GUI control not yet remote (separate physical fade/ownership transaction required).
+- Effects: actual host installed VST3 inventory, opaque IDs, existing isolated scan worker, add/remove/reorder/bypass and supported normalized VST3 parameter worker receipts. Unsupported vendor custom graphics are not fabricated. No plugin imports, arbitrary scan paths or install.
+- Browser Play/Pause and Player Play/Pause/Stop/Prev/Next operate through existing host owners, not replicated media; browser requires compatible active runtime. No content/URLs/paths transmitted in transport.
+- Scenes: explicit Browse / Save new / Recall with exact accepted host receipts, host current output-disarmed prerequisite, no auto-mute, no arbitrary file paths; same authorized connection rebinds to a verified successful recalled workspace only.
+- DLMS: explicit Prepare when host profile proves empty and no output routes/physical intent, muted unassigned stereo four-way design; gain/delay/limiter ceiling through canonical design revision. No output rearm, physical patch, or complete graphical editor yet.
+- Record tab intentionally not given false functional controls: existing recorder can create/change destination. Next typed owner-pinned already-open project capture intent and explicit one-session capture scope. Internet relay deployment, physical two-PC and audio acceptance remain separate. This is developer scope, not a public release or full parity claim.
+
+Exact owner request audit: PR #1445 comment 8033894569. Core loopback 51596010477 passed real TLS, Browser/Player, I/O format and mask, FX/roster and canonical readback; earlier native UI probe had a test variable collision corrected in the cumulative source. Subsequent combined source includes external parameter, physical input, Scenes and DLMS additional regressions and visual probe. No whole app rebuild solely for docs.

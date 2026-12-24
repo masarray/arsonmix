@@ -49,6 +49,15 @@ public:
                 auto slot=slotIndex(req.getProperty("slot",{}));if(!slot||!token(req.getProperty("insertId",{}),q.detail.instance))return reject(req);
                 q.detail.kind=DetailKind::slotPower;q.detail.slot=*slot;
             }
+        }else if(action=="routingNativeSourcePatch"){
+            auto c=decimal(req.getProperty("channelId",{}));const auto l=req.getProperty("left",{}),r=req.getProperty("right",{});
+            if(!c||!same(req,"deviceEpoch",p->epoch)||!same(req,"graphRevision",p->revision)||!same(req,"rosterRevision",p->roster)||
+               !l.isInt()||!r.isInt()||!armix::native_mixer::remoteInputPatchAdmitted(*p,view_->data,*c))return reject(req);
+            const int left=int(l),right=int(r);const auto mode=req.getProperty("mode",{}).toString();
+            if(left < -1||left>=64||right < -1||right>=64||
+               !(mode=="NONE"?left==-1&&right==-1:mode=="MONO"?left>=0&&right==-1:mode=="STEREO"&&left>=0&&right>=0&&left!=right))return reject(req);
+            channel=*c;q.kind=Kind::physical;
+            q.physical.observed=q.context;q.physical.channel=channel;q.physical.left=std::uint64_t(left+1);q.physical.right=std::uint64_t(right+1);
         }else if(action=="routingNativeTrackDelete"||action=="routingNativeBusDelete"){
             auto c=decimal(req.getProperty("channelId",{}));auto batch=req.getProperty("channelIds",{});
             if(!c||!same(req,"deviceEpoch",p->epoch)||!same(req,"graphRevision",p->revision)||!same(req,"rosterRevision",p->roster))return reject(req);
@@ -80,7 +89,7 @@ public:
         q.channel=channel;
         const auto scope=q.kind==Kind::scalar?juce::String(std::string(wireOperation(q.op))):
             action=="routingNativeFxRackBypass"?juce::String("FX_RACK_POWER"):action=="routingNativeFxInsertBypass"?juce::String("FX_SLOT_POWER"):
-            action=="routingNativeTrackDelete"?juce::String("DELETE_CHANNEL"):action=="routingNativeBusDelete"?juce::String("REMOVE_BUS"):operation;
+            action=="routingNativeSourcePatch"?juce::String("REMOTE_INPUT_PATCH"):action=="routingNativeTrackDelete"?juce::String("DELETE_CHANNEL"):action=="routingNativeBusDelete"?juce::String("REMOVE_BUS"):operation;
         const auto ops=view_->data.getProperty("remoteViewScope",{}).getProperty(juce::Identifier(idText(channel)),{});
         if(!p->find(channel)||!ops.isArray()||!std::any_of(ops.getArray()->begin(),ops.getArray()->end(),[&](const auto& x){return x==juce::var(scope);}))return reject(req);
         if(q.kind==Kind::scalar){
@@ -94,6 +103,10 @@ public:
             q.ticket=helper_.submit(channel,q.op,q.value);
             if(!q.ticket)return reject(req);
             scalars_.push_back(std::move(q));pump();return true;
+        }else if(q.kind==Kind::physical){
+            if(pending_||!helper_.rosterAvailable())return reject(req);
+            if constexpr(requires { helper_.submitPhysicalInput(q.physical); })q.ticket=helper_.submitPhysicalInput(q.physical);
+            if(!q.ticket)return reject(req);
         }else if(q.kind==Kind::roster){
             if(pending_)return reject(req);
             if(!helper_.rosterAvailable())return reject(req);
@@ -114,7 +127,7 @@ public:
         it->accepted=true;it->minimum=a.minReadbackRevision;pump();
     }
     void acceptDetailAck(const HelperDetailAck& a){if(pending_&&pending_->kind==Kind::detail)accept(a.ticket,a.accepted,a.minReadbackRevision);}
-    void acceptRosterAck(const HelperDetailAck& a){if(pending_&&pending_->kind==Kind::roster)accept(a.ticket,a.accepted,a.minReadbackRevision);}
+    void acceptRosterAck(const HelperDetailAck& a){if(pending_&&(pending_->kind==Kind::roster||pending_->kind==Kind::physical))accept(a.ticket,a.accepted,a.minReadbackRevision);}
     void pump(){
         serviceEditor();pumpScalars();if(!pending_)return;
         if(helper_.phase()!=HelperPhase::active||!view_||!view_->live){finish(false);return;}
@@ -148,6 +161,12 @@ public:
             if(!pending_->ticket){finish(false);return;}
         }
         if(!pending_->accepted||view_->revision<=pending_->baseline)return;
+        if(pending_->kind==Kind::physical){
+            const auto& q=pending_->physical;
+            const armix::native_mixer::PhysicalChoice choice{{},q.right?"STEREO":q.left?"MONO":"NONE",int(q.left)-1,int(q.right)-1};
+            if(armix::native_mixer::physicalChoiceMatches(view_->data,pending_->channel,false,choice))finish(true,*p);
+            return;
+        }
         if(pending_->kind==Kind::roster){
             auto r=helper_.rosterView();if(!r||!r->live||r->revision<pending_->minimum)return;
         }else{
@@ -162,9 +181,7 @@ private:
         auto id=decimal(req.getProperty("channelId",{}));auto slot=slotIndex(req.getProperty("slot",{}));
         if(!id||!slot)return reject(req);
         const auto* row=p.find(*id);if(!row||*slot>=row->effects.size()||row->effects[*slot].instance!=req.getProperty("instanceId",{}).toString())return reject(req);
-        const auto& fx=row->effects[*slot];
-        if(fx.catalog.startsWith("host-vst3:"))return reject(req); // no fabricated vendor editor
-        ParamSelection sel;sel.channel=*id;
+        const auto& fx=row->effects[*slot];ParamSelection sel;sel.channel=*id;
         if(!sel.instance.assign(fx.instance.toStdString())||!sel.catalog.assign(fx.catalog.toStdString())||!sel.valid())return reject(req);
         if(!onOpenFx(*id,fx.instance,fx.catalog))return reject(req);
         editor_=EditorPending{req,sel,now()};return true;
@@ -182,11 +199,11 @@ private:
         o.setProperty("requestId",req.getProperty("requestId",{}));o.setProperty("instanceId",req.getProperty("instanceId",{}));
         o.setProperty("ok",accepted);if(ack_)ack_(a);
     }
-    enum class Kind{scalar,detail,roster};
+    enum class Kind{scalar,detail,roster,physical};
     struct Pending{
         juce::var request;Kind kind=Kind::scalar;Revision context{};
         std::uint64_t channel=0,ticket=0,baseline=0,minimum=0;
-        double started=0.;bool accepted=false;Operation op{};std::variant<double,bool> value{};DetailIntent detail{};RosterIntent roster{};
+        double started=0.;bool accepted=false;Operation op{};std::variant<double,bool> value{};DetailIntent detail{};RosterIntent roster{};PhysicalInputIntent physical{};
     };
     static constexpr std::size_t maxScalarPending=32;
     void finishScalars(bool /*accepted*/){
@@ -346,6 +363,7 @@ private:
         juce::var a(new juce::DynamicObject());auto& o=*a.getDynamicObject();
         o.setProperty("requestId",req.getProperty("requestId",{}));o.setProperty("ok",accepted);
         o.setProperty("status",accepted?"ACCEPTED":"REJECTED");
+        if(req.getProperty("action",{})==juce::var("routingNativeSourcePatch"))o.setProperty("channelId",req.getProperty("channelId",{}));
         if(accepted&&p){
             o.setProperty("deviceEpoch",idText(p->epoch));o.setProperty("graphRevision",idText(p->revision));o.setProperty("rosterRevision",idText(p->roster));
             const auto action=req.getProperty("action",{}).toString();

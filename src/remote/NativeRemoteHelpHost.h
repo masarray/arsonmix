@@ -9,6 +9,8 @@
 #include "NativeRemoteBrowserTransport.h"
 #include "../../engine/remote/RemoteWireCodec.h"
 #include "../../engine/remote/RemotePlayerTransport.h"
+#include "NativeRemoteSceneGateway.h"
+#include "../../engine/remote/RemoteDlmsControl.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <chrono>
 #include <functional>
@@ -68,7 +70,7 @@ public:
         if(!candidate)return false;
         phone_=auth==LanAuth::phonePinned;
         session_=std::move(candidate);++generation_;
-        pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();nativeView_.clear();scopeBootstrap_=false;granted_=false;scope_.clear();fences_.clear();
+        pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();scene_.reset();nativeView_.clear();scopeBootstrap_=false;granted_=false;scope_.clear();fences_.clear();
         nextFence_=0;lastSequence_=0;expiresAt_=0;workspace_=0;lastStateAt_=0;lastDeviceTicket_=0;lastNativeViewAt_=0;
         return true;
     }
@@ -95,13 +97,40 @@ public:
         granted_=false;scope_.clear();return false;
     }
     void decline()noexcept{
-        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->decline();
+        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();scene_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->decline();
     }
     bool stopIfUnused()noexcept{return !granted_&&session_&&session_->stopIfUnused();}
     void stop()noexcept{
         // CONTROL lease dies immediately. No blocking network join or audio change.
-        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->stop();
+        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();scene_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->stop();
     }
+    void setSceneTransport(NativeRemoteSceneGateway::Read read,NativeRemoteSceneGateway::Dispatch dispatch){scene_.bind(std::move(read),std::move(dispatch));}
+    void noteLocalSceneIntent(){if(granted_&&!remoteDispatching_)scene_.localChanged();}
+    bool acceptSceneReceipt(const juce::String& event,const juce::var& ack){
+        if(!granted_||phone_)return false;
+        const auto receipt=scene_.accept(event,ack);if(!receipt.matched)return false;
+        if(receipt.recallAccepted){
+            // Exact remote Recall reached canonical acceptance and may have
+            // replaced the workspace. Rebind this owner-granted support lease
+            // only to that accepted projection, never to an arbitrary local Open.
+            const auto raw=snapshot_?snapshot_():juce::var{};
+            const auto next=armix::native_mixer::decimalId(raw.getProperty("workspaceGeneration",{}),true);
+            const auto p=Projection::read(raw);
+            if(!next||!p||p->workspace!=*next||!p->admitted||!p->liveRosterVerified||p->logicalOnly){
+                scene_.markRecallUnknown();return true;
+            }
+            // Invalidate all queued pre-recall mutations/fences. Sequence
+            // remains monotonic across the same authenticated connection.
+            pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();player_.reset();
+            nativeView_.clear();fences_.clear();scope_.clear();workspace_=*next;scopeBootstrap_=false;
+            for(const auto& c:p->channels)if(c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||c.role=="MAIN")
+                scope_.push_back(ChannelId{c.id});
+            lastStateAt_=0;lastDeviceTicket_=0;lastNativeViewAt_=0;
+            scene_.adoptRecallWorkspace(workspace_);
+        }
+        return true;
+    }
+    void setDlmsControl(DlmsGateway::Read read,DlmsGateway::Write write){dlms_.bind(std::move(read),std::move(write));}
     void setPlayerTransport(PlayerTransportGateway::Read read,PlayerTransportGateway::Dispatch dispatch){player_.bind(std::move(read),std::move(dispatch));}
     void noteLocalPlayerIntent(){if(granted_&&!remoteDispatching_)player_.localChanged();}
     bool ownsDeviceRequest(const juce::String& id)const{return device_.ownsRequest(id);}
@@ -130,9 +159,13 @@ public:
         }
         const auto rosterAction=request.getProperty("action",{}).toString();
         if(rosterAction=="routingNativeTrackCreate"||rosterAction=="routingNativeBusCreate"||
-           rosterAction=="routingNativeTrackDelete"||rosterAction=="routingNativeBusDelete"||rosterAction=="arsonlinkNativeIdentitySet")
+           rosterAction=="routingNativeTrackDelete"||rosterAction=="routingNativeBusDelete"||rosterAction=="arsonlinkNativeIdentitySet"||rosterAction=="routingNativeSourcePatch")
             roster_.localChanged(armix::native_mixer::decimalId(request.getProperty("channelId",{})).value_or(0));
         const auto fxAction=request.getProperty("action",{}).toString();
+        if(fxAction=="routingFxEditor"){
+            if(auto channel=armix::native_mixer::decimalId(request.getProperty("channelId",{})))params_.localChanged(*channel);
+            return; // revoke queued remote parameter writes before local editor opens
+        }
         if(fxAction=="routingNativeFxRackBypass"||fxAction=="routingNativeFxInsertBypass"){
             if(auto channel=armix::native_mixer::decimalId(request.getProperty("channelId",{}))){edits_.localChanged(*channel);params_.localChanged(*channel);}
             return;
@@ -205,6 +238,7 @@ public:
             if(!workspace||*workspace!=workspace_){stop();return;}
             browserTransport_.service(*workspace);
         }
+        if(scene_.busy())scene_.service(workspace_,now());
         if(player_.busy())player_.service(workspace_,now());
         if(edits_.busy())edits_.service(read(),double(now()));
         if(params_.busy())params_.service(read(),[this](auto id){return inScope(id);},double(now()));
@@ -223,6 +257,45 @@ public:
             if(cmd.kind!=WireKind::invalid&&phoneOperation(cmd.intent.operation)){dispatchScalar(cmd.intent);return;}
             reply("ERROR\tPHONE_ROLE_REJECTED");return;
         }
+        if(frame.view()=="SCSTATE"){
+            const auto state=scene_.state(workspace_);
+            if(!state){reply("SCENE_UNAVAILABLE");return;}
+            const auto wire=juce::JSON::toString(encodeSceneView(*state),true).toStdString();
+            reply(wire.size()<=LanFrame::limit?wire:"SCENE_UNAVAILABLE");return;
+        }
+        if(frame.view().starts_with("SCRESULT\t")){
+            if(!playerDecimal(frame.view().substr(9),sequence)||!sequence){reply("ERROR\tINVALID_SCENE");return;}
+            reply(encodeSceneAck("SC_RESULT",sequence,scene_.result(sequence)));return;
+        }
+        if(frame.view().starts_with("SCSET\t")){
+            const auto q=decodeSceneRequest(frame.view());
+            if(!q){reply("ERROR\tINVALID_SCENE");return;}
+            auto result=SceneResult::rejected;
+            if(q->ticket>lastSequence_&&q->workspace==workspace_){
+                lastSequence_=q->ticket;
+                // Graph capture/replacement must not overlap an already
+                // admitted device/rack/roster/transport transaction.
+                if(q->action==SceneAction::browse||(!edits_.busy()&&!params_.busy()&&!roster_.busy()&&!device_.busy()&&!browserTransport_.busy()&&!player_.busy())){
+                    remoteDispatching_=true;
+                    struct ResetSceneDispatch{bool& flag;~ResetSceneDispatch(){flag=false;}} reset{remoteDispatching_};
+                    result=scene_.begin(*q,generation_,workspace_,now());
+                }
+            }
+            reply(encodeSceneAck("SC_ACK",q->ticket,result));return;
+        }
+        if(frame.view()=="DLMS_GET"){
+            const auto state=dlms_.state(workspace_);
+            const auto encoded=state?encodeDlmsView(*state):std::string{};
+            reply(!encoded.empty()&&encoded.size()<=LanFrame::limit?std::string_view(encoded):"DLMS_UNAVAILABLE");return;
+        }
+        if(frame.view().starts_with("DLMS_SET\t")){
+            const auto q=decodeDlmsRequest(frame.view());if(!q){reply("ERROR\tINVALID_DLMS");return;}
+            DlmsAck receipt{q->ticket,false,0};
+            if(q->ticket>lastSequence_&&q->workspace==workspace_){
+                lastSequence_=q->ticket;if(!scene_.recallPending())receipt=dlms_.apply(*q,workspace_);
+            }
+            reply(encodeDlmsAck(receipt));return;
+        }
         if(frame.view()=="PLYSTATE"){
             const auto state=player_.state(workspace_);
             reply(state?encodePlayerTransportView(*state):"PLY_UNAVAILABLE");return;
@@ -235,7 +308,7 @@ public:
             const auto q=decodePlayerTransportRequest(frame.view());
             if(!q){reply("ERROR\tINVALID_PLAYER");return;}
             auto result=PlayerTransportResult::rejected;
-            if(q->ticket>lastSequence_&&q->workspace==workspace_){
+            if(!scene_.recallPending()&&q->ticket>lastSequence_&&q->workspace==workspace_){
                 lastSequence_=q->ticket;
                 remoteDispatching_=true;
                 struct ResetPlayerDispatch{bool& flag;~ResetPlayerDispatch(){flag=false;}} reset{remoteDispatching_};
@@ -255,7 +328,7 @@ public:
             const auto q=decodeBrowserToggle(frame.view());if(!q){reply("ERROR\tINVALID_BROWSER_TRANSPORT");return;}
             const auto current=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
             auto result=BrowserTransportResult::rejected;
-            if(current&&*current==workspace_&&q->sequence>lastSequence_&&q->workspace==workspace_){
+            if(!scene_.recallPending()&&current&&*current==workspace_&&q->sequence>lastSequence_&&q->workspace==workspace_){
                 lastSequence_=q->sequence;
                 result=browserTransport_.begin(*q,workspace_);
             }
@@ -293,7 +366,7 @@ public:
             }
             if(!decoded){reply("ERROR\tINVALID_IO");return;}
             bool accepted=false;const auto current=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
-            if(deviceEnabled_&&current&&*current==workspace_&&sequence>lastSequence_&&w==workspace_){
+            if(!scene_.recallPending()&&deviceEnabled_&&current&&*current==workspace_&&sequence>lastSequence_&&w==workspace_){
                 lastSequence_=sequence;accepted=device_.begin(sequence,w,rev,choice,granted_,double(now()));if(accepted)lastDeviceTicket_=sequence;
             }
             reply("IO_ACK\t"+std::to_string(sequence)+"\t"+(accepted?"PENDING":"REJECTED"));return;
@@ -309,10 +382,26 @@ public:
             if(auto created=roster_.created(sequence);created&&!inScope(ChannelId{created}))scope_.push_back(ChannelId{created});
             reply("ROSTER_RESULT\t"+std::to_string(sequence)+"\t"+std::string(NativeRemoteRosterGateway::name(roster_.result(sequence))));return;
         }
+        if(frame.view().starts_with("PINPUT\t")){
+            const auto q=decodePhysicalInput(frame.view());if(!q){reply("ERROR\tINVALID_PHYSICAL_INPUT");return;}
+            auto result=NativeRemoteRosterGateway::Result::rejected;
+            if(rosterEnabled_&&!device_.busy()&&!scene_.recallPending()&&q->sequence>lastSequence_){
+                lastSequence_=q->sequence;const auto p=read();
+                if(p&&p->workspace==workspace_){
+                    auto started=roster_.beginPhysical(*p,snapshot_(),*q,[this](auto id){return inScope(id);},double(now()));
+                    if(started.request.isObject()){
+                        remoteDispatching_=true;
+                        struct Reset {bool& flag;~Reset(){flag=false;}} reset{remoteDispatching_};
+                        dispatch_(started.request);result=roster_.result(q->sequence);
+                    }
+                }
+            }
+            reply("ROSTER_ACK\t"+std::to_string(q->sequence)+"\t"+std::string(NativeRemoteRosterGateway::name(result)));return;
+        }
         if(frame.view().starts_with("ROSTER_EDIT\t")){
             const auto q=decodeRosterEdit(frame.view());if(!q){reply("ERROR\tINVALID_ROSTER");return;}
             auto result=NativeRemoteRosterGateway::Result::rejected;
-            if(rosterEnabled_&&q->sequence>lastSequence_){
+            if(!scene_.recallPending()&&rosterEnabled_&&q->sequence>lastSequence_){
                 lastSequence_=q->sequence;const auto p=read();
                 if(p&&p->workspace==workspace_){
                     auto started=roster_.begin(*p,snapshot_(),*q,[this](auto id){return inScope(id);},true,double(now()));
@@ -339,7 +428,7 @@ public:
         if(frame.view().starts_with("PSET\t")){
             const auto q=decodeParam(frame.view());if(!q){reply("ERROR\tINVALID_PARAM");return;}
             auto result=NativeRemoteParamGateway::Result::rejected;
-            if(q->sequence>lastSequence_){lastSequence_=q->sequence;const auto p=read();
+            if(!scene_.recallPending()&&q->sequence>lastSequence_){lastSequence_=q->sequence;const auto p=read();
                 if(p&&p->workspace==workspace_)result=params_.begin(*p,*q,[this](auto id){return inScope(id);},double(now()));}
             reply("PARAM_ACK\t"+std::to_string(q->sequence)+"\t"+std::string(NativeRemoteParamGateway::name(result)));return;
         }
@@ -350,7 +439,7 @@ public:
             }
             bool started=false;
             const auto current=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
-            if(pluginScan_&&current&&*current==workspace_&&w==workspace_&&sequence>lastSequence_){
+            if(!scene_.recallPending()&&pluginScan_&&current&&*current==workspace_&&w==workspace_&&sequence>lastSequence_){
                 lastSequence_=sequence;
                 if(viewCatalog_&&viewCatalog_().getProperty("scanning",false)!=juce::var(true))
                     started=pluginScan_(); // actual host worker starts; never accept a folder/path
@@ -472,6 +561,7 @@ private:
         const auto response=[&](std::string_view status){reply("EDIT_ACK\t"+std::to_string(q.sequence)+"\t"+std::string(status));};
         if(q.sequence<=lastSequence_){response("REJECTED_REPLAY");return;}
         lastSequence_=q.sequence;
+        if(scene_.recallPending()){response("REJECTED");return;}
         const auto p=read();
         if(!p||p->workspace!=workspace_||!granted_||!session_->active()){response("REJECTED");return;}
         auto started=edits_.begin(*p,q,[this](auto id){return inScope(id);},double(now()));
@@ -486,6 +576,7 @@ private:
         const auto consumed=lastSequence_;
         if(!q.sequence||q.sequence<=consumed){ack(q.sequence,"REJECTED_REPLAY");return;}
         lastSequence_=q.sequence;
+        if(scene_.recallPending()){ack(q.sequence,"REJECTED_NOT_AVAILABLE");return;}
         const auto p=read();
         if(!p||!available(*p,q)){ack(q.sequence,"REJECTED_NOT_AVAILABLE");return;}
         const auto rev=revision(*p);
@@ -576,7 +667,7 @@ private:
         if(!q->serial&&lastNativeViewAt_&&tick-lastNativeViewAt_<50){reply("WAIT_NVIEW");return;}
         const auto raw=snapshot_?snapshot_():juce::var{};
         const auto workspace=armix::native_mixer::decimalId(raw.getProperty("workspaceGeneration",{}),true);
-        if(!workspace||*workspace!=workspace_){nativeView_.clear();stop();return;}
+        if(!workspace||*workspace!=workspace_){nativeView_.clear();if(scene_.recallPending()){reply("WAIT_NVIEW");return;}stop();return;}
         if(q->serial){
             // Remaining pages are frozen. Check current CONTROL authority
             // without reparsing/churning the entire projected graph per page.
@@ -597,6 +688,7 @@ private:
                 if(op!=juce::String(std::string(wireOperation(k))))continue;
                 const auto* f=observeFence(*p,{k,ChannelId{c.id},0});return f&&!f->localEditing;
             }
+            if(op=="REMOTE_INPUT_PATCH")return rosterEnabled_&&(!viewRosterOwns_||(!viewRosterOwns_(0)&&!viewRosterOwns_(c.id)));
             if(op=="DELETE_CHANNEL"||op=="REMOVE_BUS"||op=="SET_PROCESSING_FORMAT"||op=="SET_INPUT_GAIN"||op=="SET_INPUT_POLARITY"){
                 return rosterEnabled_&&(!viewRosterOwns_||(!viewRosterOwns_(0)&&!viewRosterOwns_(c.id)));
             }
@@ -616,7 +708,7 @@ private:
         const auto snapshot=snapshot_?snapshot_():juce::var{};
         const auto p=Projection::read(snapshot);
         if(!p){reply("STATE_UNAVAILABLE");return;}
-        if(p->workspace!=workspace_){stop();return;}
+        if(p->workspace!=workspace_){if(scene_.recallPending()){reply("STATE_UNAVAILABLE");return;}stop();return;}
         const auto telemetry=snapshot.getProperty("telemetry",{});
         const auto meters=p->admitted&&p->liveRosterVerified&&telemetry.getProperty("channelMeterGraphRevision",{})==juce::var(idText(p->revision))?
             telemetry.getProperty("channelMeterRmsPeak",{}):juce::var{};
@@ -677,6 +769,8 @@ private:
     NativeRemoteCanonicalView nativeView_;NativeRemoteEditGateway edits_;NativeRemoteParamGateway params_;NativeRemoteRosterGateway roster_;NativeRemoteDeviceGateway device_;
     NativeRemoteBrowserTransport browserTransport_;
     PlayerTransportGateway player_;
+    NativeRemoteSceneGateway scene_;
+    DlmsGateway dlms_;
     std::shared_ptr<LanSession> session_;
     std::vector<ChannelId> scope_;
     std::map<TargetKey,Fence> fences_;
