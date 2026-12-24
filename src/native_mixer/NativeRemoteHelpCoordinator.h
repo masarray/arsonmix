@@ -105,6 +105,7 @@ public:
     bool acceptSceneReceipt(const juce::String& event,const juce::var& ack){return host_.acceptSceneReceipt(event,ack);}
 
     bool ownsDeviceRequest(const juce::String& id)const{return host_.ownsDeviceRequest(id);}
+    bool ownsBusRequest(const juce::String& id)const{return host_.ownsBusRequest(id);}
     void localDeviceIntent(const juce::String& id){host_.localDeviceIntent(id);}
     void service(bool controlDispatch){
         // Presentation and helper networking do not depend on the local

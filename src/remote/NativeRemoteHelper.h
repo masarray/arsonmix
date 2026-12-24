@@ -198,6 +198,19 @@ public:
         if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1);rosterBusy_.store(false);return 0;}
         return q.sequence;
     }
+    std::uint64_t submitPhysicalBusOutput(PhysicalBusOutputIntent q){
+        const auto v=nativeSnapshot();
+        if(stop_.load()||phase()!=HelperPhase::active||!rosterAvailable()||!v||!v->live||serial_==UINT64_MAX)return 0;
+        const auto p=armix::native_mixer::MixerProjection::read(v->data);
+        if(!p||!p->admitted||!p->liveRosterVerified||p->logicalOnly||q.observed!=Revision{p->workspace,p->epoch,p->revision,p->roster})return 0;
+        bool expected=false;if(!rosterBusy_.compare_exchange_strong(expected,true))return 0;
+        q.sequence=++serial_;
+        if(!q.valid()){rosterBusy_.store(false);return 0;}
+        Command cmd;cmd.roster=true;cmd.physicalBus=true;cmd.bus=q;
+        pendingCount_.fetch_add(1,std::memory_order_release);
+        if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1);rosterBusy_.store(false);return 0;}
+        return q.sequence;
+    }
     bool sceneViewAvailable()const noexcept{return sceneAvailable_.load(std::memory_order_acquire);}
     void selectScenes(bool selected)noexcept{
         if(sceneSelected_.exchange(selected,std::memory_order_acq_rel)!=selected){
@@ -271,7 +284,7 @@ public:
         return cmd.deviceSequence;
     }
 private:
-    struct Command {bool edit=false;Intent scalar{};DetailIntent detail{};bool parameter=false;ParamIntent param{};bool roster=false;RosterIntent rosterIntent{};bool physicalInput=false;PhysicalInputIntent physical{};bool device=false;NativeRemoteDeviceGateway::Choice deviceChoice{};
+    struct Command {bool edit=false;Intent scalar{};DetailIntent detail{};bool parameter=false;ParamIntent param{};bool roster=false;RosterIntent rosterIntent{};bool physicalInput=false;PhysicalInputIntent physical{};bool physicalBus=false;PhysicalBusOutputIntent bus{};bool device=false;NativeRemoteDeviceGateway::Choice deviceChoice{};
         bool browserToggle=false;BrowserTransportIntent browserIntent{};
         std::uint64_t deviceWorkspace=0,deviceRevision=0,deviceSequence=0;
         bool pluginScan=false;std::uint64_t pluginWorkspace=0,pluginSequence=0;
@@ -761,8 +774,8 @@ private:
                                 if(!exchange(c,wire,answer)||!deviceResponse(answer.view(),q.deviceSequence,"IO_ACK",forceDevice)){ok=false;break;}
                                 deviceResultAt=Clock::now();
                             }else if(q.roster){
-                                LanFrame answer;const auto sequence=q.physicalInput?q.physical.sequence:q.rosterIntent.sequence;activeRoster_=sequence;
-                                if(!exchange(c,q.physicalInput?encodePhysicalInput(q.physical):encodeRosterEdit(q.rosterIntent),answer)||
+                                LanFrame answer;const auto sequence=q.physicalBus?q.bus.sequence:q.physicalInput?q.physical.sequence:q.rosterIntent.sequence;activeRoster_=sequence;
+                                if(!exchange(c,q.physicalBus?encodePhysicalBusOutput(q.bus):q.physicalInput?encodePhysicalInput(q.physical):encodeRosterEdit(q.rosterIntent),answer)||
                                    !rosterResponse(answer.view(),sequence,"ROSTER_ACK",forceRoster)){ok=false;break;}
                                 rosterResultAt=Clock::now()+150ms;
                             }else if(q.parameter){

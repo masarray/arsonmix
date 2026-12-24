@@ -103,6 +103,33 @@ public:
             set(device,"captureDevice",label(raw.getProperty("device",{}).getProperty("captureDevice",{}).toString(),"Host input"));
             set(result,"remoteInputPatch",true);
         }
+        // Only exact host-approved ASIO stereo alternatives; never export raw
+        // output registry, arbitrary EXT destinations, or vendor identifiers.
+        const auto* main=p.find(p.main);
+        const bool physicalBuses=physicalInputs&&main&&visible(p.main)&&allowed(*main,"REMOTE_BUS_PATCH")&&
+            raw.getProperty("device",{}).getProperty("backend",{})==juce::var("ASIO")&&
+            raw.getProperty("physicalBusPatchSupported",{})==juce::var(true)&&
+            raw.getProperty("physicalBusOutputObserved",{})==juce::var(true);
+        if(physicalBuses){
+            juce::Array<juce::var> endpoints,enabled;
+            for(const auto& [port,name]:armix::native_mixer::verifiedPhysicalPins(raw,true)){
+                auto row=obj();set(row,"port",port);set(row,"label",label(name,"Output"));set(row,"active",true);
+                endpoints.add(row);enabled.add(port);
+            }
+            auto patch=obj();set(patch,"admitted",true);
+            for(bool monitor:{false,true}){
+                juce::Array<juce::var> choices;
+                for(const auto& pair:armix::native_mixer::busPairs(p,raw,monitor)){
+                    auto row=obj();set(row,"left",pair.left);set(row,"right",pair.right);choices.add(row);
+                }
+                set(patch,monitor?"monitor":"main",juce::var(choices));
+                const auto current=armix::native_mixer::busPairReadback(raw,monitor);
+                if(current.isArray()&&current.size()==2)set(result,monitor?"physicalMonitorOutputs":"physicalMainOutputs",current.clone());
+            }
+            set(result,"physicalBusOutputObserved",true);set(result,"remoteBusPatch",patch);
+            set(device,"outputEndpoints",juce::var(endpoints));set(device,"enabledOutputs",juce::var(enabled));
+            set(device,"playbackDevice",label(raw.getProperty("device",{}).getProperty("playbackDevice",{}).toString(),"Host output"));
+        }
         set(graph,"revision",id(p.revision));set(graph,"rosterRevision",id(p.roster));set(graph,"mainChannelId",id(p.main));
         set(caps,"callbackOwnsChannelIds",live);
         // Only commands that already have a typed remote gateway. Global
@@ -165,6 +192,7 @@ public:
                     if(f.bypassed)set(fx,"bypassed",*f.bypassed);
                     inserts.add(fx);
                 }
+                if(physicalBuses&&c.id==p.main){permitted.add("REMOTE_BUS_PATCH");addOp("REMOTE_BUS_PATCH");}
                 if(physicalInputs&&c.role=="INPUT"&&allowed(c,"REMOTE_INPUT_PATCH")){permitted.add("REMOTE_INPUT_PATCH");addOp("REMOTE_INPUT_PATCH");}
                 for(const auto* op:channelOps){
                     const juce::String name(op);

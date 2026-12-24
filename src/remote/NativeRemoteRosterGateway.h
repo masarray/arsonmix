@@ -24,11 +24,14 @@ public:
     enum class Result {unknown,pending,accepted,rejected,outcomeUnknown};
     struct Started {juce::var request;Result result=Result::rejected;};
     explicit NativeRemoteRosterGateway(LocalOwns owns={}):localOwns_(std::move(owns)){}
-    void reset(){physical_.invalidate();gate_.invalidate();pending_={};sequence_=generation_=created_=0;signature_.clear();result_=Result::unknown;}
+    void reset(){busPatch_.invalidate();physical_.invalidate();gate_.invalidate();pending_={};sequence_=generation_=created_=0;signature_.clear();result_=Result::unknown;}
     bool busy()const noexcept{return result_==Result::pending;}
     Result result(std::uint64_t seq)const noexcept{return seq&&seq==sequence_?result_:Result::unknown;}
     std::uint64_t created(std::uint64_t seq)const noexcept{return result(seq)==Result::accepted?created_:0;}
-    void localChanged(std::uint64_t channel){signature_.clear();if(busy()&&pending_.physical&&(!channel||channel==pending_.channel)){physical_.invalidate();result_=Result::outcomeUnknown;}}
+    void localChanged(std::uint64_t channel){signature_.clear();if(busy()&&(pending_.physical||pending_.bus)&&(!channel||channel==pending_.channel)){physical_.invalidate();busPatch_.invalidate();result_=Result::outcomeUnknown;}}
+    bool ownsBusRequest(const juce::String& id)const noexcept{
+        return busy()&&pending_.bus&&pending_.id==id&&busPatch_.pending.has_value()&&!owned(0)&&!owned(pending_.channel);
+    }
     static std::string_view name(Result r)noexcept{
         switch(r){case Result::pending:return "PENDING";case Result::accepted:return "ACCEPTED";case Result::rejected:return "REJECTED";case Result::outcomeUnknown:return "OUTCOME_UNKNOWN";default:return "UNKNOWN";}
     }
@@ -144,8 +147,26 @@ public:
         sequence_=q.sequence;created_=0;pending_=std::move(next);result_=Result::pending;
         return {request,result_};
     }
+    Started beginBus(const Projection& p,const juce::var& snapshot,const PhysicalBusOutputIntent& q,const Scope& scope,double now){
+        using namespace armix::native_mixer;
+        if(!live(p)||!scope||!q.valid()||busy()||q.sequence<=sequence_||
+           q.observed!=revision(p)||!scope(ChannelId{p.main})||owned(p.main)||owned(0)||
+           snapshot.getProperty("driverReadbackStale",false)!=juce::var(false))return {};
+        const bool monitor=q.bus==1;
+        const auto choices=busPairs(p,snapshot,monitor);
+        const auto selected=std::find_if(choices.begin(),choices.end(),[&](const auto& x){return x.left==int(q.left)&&x.right==int(q.right);});
+        if(selected==choices.end())return {};
+        juce::Array<juce::var> previous;previous.add(int(q.previousLeft));previous.add(int(q.previousRight));
+        auto request=busPatch_.begin(p,snapshot,monitor,*selected,juce::var(previous),now);
+        if(!request.isObject())return {};
+        Pending next;next.bus=true;next.context=q.observed;next.channel=p.main;next.started=now;
+        next.id=request.getProperty("requestId",{}).toString();
+        sequence_=q.sequence;created_=0;pending_=std::move(next);result_=Result::pending;
+        return {request,result_};
+    }
     bool acceptAck(const juce::var& ack){
         if(!busy()||ack.getProperty("requestId",{})!=juce::var(pending_.id))return false;
+        if(pending_.bus){if(!busPatch_.acceptAck(ack))return false;if(!busPatch_.pending)result_=Result::rejected;return true;}
         if(pending_.physical){if(!physical_.acceptAck(ack))return false;if(!physical_.pending)result_=Result::rejected;return true;}
         if(pending_.ack)return true;
         if(pending_.gated){
@@ -168,13 +189,14 @@ public:
     void service(const std::optional<Projection>& p,const juce::var& snapshot,double now){
         if(!busy())return;
         if(now-pending_.started>16000.){
-            physical_.invalidate();gate_.invalidate();result_=Result::outcomeUnknown;return;
+            busPatch_.invalidate();physical_.invalidate();gate_.invalidate();result_=Result::outcomeUnknown;return;
         }
         if(!p)return;
         if(p->workspace!=pending_.context.workspace||p->epoch!=pending_.context.device){
             gate_.invalidate();result_=Result::outcomeUnknown;return;
         }
         if(!live(*p))return;
+        if(pending_.bus){busPatch_.observe(*p,snapshot,now);if(!busPatch_.pending)result_=busPatch_.status=="Bus mapping verified"?Result::accepted:Result::outcomeUnknown;return;}
         if(pending_.physical){physical_.observe(*p,snapshot,now);if(!physical_.pending)result_=physical_.status=="Physical patch verified"?Result::accepted:Result::outcomeUnknown;return;}
         if(pending_.gated){
             gate_.observe(*p,now);
@@ -192,7 +214,7 @@ public:
         }
     }
 private:
-    struct Pending {RosterKind kind{};Revision context{};std::uint64_t channel=0,acceptedGraph=0,appearance=0;double started=0;bool ack=false,gated=false,physical=false;juce::String id,expectedName;};
+    struct Pending {RosterKind kind{};Revision context{};std::uint64_t channel=0,acceptedGraph=0,appearance=0;double started=0;bool ack=false,gated=false,physical=false,bus=false;juce::String id,expectedName;};
     static bool live(const Projection& p){return p.admitted&&p.liveRosterVerified&&!p.logicalOnly;}
     static bool eligible(const Channel& c,const Projection& p){return c.known&&c.id!=p.main&&(c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN");}
     bool owned(std::uint64_t channel)const{return localOwns_&&localOwns_(channel);}
@@ -218,7 +240,7 @@ private:
         }
         return generation_;
     }
-    Gate gate_;armix::native_mixer::PhysicalPatchIntent physical_;LocalOwns localOwns_;
+    Gate gate_;armix::native_mixer::PhysicalPatchIntent physical_;armix::native_mixer::PhysicalBusIntent busPatch_;LocalOwns localOwns_;
     Pending pending_;Result result_=Result::unknown;
     std::uint64_t sequence_=0,generation_=0,created_=0;
     juce::String signature_;
