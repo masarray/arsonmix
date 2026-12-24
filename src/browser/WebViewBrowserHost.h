@@ -157,6 +157,8 @@ public:
     bool audioSessionActive()const noexcept{return workspace_.audioSessionActive();}
     void setMediaFeedback(std::function<void(const juce::String&)> fn){workspace_.setMediaFeedback(std::move(fn));}
     juce::String toggleMediaPlayback(){return workspace_.toggleMediaPlayback();}
+    armix::browser::MediaTransportObservation mediaTransportState(){return workspace_.mediaTransportState();}
+    std::optional<armix::browser::MediaTransportObservation> startRemoteMediaToggle(std::uint64_t context,std::uint64_t revision){return workspace_.startRemoteMediaToggle(context,revision);}
     bool canClose()const noexcept{return worker_!=nullptr||workspace_.canClose();}
     bool visible()const noexcept{return workspace_.visible();}
     using AdFilter=armix::native_mixer::NativeBrowserWorkspace::AdFilter;

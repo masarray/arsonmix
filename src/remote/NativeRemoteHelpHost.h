@@ -6,6 +6,7 @@
 #include "NativeRemoteRosterGateway.h"
 #include "NativeRemoteDeviceGateway.h"
 #include "NativeRemoteCanonicalView.h"
+#include "NativeRemoteBrowserTransport.h"
 #include "../../engine/remote/RemoteWireCodec.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <chrono>
@@ -53,6 +54,7 @@ public:
     NativeRemoteHelpHost(const NativeRemoteHelpHost&)=delete;
     NativeRemoteHelpHost& operator=(const NativeRemoteHelpHost&)=delete;
 
+    void setBrowserTransport(NativeRemoteBrowserTransport::Read read,NativeRemoteBrowserTransport::Start start){browserTransport_.configure(std::move(read),std::move(start));}
     bool begin(std::string address){return beginSession(std::move(address),LanAuth::pinnedInvite);}
     bool beginSupport(std::string address){return beginSession(std::move(address),LanAuth::supportPsk);}
     bool beginShortSupport(std::string address,std::string password={},std::uint16_t preferredPort=0){return beginSession(std::move(address),LanAuth::supportPake,std::move(password),preferredPort);}
@@ -64,7 +66,7 @@ public:
         if(!candidate)return false;
         phone_=auth==LanAuth::phonePinned;
         session_=std::move(candidate);++generation_;
-        pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();nativeView_.clear();scopeBootstrap_=false;granted_=false;scope_.clear();fences_.clear();
+        pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();nativeView_.clear();scopeBootstrap_=false;granted_=false;scope_.clear();fences_.clear();
         nextFence_=0;lastSequence_=0;expiresAt_=0;workspace_=0;lastStateAt_=0;lastDeviceTicket_=0;lastNativeViewAt_=0;
         return true;
     }
@@ -91,12 +93,12 @@ public:
         granted_=false;scope_.clear();return false;
     }
     void decline()noexcept{
-        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->decline();
+        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->decline();
     }
     bool stopIfUnused()noexcept{return !granted_&&session_&&session_->stopIfUnused();}
     void stop()noexcept{
         // CONTROL lease dies immediately. No blocking network join or audio change.
-        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->stop();
+        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();browserTransport_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->stop();
     }
     bool ownsDeviceRequest(const juce::String& id)const{return device_.ownsRequest(id);}
     void localDeviceIntent(const juce::String& id){if(granted_&&!device_.ownsRequest(id))device_.localChanged();}
@@ -194,6 +196,11 @@ public:
             }
             if(device_.busy())device_.service(*workspace,granted_,double(now()));
         }
+        if(browserTransport_.busy()){
+            const auto workspace=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
+            if(!workspace||*workspace!=workspace_){stop();return;}
+            browserTransport_.service(*workspace);
+        }
         if(edits_.busy())edits_.service(read(),double(now()));
         if(params_.busy())params_.service(read(),[this](auto id){return inScope(id);},double(now()));
         if(roster_.busy())roster_.service(read(),snapshot_(),double(now()));
@@ -212,6 +219,28 @@ public:
             reply("ERROR\tPHONE_ROLE_REJECTED");return;
         }
         if(frame.view().starts_with("NVIEW\t")){publishNativeView(frame.view());return;}
+        // Support-only Browser operation. Workspace authority exists even
+        // when PCM is unavailable; only the host runtime owns its mailbox.
+        if(frame.view()=="BSTATE"){
+            const auto current=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
+            const auto v=current&&*current==workspace_?browserTransport_.state(*current):std::nullopt;
+            reply(v?encodeBrowserTransportView(*v):"BSTATE_UNAVAILABLE");return;
+        }
+        if(frame.view().starts_with("BSET\t")){
+            const auto q=decodeBrowserToggle(frame.view());if(!q){reply("ERROR\tINVALID_BROWSER_TRANSPORT");return;}
+            const auto current=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
+            auto result=BrowserTransportResult::rejected;
+            if(current&&*current==workspace_&&q->sequence>lastSequence_&&q->workspace==workspace_){
+                lastSequence_=q->sequence;
+                result=browserTransport_.begin(*q,workspace_);
+            }
+            reply(encodeBrowserTransportAck("BROWSER_ACK",q->sequence,result));return;
+        }
+        if(frame.view().starts_with("BRESULT\t")&&browserTransportNumber(frame.view().substr(8),sequence)&&sequence){
+            const auto current=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
+            reply(encodeBrowserTransportAck("BROWSER_RESULT",sequence,current&&*current==workspace_?
+                browserTransport_.result(sequence):BrowserTransportResult::outcomeUnknown));return;
+        }
         if(frame.view()=="IOSTATE"){
             const auto w=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
             if(!deviceEnabled_||!w||*w!=workspace_){reply("IO_UNAVAILABLE");return;}
@@ -597,6 +626,7 @@ private:
     Snapshot snapshot_;Dispatch dispatch_;LocalOwns localOwns_;
     NativeRemoteEditGateway::Catalog viewCatalog_;NativeRemoteEditGateway::LocalOwns viewDetailOwns_;NativeRemoteRosterGateway::LocalOwns viewRosterOwns_;
     NativeRemoteCanonicalView nativeView_;NativeRemoteEditGateway edits_;NativeRemoteParamGateway params_;NativeRemoteRosterGateway roster_;NativeRemoteDeviceGateway device_;
+    NativeRemoteBrowserTransport browserTransport_;
     std::shared_ptr<LanSession> session_;
     std::vector<ChannelId> scope_;
     std::map<TargetKey,Fence> fences_;

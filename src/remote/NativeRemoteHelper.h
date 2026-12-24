@@ -5,6 +5,7 @@
 #include "NativeRemoteParamGateway.h"
 #include "NativeRemoteRosterGateway.h"
 #include "NativeRemoteDeviceGateway.h"
+#include "NativeRemoteBrowserTransport.h"
 #include "../../engine/remote/RemoteWireCodec.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <atomic>
@@ -134,6 +135,20 @@ public:
         if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1);rosterBusy_.store(false);return 0;}
         return q.sequence;
     }
+    // On demand: no browser polls while its Remote tab is hidden.
+    bool browserTransportAvailable()const noexcept{return browserTransportAvailable_.load(std::memory_order_acquire);}
+    void selectBrowserTransport(bool selected)noexcept{browserSelected_.store(selected,std::memory_order_release);}
+    std::shared_ptr<const BrowserTransportView> browserTransportView()const noexcept{return browserView_.load(std::memory_order_acquire);}
+    bool takeBrowserTransportAck(BrowserTransportAck& ack)noexcept{return browserAcks_.tryPop(ack);}
+    std::uint64_t submitBrowserToggle(){
+        const auto v=browserTransportView();
+        if(stop_.load()||phase()!=HelperPhase::active||!browserSelected_.load()||!v||!v->ready||v->busy||serial_==UINT64_MAX)return 0;
+        bool expected=false;if(!browserBusy_.compare_exchange_strong(expected,true))return 0;
+        Command cmd;cmd.browserToggle=true;cmd.browserIntent={++serial_,v->workspace,v->context,v->revision};
+        pendingCount_.fetch_add(1,std::memory_order_release);
+        if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1,std::memory_order_release);browserBusy_.store(false);return 0;}
+        return cmd.browserIntent.sequence;
+    }
     void selectDevice(bool selected)noexcept{deviceSelected_.store(selected,std::memory_order_release);}
     std::shared_ptr<const HelperAuxView> deviceView()const noexcept{return deviceView_.load(std::memory_order_acquire);}
     bool takeDeviceAck(HelperDetailAck& ack)noexcept{return deviceAcks_.tryPop(ack);}
@@ -151,6 +166,7 @@ public:
     }
 private:
     struct Command {bool edit=false;Intent scalar{};DetailIntent detail{};bool parameter=false;ParamIntent param{};bool roster=false;RosterIntent rosterIntent{};bool device=false;NativeRemoteDeviceGateway::Choice deviceChoice{};
+        bool browserToggle=false;BrowserTransportIntent browserIntent{};
         std::uint64_t deviceWorkspace=0,deviceRevision=0,deviceSequence=0;};
     using Clock=std::chrono::steady_clock;
     static constexpr std::array<Operation,4> operations{Operation::faderDb,Operation::pan,Operation::mute,Operation::solo};
@@ -409,6 +425,29 @@ private:
         }
         force=false;return true;
     }
+    bool refreshBrowserTransport(LanClient& c){
+        LanFrame answer;if(!exchange(c,"BSTATE",answer))return false;
+        const auto raw=answer.view();const auto view=decodeBrowserTransportView(raw);
+        if(view){
+            browserTransportAvailable_.store(true,std::memory_order_release);
+            const auto prior=browserTransportView();
+            if(!prior||*prior!=*view)browserView_.store(std::make_shared<BrowserTransportView>(*view),std::memory_order_release);
+        }else{
+            // Older peers and phone role never advertised this capability.
+            if(raw=="ERROR\tINVALID_REQUEST"||raw=="ERROR\tPHONE_ROLE_REJECTED")browserUnsupported_=true;
+            else if(raw!="BSTATE_UNAVAILABLE")return false;
+            browserTransportAvailable_.store(false,std::memory_order_release);
+            browserView_.store({},std::memory_order_release);
+        }
+        if(finishBrowser_){finishBrowser_=false;browserBusy_.store(false,std::memory_order_release);}
+        return true;
+    }
+    bool browserTransportResponse(std::string_view response,std::uint64_t sequence,std::string_view prefix){
+        const auto ack=decodeBrowserTransportAck(response,prefix);if(!ack||ack->ticket!=sequence)return false;
+        if(ack->result==BrowserTransportResult::pending)return true;
+        if(!browserAcks_.tryPush(*ack))return false;
+        activeBrowser_.reset();finishBrowser_=true;return true;
+    }
     bool deviceResponse(std::string_view response,std::uint64_t seq,std::string_view prefix,bool& force){
         const auto key=std::string(prefix)+"\t"+std::to_string(seq)+"\t";if(!response.starts_with(key))return false;
         const auto status=response.substr(key.size());if(status=="PENDING")return true;
@@ -477,7 +516,7 @@ private:
                     }
                     phase_.store(HelperPhase::active,std::memory_order_release);
                     ok=true;auto refreshAt=Clock::now(),detailAt=refreshAt,resultAt=refreshAt,paramAt=refreshAt,paramResultAt=refreshAt,rosterAt=refreshAt,rosterResultAt=refreshAt,deviceAt=refreshAt,deviceResultAt=refreshAt;
-                    auto nativeAt=refreshAt;
+                    auto nativeAt=refreshAt,browserAt=refreshAt,browserResultAt=refreshAt;bool priorBrowser=false;
                     bool forceReceipt=false,forceDetail=false,forceParam=false,forceRoster=false,forceDevice=false;bool priorRoster=false,priorDevice=false;std::shared_ptr<const ParamSelection> priorParam;std::uint64_t priorSelection=0;
                     while(!stop_.load(std::memory_order_acquire)){
                         const auto selection=selectedDetail_.load(std::memory_order_acquire);
@@ -487,10 +526,16 @@ private:
                         const bool rosterSelected=rosterSelected_.load(),deviceSelected=deviceSelected_.load();
                         if(rosterSelected!=priorRoster){priorRoster=rosterSelected;forceRoster=true;rosterAt=Clock::now();}
                         if(deviceSelected!=priorDevice){priorDevice=deviceSelected;forceDevice=true;deviceAt=Clock::now();}
+                        const bool browserSelected=browserSelected_.load(std::memory_order_acquire);
+                        if(browserSelected!=priorBrowser){priorBrowser=browserSelected;browserAt=Clock::now();}
                         Command q;
                         if(commands_.tryPop(q)){
                             pendingCount_.fetch_sub(1,std::memory_order_acq_rel);
-                            if(q.device){
+                            if(q.browserToggle){
+                                LanFrame answer;activeBrowser_=q.browserIntent.sequence;
+                                if(!exchange(c,encodeBrowserToggle(q.browserIntent),answer)||!browserTransportResponse(answer.view(),q.browserIntent.sequence,"BROWSER_ACK")){ok=false;break;}
+                                browserResultAt=Clock::now()+120ms;
+                            }else if(q.device){
                                 LanFrame answer;activeDevice_=q.deviceSequence;
                                 auto wire="IOSET\t"+std::to_string(q.deviceSequence)+"\t"+std::to_string(q.deviceWorkspace)+"\t"+
                                     std::to_string(q.deviceRevision)+"\t"+std::to_string(q.deviceChoice.backend)+"\t"+
@@ -516,6 +561,21 @@ private:
                                 if(!acknowledge(c,q.scalar)){ok=false;break;}
                                 forceReceipt=true;refreshAt=Clock::now();
                             }
+                        }
+                        if(activeBrowser_&&Clock::now()>=browserResultAt){
+                            LanFrame answer;const auto seq=*activeBrowser_;
+                            if(!exchange(c,"BRESULT\t"+std::to_string(seq),answer)||
+                               !browserTransportResponse(answer.view(),seq,"BROWSER_RESULT")){ok=false;break;}
+                            browserResultAt=Clock::now()+180ms;
+                        }
+                        if(browserSelected&&!browserUnsupported_&&!pendingCount_.load(std::memory_order_acquire)&&
+                           (finishBrowser_||Clock::now()>=browserAt)){
+                            if(!refreshBrowserTransport(c)){ok=false;break;}
+                            browserAt=Clock::now()+700ms;
+                        }else if(!browserSelected){
+                            // Do not allow a stale tab snapshot to survive close/reopen.
+                            if(browserTransportView())browserView_.store({},std::memory_order_release);
+                            if(finishBrowser_){finishBrowser_=false;browserBusy_.store(false,std::memory_order_release);}
                         }
                         if(activeDevice_&&Clock::now()>=deviceResultAt){
                             LanFrame answer;auto seq=*activeDevice_;
@@ -575,6 +635,8 @@ private:
             }
         }catch(...){}
         try{unavailable();unavailableNative();}catch(...){}
+        browserTransportAvailable_.store(false,std::memory_order_release);browserView_.store({},std::memory_order_release);
+        browserBusy_.store(false,std::memory_order_release);
         phase_.store(ok||stop_.load()?HelperPhase::ended:HelperPhase::failed,std::memory_order_release);
         done_.store(true,std::memory_order_release);
     }
@@ -601,6 +663,10 @@ private:
     std::atomic<std::shared_ptr<const HelperAuxView>> deviceView_;
     armix::rt::SpscQueue<HelperDetailAck,32> deviceAcks_;
     std::optional<std::uint64_t> activeDevice_;bool finishDevice_=false;std::uint64_t deviceSerial_=0;
+    std::atomic<bool> browserSelected_{false},browserTransportAvailable_{false},browserBusy_{false};
+    std::atomic<std::shared_ptr<const BrowserTransportView>> browserView_;
+    armix::rt::SpscQueue<BrowserTransportAck,32> browserAcks_;
+    std::optional<std::uint64_t> activeBrowser_;bool finishBrowser_=false,browserUnsupported_=false;
     std::atomic<bool> nativeSelected_{false};
     std::atomic<std::shared_ptr<const HelperAuxView>> nativeView_;
     std::string nativeBytes_;std::uint64_t nativeSerial_=0,nativePage_=0,nativeCount_=0,nativeViewSerial_=0;

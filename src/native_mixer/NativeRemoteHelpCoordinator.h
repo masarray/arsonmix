@@ -86,6 +86,9 @@ public:
     void close(){ui_.close();}
     void refreshOppositeSkin(){if(deck_)deck_->useOppositeSkin(art_);}
     bool ack(const juce::var& a){return host_.acceptAck(a);}
+    void setBrowserTransport(armix::remote::NativeRemoteBrowserTransport::Read read,armix::remote::NativeRemoteBrowserTransport::Start start){
+        host_.setBrowserTransport(std::move(read),std::move(start));
+    }
     void localIntent(const juce::var& q){host_.noteLocalIntent(q);}
     bool ownsDeviceRequest(const juce::String& id)const{return host_.ownsDeviceRequest(id);}
     void localDeviceIntent(const juce::String& id){host_.localDeviceIntent(id);}

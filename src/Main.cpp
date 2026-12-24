@@ -1774,6 +1774,17 @@ public:
         browserHost_->setMediaFeedback([this](const auto& status){
             if(nativeMixerHost_)nativeMixerHost_->setBrowserTransportFeedback(status);
         });
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+        if(remoteHelp_)remoteHelp_->setBrowserTransport(
+            [this]{
+                if(!browserHost_||updaterProbeMode_||sessionLifecycleShuttingDown_)return armix::browser::MediaTransportObservation{};
+                return browserHost_->mediaTransportState();
+            },
+            [this](std::uint64_t context,std::uint64_t revision)->std::optional<armix::browser::MediaTransportObservation>{
+                if(!browserHost_||updaterProbeMode_||sessionLifecycleShuttingDown_)return {};
+                return browserHost_->startRemoteMediaToggle(context,revision);
+            });
+#endif
         nativeMixerHost_->onBrowser=[this](int action){
             if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
             if(action==0)browserHost_->toggle();
