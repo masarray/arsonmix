@@ -551,7 +551,11 @@ static void verifyGraphicEq31Processor() {
 static void verifyEnhancerNativeInsert() {
     using namespace armix::builtin_fx;
     const auto* d=findNativeBuiltInFx(EnhancerProcessor::catalogIdentity);
-    assert(d&&d->showInPicker);
+    const auto* v2=findNativeBuiltInFx(EnhancerV2Processor::catalogIdentity);
+    assert(d&&d->showInPicker&&v2&&v2->showInPicker&&d!=v2);
+    assert(std::string_view(d->name)=="Enhancer"&&std::string_view(v2->name)=="Enhancer V2");
+    auto newer=v2->prepare(48000.,128,nullptr,0);
+    assert(newer&&dynamic_cast<EnhancerV2Processor*>(newer.get())&&newer->getLatencySamples()==0);
     // A missing legacy ID must not claim a later durable owner's token.
     using Lease=armix::mixer::LiveChannelFxGraph::FxInstance;
     const auto durable="g5c-"+juce::String(static_cast<juce::int64>(Lease::nextId.load()));
@@ -567,7 +571,7 @@ static void verifyEnhancerNativeInsert() {
         auto* typed=dynamic_cast<EnhancerProcessor*>(processor.get());assert(typed&&typed->isReady());
         armix::mixer::LiveChannelFxGraph::FxInstance fx(std::move(processor),d->id,d->name,128);
         assert(fx.nativeControl&&fx.continuousBypassProcessing&&fx.supportsLiveStateSnapshot());
-        enhancer::Core reference;assert(reference.prepare(rate,2));
+        enhancer::LegacyCore reference;assert(reference.prepare(rate,2));
         std::array<float,128> l{},r{},a{},b{};
         for(int j=0;j<128;++j){l[j]=.15f*std::sin(float(j)*.12f);r[j]=-.1f*std::cos(float(j)*.14f);}
         a=l;b=r;typed->requestObservation();assert(reference.process(a.data(),b.data(),a.size()));

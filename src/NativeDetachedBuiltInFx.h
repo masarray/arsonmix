@@ -26,7 +26,7 @@ inline bool supports(const juce::String& catalog){
            catalog==builtin_fx::AntiNoizProcessor::catalogIdentity||
            catalog=="armix.builtin.key-control.v1"||
            catalog=="armix.builtin.limiter.v1"||
-           catalog==builtin_fx::EnhancerProcessor::catalogIdentity;
+           builtin_fx::EnhancerProcessor::matchesCatalog(catalog);
 }
 template<class Entry,class P>
 auto list(storage::BuiltInFxUserPresetStore& store,const Context& ctx){
@@ -159,7 +159,7 @@ inline bool bind(juce::AudioProcessorEditor& editor,juce::AudioProcessor& proces
     }
 #endif
 #if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
-    if(auto* face=dynamic_cast<builtin_fx::EnhancerNativeEditor*>(&editor)){
+    if(auto* face=dynamic_cast<builtin_fx::EnhancerEditorBinding*>(&editor)){
         using P=builtin_fx::EnhancerProcessor;
         auto& p=static_cast<P&>(processor);
         face->bindHost({ctx.mayEdit,[&p,ctx](builtin_fx::enhancer::Parameters next,std::uint64_t base,

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "EnhancerProcessor.h"
+#include "EnhancerEditorBinding.h"
+#include "LegacyEnhancerNativeEditor.h"
 #include "enhancer/Presets.h"
 #include "../../src/ArSonFloatingCloseButton.h"
 #include "../../src/FxCaptionPowerControl.h"
@@ -17,19 +19,10 @@
 namespace armix::builtin_fx {
 // The common window hosts this view. CONTROL publishes only ACKed parameters
 // from the retained live insert; neither a closed window nor this view owns DSP.
-class EnhancerNativeEditor final : public juce::AudioProcessorEditor, private juce::Timer {
+class EnhancerNativeEditor final : public juce::AudioProcessorEditor, public EnhancerEditorBinding, private juce::Timer {
 public:
-    using Parameters=enhancer::Parameters;
-    using Reply=std::function<void(bool)>;
-    struct Host {
-        std::function<bool()> canEdit;
-        std::function<bool(Parameters,std::uint64_t,Reply)> submit;
-        std::function<armix::ui::BuiltInFxBypass()> bypass;
-        std::function<void()> toggle;
-        bool detached=false;
-    };
     explicit EnhancerNativeEditor(EnhancerProcessor& p):AudioProcessorEditor(p),processor(p),accepted(p.accepted()){
-        setOpaque(true);setResizable(true,false);setResizeLimits(650,296,1860,846);
+        setOpaque(false);setResizable(true,false);setResizeLimits(650,296,1860,846);
         if(auto* c=getConstrainer())c->setFixedAspectRatio(1860.0/846.0);
         for(unsigned i=0;i<knobs.size();++i){
             auto& k=knobs[i];auto& v=values[i];
@@ -44,7 +37,7 @@ public:
             k.onValueChange=[this,i]{edit(i,float(knobs[i].getValue()));};
             addAndMakeVisible(k);
             v.setColour(juce::Label::textColourId,juce::Colour(0xfff5f5f5));
-            v.setFont(juce::FontOptions(15.f,juce::Font::bold));v.setJustificationType(juce::Justification::centred);v.setComponentID(juce::String(ids[i])+".lcd");
+            v.setLookAndFeel(&look);v.setFont(lcdFont(15.f));v.setJustificationType(juce::Justification::centred);v.setComponentID(juce::String(ids[i])+".lcd");
             v.setInterceptsMouseClicks(false,false);addAndMakeVisible(v);
         }
         for(auto* k:{&prev,&next,&preset,&smart,&ab,&settings}){
@@ -81,6 +74,7 @@ public:
     ~EnhancerNativeEditor()override {
         stopTimer();
         for(auto& k:knobs)k.setLookAndFeel(nullptr);
+        for(auto& v:values)v.setLookAndFeel(nullptr);
         for(auto* k:{&prev,&next,&preset,&smart,&ab,&settings})k->setLookAndFeel(nullptr);
     }
     void bindHost(Host h){host=std::move(h);update();}
@@ -92,7 +86,7 @@ public:
         if(up){update();startTimerHz(24);}else{stopTimer();meters={};dragging.fill(false);knobEdit=false;draft.reset();}
     }
     void paint(juce::Graphics& g)override{
-        g.fillAll(juce::Colour(0xff15171b));
+        // The chassis RGBA is the only outer surface; corners remain transparent.
         juce::Graphics::ScopedSaveState saved(g);
         g.addTransform(juce::AffineTransform::scale(float(getWidth())/1860.f,float(getHeight())/846.f));
         for(float x:{333.f,1219.f}){
@@ -109,8 +103,7 @@ public:
         image(g,"brand_header_transparent_png",{82,29,648,92});
         image(g,"brand_footer_transparent_png",{670,698,446,75});
         for(float x:{66.f,265.f}){
-            image(g,"tube_off_tight_png",{x,237,215,378});
-            if(look.lampsOn&&heater>0){juce::Graphics::ScopedSaveState optics(g);g.setOpacity(heater);image(g,"tube_on_tight_png",{x,237,215,378});}
+            drawPhoto(g,tubeFrame(look.lampsOn?heater:0.f),{x,237,215,378});
         }
         title(g,"HARMONIC CORE",{82,184,370,42},25);
         title(g,"SIGNATURE VOICING",{510,184,728,42},26);
@@ -118,7 +111,7 @@ public:
         title(g,"OUTPUT",{1612,184,184,42},25);
         for(unsigned i=0;i<6;++i){
             const auto r=valueRects[i];
-            image(g,i==0?"display_enhance_png":i==5?"display_trim_png":"display_blank_png",r);
+            drawLens(g,r);
             if(i<5)title(g,labels[i],r.translated(0,r.getHeight()+2).withHeight(34),25);
         }
         title(g,"TRIM",{1315,711,136,45},26,juce::Colour(0xff21160f));
@@ -126,6 +119,8 @@ public:
         if(message.isNotEmpty())title(g,message,{650,766,470,28},20,juce::Colour(0xffffc778));
     }
     void paintOverChildren(juce::Graphics& g)override{
+        juce::Graphics::ScopedSaveState guard(g);
+        juce::Path contour;contour.addRoundedRectangle(getLocalBounds().toFloat(),getWidth()*70.f/1860.f);g.reduceClipRegion(contour);
         armix::ui::paintBuiltInFxBypass(g,getLocalBounds(),scaled({0,0,1860,145}).getHeight(),state);
     }
     void resized()override{
@@ -136,23 +131,73 @@ public:
         const std::array<juce::Rectangle<float>,6> dial{{{1285,240,284,284},{490,279,186,186},{688,279,186,186},{886,279,186,186},{1084,279,186,186},{1445.5f,682.5f,105,105}}};
         for(unsigned i=0;i<6;++i){
             knobs[i].setBounds(scaled(dial[i]));values[i].setBounds(scaled(valueRects[i]));
-            values[i].setFont(juce::FontOptions(float(getHeight())/846.f*(i==5?31.f:30.f),juce::Font::bold));
+            values[i].setFont(lcdFont(float(getHeight())/846.f*(i==5?34.f:36.f)));
         }
     }
 private:
     static constexpr int meterRows=20;
     inline static constexpr std::array<const char*,6> ids{"amount","bass","body","detail","width","trimDb"};
     inline static constexpr std::array<const char*,6> labels{"ENHANCE","BASS","BODY","DETAIL","WIDTH","TRIM"};
-    inline static const std::array<juce::Rectangle<float>,6> valueRects{{{1340,536,175,43},{519,488,128,55},{717,488,128,55},{915,488,128,55},{1113,488,128,55},{1568,697,225,70}}};
+    inline static const std::array<juce::Rectangle<float>,6> valueRects{{{1338,532,179,58},{515,484,136,59},{713,484,136,59},{911,484,136,59},{1109,484,136,59},{1568,697,225,70}}};
     juce::Rectangle<int> scaled(juce::Rectangle<float> r)const {
         return r.transformedBy(juce::AffineTransform::scale(float(getWidth())/1860.f,float(getHeight())/846.f)).getSmallestIntegerContainer();
     }
-    static void image(juce::Graphics& g,const char* name,juce::Rectangle<float> r){
-        // Cache original decoded RGBA at full precision; no tint, overlay, or
-        // intermediate low-opacity canvas on the active face.
+    static juce::Image artwork(const char* name){
         int length=0;auto* data=NativeEnhancerArtworkBinary::getNamedResource(name,length);
-        if(data&&length>0)g.drawImage(juce::ImageCache::getFromMemory(data,length),r,juce::RectanglePlacement::stretchToFit);
+        return data&&length>0?juce::ImageCache::getFromMemory(data,length):juce::Image{};
     }
+    static void drawPhoto(juce::Graphics& g,const juce::Image& photo,juce::Rectangle<float> r){
+        // setColour changes image opacity in JUCE. Never inherit the emitter's
+        // alpha or brush when painting the physical hardware.
+        juce::Graphics::ScopedSaveState save(g);g.setOpacity(1.f);
+        g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
+        if(photo.isValid())g.drawImage(photo,r,juce::RectanglePlacement::stretchToFit);
+    }
+    static void image(juce::Graphics& g,const char* name,juce::Rectangle<float> r){drawPhoto(g,artwork(name),r);}
+    static juce::Font lcdFont(float height){
+        using namespace NativeEnhancerArtworkBinary;
+        static const auto face=juce::Typeface::createSystemTypefaceFor(Doto_ttf,Doto_ttfSize);
+        return face?juce::Font(juce::FontOptions(face).withHeight(height)):
+            juce::Font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(),height,juce::Font::bold));
+    }
+    static void drawLens(juce::Graphics& g,juce::Rectangle<float> r){
+        auto radius=r.getHeight()*.29f;
+        juce::ColourGradient metal(juce::Colour(0xfff7d9ab),r.getX(),r.getY(),juce::Colour(0xff6b4c30),r.getX(),r.getBottom(),false);
+        metal.addColour(.43,juce::Colour(0xff44352a));metal.addColour(.88,juce::Colour(0xffbca183));
+        g.setGradientFill(metal);g.fillRoundedRectangle(r,radius);
+        r=r.reduced(2.7f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff020508),r.getX(),r.getY(),juce::Colour(0xff111c25),r.getX(),r.getBottom(),false));
+        g.fillRoundedRectangle(r,radius-2.7f);
+    }
+public:
+    // One original photograph, one immutable alpha silhouette and one
+    // frame per heater level. No overlay of mismatched tube geometry.
+    static juce::Image tubeFrame(float heat){
+        constexpr int steps=16;
+        static const auto frames=[]{
+            std::array<juce::Image,steps+1> result;
+            const auto hot=artwork("tube_on_tight_png");
+            if(!hot.isValid())return result;
+            for(int k=0;k<=steps;++k){
+                auto frame=hot.createCopy();
+                const float t=float(k)/steps;
+                if(k<steps)for(int y=0;y<hot.getHeight();++y)for(int x=0;x<hot.getWidth();++x){
+                    const auto p=hot.getPixelAt(x,y);
+                    if(p.isTransparent())continue;
+                    const float r=p.getFloatRed(),gg=p.getFloatGreen(),b=p.getFloatBlue();
+                    const float v=float(y)/hot.getHeight();
+                    const float glass=juce::jlimit(0.f,1.f,(v-.06f)*20.f)*juce::jlimit(0.f,1.f,(.93f-v)*20.f);
+                    const float warm=glass*juce::jlimit(0.f,1.f,(r-b-.05f)*4.f)*(1.f-t);
+                    const float neutral=(.2126f*r+.7152f*gg+.0722f*b)*.36f;
+                    frame.setPixelAt(x,y,juce::Colour::fromFloatRGBA(r+(neutral*1.08f-r)*warm,gg+(neutral-gg)*warm,b+(neutral*.96f-b)*warm,p.getFloatAlpha()));
+                }
+                result[std::size_t(k)]=frame;
+            }
+            return result;
+        }();
+        return frames[std::size_t(juce::jlimit(0,steps,juce::roundToInt(heat*steps)))];
+    }
+private:
     static void title(juce::Graphics& g,const juce::String& t,juce::Rectangle<float> r,float size,juce::Colour ink=juce::Colour(0xfff2f3f5)){
         g.setColour(ink);g.setFont(juce::FontOptions(size,juce::Font::bold));g.drawText(t,r,juce::Justification::centred);
     }
@@ -162,7 +207,7 @@ private:
         const bool interactive=enabled&&(active||state==Power::bypassed);
         over=over&&interactive;down=down&&interactive;
         const auto asset=active?(down?"key_power_on_pressed_png":over?"key_power_on_hover_png":"key_power_on_png"):
-            bypassed?(down?"key_power_off_pressed_png":over?"key_power_off_hover_png":"key_power_off_png"):"key_neutral_png";
+            bypassed?(down?"key_pressed_png":over?"key_hover_png":"key_neutral_png"):"key_neutral_png";
         image(g,asset,r);
         const auto centre=r.getCentre();const float u=r.getHeight()/79.f;
         if(enabled&&focus&&!over&&!down){
@@ -176,11 +221,23 @@ private:
         juce::Path icon;icon.addCentredArc(centre.x,centre.y,14*u,14*u,0,
             juce::degreesToRadians(38.f),juce::degreesToRadians(322.f),true);
         icon.startNewSubPath(centre.x,centre.y-17*u);icon.lineTo(centre.x,centre.y-u);
-        g.strokePath(icon,juce::PathStrokeType(4*u,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+        g.strokePath(icon,juce::PathStrokeType(4.8f*u,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+    }
+    static void approvedCloseFace(juce::Graphics& g,juce::Rectangle<float> r,bool enabled,bool over,bool down,bool focus){
+        image(g,enabled&&down?"key_close_pressed_png":enabled&&over?"key_close_hover_png":"key_neutral_png",r);
+        const auto c=r.getCentre();const float u=r.getHeight()/79.f;
+        const auto line=[&](float dir){g.drawLine(c.x-12*u,c.y-dir*12*u,c.x+12*u,c.y+dir*12*u,5.2f*u);};
+        g.setColour(juce::Colour(focus?0xffb9f9ff:0xfff3f5f8));line(1);line(-1);
     }
     class Look final : public juce::LookAndFeel_V4 {
     public:
         bool lampsOn=true;
+        void drawLabel(juce::Graphics& g,juce::Label& label)override{
+            g.setFont(label.getFont());
+            const auto r=label.getLocalBounds();
+            g.setColour(juce::Colour(0x7700cfff));g.drawText(label.getText(),r.translated(0,1),juce::Justification::centred);
+            g.setColour(juce::Colour(0xffbdfaff));g.drawText(label.getText(),r,juce::Justification::centred);
+        }
         void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool over,bool down)override{
             const auto id=b.getComponentID();const char* name=nullptr;
             if(id=="smart")name=!lampsOn?"smart_wide_off_png":down?"smart_wide_pressed_png":over?"smart_wide_hover_png":b.getToggleState()?"smart_wide_on_png":"smart_wide_off_png";
@@ -205,23 +262,31 @@ private:
                 g.setFont(juce::FontOptions(25*u,juce::Font::bold));g.drawFittedText(b.getButtonText(),r.reduced(18*u,0).withTrimmedRight(25*u).toNearestInt(),juce::Justification::centred,1);
                 icon.startNewSubPath(r.getRight()-38*u,c.y-4*u);icon.lineTo(r.getRight()-30*u,c.y+4*u);icon.lineTo(r.getRight()-22*u,c.y-4*u);
             }else{title(g,b.getButtonText(),r,26*u,id=="smart"&&!lampsOn?juce::Colour(0xff8c9498):id=="smart"&&b.getToggleState()?juce::Colour(0xffffc36a):juce::Colour(0xfff3f5f8));}
-            if(!icon.isEmpty())g.strokePath(icon,juce::PathStrokeType(4*u,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            if(!icon.isEmpty())g.strokePath(icon,juce::PathStrokeType(4.8f*u,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
         }
         void drawRotarySlider(juce::Graphics& g,int,int,int,int,float pos,float,float,juce::Slider& s)override{
             const float d=float(std::min(s.getWidth(),s.getHeight()));const auto r=s.getLocalBounds().toFloat().withSizeKeepingCentre(d,d);
             juce::Graphics::ScopedSaveState saved(g);
             g.addTransform(juce::AffineTransform::scale(d/325.f).translated(r.getX(),r.getY()));
             const juce::Point<float> c{162.5f,162.5f};
-            g.setColour(juce::Colour(0xff080e16));g.fillEllipse(12,12,301,301);
+            g.setColour(juce::Colour(0xff05090d));g.fillEllipse(7,7,311,311);
+            g.setColour(juce::Colour(0xff253441));g.drawEllipse(8,8,309,309,2.2f);
             const int lit=lampsOn?juce::roundToInt(pos*20.f):0;
-            struct Band{float inner,outer;juce::uint32 colour;};
-            constexpr Band bands[]={{117,146,0xff006bc9},{119.5f,144,0xff02a8fd},{122,141.5f,0xff00c9ff},{124,139.5f,0xff23e4ff},{126.3f,137.5f,0xff6ef6ff},{129,135,0xffc2ffff},{131,133,0xffecffff}};
-            const float start=juce::degreesToRadians(225.f),end=juce::degreesToRadians(225.f+lit*13.5f);
-            if(lit>0)for(const auto& b:bands){
-                juce::Path path;path.addPieSegment(c.x-b.outer,c.y-b.outer,b.outer*2,b.outer*2,start,end,b.inner/b.outer);
-                g.setColour(juce::Colour(b.colour));g.fillPath(path);
+            const auto cell=[&](float a,float b,float inner,float outer,juce::Colour ink){
+                juce::Path path;path.addPieSegment(c.x-outer,c.y-outer,outer*2,outer*2,
+                    juce::degreesToRadians(a),juce::degreesToRadians(b),inner/outer);
+                g.setColour(ink);g.fillPath(path);
+            };
+            for(int i=0;i<20;++i){
+                const float a=225.f+i*13.5f,b=a+13.5f;
+                cell(a+.8f,b-.8f,127.f,151.f,juce::Colour(0xff35414b));
+                cell(a+1.6f,b-1.6f,129.f,149.f,juce::Colour(0xff101b24));
+                if(i<lit){
+                    cell(a+1.6f,b-1.6f,129.f,149.f,juce::Colour(0xff007eae));
+                    cell(a+2.2f,b-2.2f,131.f,147.f,juce::Colour(0xff22dcff));
+                    cell(a+2.7f,b-2.7f,132.f,143.f,juce::Colour(0xffb3ffff));
+                }
             }
-            image(g,"knob_grille_270_png",{0,0,325,325});
             const float cap=325.f*.773f;const juce::Rectangle<float> cr{c.x-cap/2,c.y-cap/2,cap,cap};
             // Material and directional highlights belong to the stationary cap.
             image(g,"knob_cap_png",cr);
@@ -251,7 +316,7 @@ private:
     juce::TextButton prev{juce::String::fromUTF8("\xe2\x80\xb9")},next{juce::String::fromUTF8("\xe2\x80\xba")},preset{"Factory preset"},
         smart{"SMART"},ab{"A / B"},settings{""};
     armix::ui::FxCaptionPowerControl power{"Enhancer rack power",armix::ui::FxCaptionPowerFace::graphite,&approvedPowerFace};
-    armix::ui::FloatingCloseButton close{"Close Enhancer"};
+    armix::ui::FloatingCloseButton close{"Close Enhancer V2",&approvedCloseFace};
     std::optional<Parameters> alternate;
     Parameters accepted;std::optional<Parameters> flight,draft;
     armix::ui::BuiltInFxBypass state=armix::ui::BuiltInFxBypass::none;
@@ -366,8 +431,8 @@ private:
             repaint();
         }
         // ENHANCE owns tube luminosity; live bass contributes only a small
-        // modulation. Cold and hot photographs are composited, never tinted.
-        const float baseHeat=.04f+.88f*std::pow(juce::jlimit(0.f,1.f,shown().amount),.66f);
+        // modulation. Fixed physical image; only the filament hue and light vary.
+        const float baseHeat=.10f+.90f*std::pow(juce::jlimit(0.f,1.f,shown().amount),.66f);
         const float nextHeater=lamps&&host.canEdit?juce::jlimit(0.f,1.f,baseHeat+.08f*bassPulse):0.f;
         if(std::abs(heater-nextHeater)>.002f){heater=nextHeater;repaint(tubeBounds());}
         juce::ScopedValueSetter<bool> guard(syncing,true);
@@ -395,17 +460,20 @@ private:
         constexpr float x=1610,y=240;
         image(g,"meter_housing_png",{x,y,184,360});
         for(unsigned side=0;side<2;++side){
-            const float sx=x+6+25+38*float(side);
-            juce::ColourGradient ramp(juce::Colour(0xfff74c25),sx,y+37,juce::Colour(0xff51ff28),sx,y+322,false);
-            ramp.addColour(.22,juce::Colour(0xffffae25));ramp.addColour(.45,juce::Colour(0xffffff50));ramp.addColour(.68,juce::Colour(0xffbdff25));
+            const float sx=x+30+38*float(side);
             for(int row=0;row<meterRows;++row){
                 const int fromBottom=meterRows-1-row;
-                if(look.lampsOn&&(fromBottom<meters[side].lit||fromBottom==meters[side].markerRow(meterRows)))g.setGradientFill(ramp);
-                else g.setColour(juce::Colour(0xff12202b));
-                g.fillRect(sx-1,y+37+row*14.4f-1,20.f,13.f);
+                const juce::Rectangle<float> slot{sx,y+37+row*14.4f,23.f,12.f};
+                const bool on=look.lampsOn&&(fromBottom<meters[side].lit||fromBottom==meters[side].markerRow(meterRows));
+                g.setColour(juce::Colour(0xff34434e));g.fillRoundedRectangle(slot,1.8f);
+                const auto led=slot.reduced(1.5f);
+                auto tint=juce::Colour(0xff54fc36).interpolatedWith(juce::Colour(0xfff9f95d),juce::jlimit(0.f,1.f,fromBottom/12.f));
+                if(fromBottom>12)tint=juce::Colour(0xfffff15a).interpolatedWith(juce::Colour(0xffff612d),(fromBottom-12)/7.f);
+                g.setGradientFill(juce::ColourGradient(on?tint.brighter(.28f):juce::Colour(0xff1b2933),led.getX(),led.getY(),
+                    on?tint.darker(.32f):juce::Colour(0xff0b141b),led.getX(),led.getBottom(),false));
+                g.fillRoundedRectangle(led,1.f);
             }
         }
-        image(g,"meter_grille_20x2_png",{x+6,y+9,184,360});
         g.setFont(juce::FontOptions(20.f));g.setColour(juce::Colour(0xfff2f3f5));
         for(int i=0;i<=5;++i)g.drawText(juce::String(-12*i),juce::Rectangle<float>{1697,y+26+56.f*i,66,28},juce::Justification::centred);
     }
@@ -430,5 +498,5 @@ private:
         update();drain();
     }
 };
-inline juce::AudioProcessorEditor* EnhancerProcessor::createEditor(){return new EnhancerNativeEditor(*this);}
+inline juce::AudioProcessorEditor* EnhancerProcessor::createEditor(){return isV2()?static_cast<juce::AudioProcessorEditor*>(new EnhancerNativeEditor(*this)):static_cast<juce::AudioProcessorEditor*>(new LegacyEnhancerNativeEditor(*this));}
 } // namespace armix::builtin_fx

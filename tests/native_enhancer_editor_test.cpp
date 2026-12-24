@@ -12,11 +12,30 @@ template<class T>T* control(juce::Component& c,const char* name){
 }
 int main(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
-    EnhancerProcessor p;p.prepareToPlay(48000.,128);
+    EnhancerProcessor legacy;legacy.prepareToPlay(48000.,128);
+    auto legacyView=armix::ui::createHostedAudioEditor(legacy);
+    check(legacy.getName()=="Enhancer"&&dynamic_cast<LegacyEnhancerNativeEditor*>(legacyView.get()),"V1 keeps its original editor");
+    if(argc==2){
+        auto image=legacyView->createComponentSnapshot(legacyView->getLocalBounds(),true,1.f);
+        auto file=juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]).getSiblingFile("enhancer-native-v1.png");
+        check(!file.exists()||file.deleteFile(),"remove stale legacy evidence");
+        juce::FileOutputStream out(file);check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,out),"legacy raster evidence");
+    }
+    legacyView.reset();
+    EnhancerV2Processor p;p.prepareToPlay(48000.,128);
     check(p.isReady()&&p.hasEditor(),"registered native processor factory");
     auto owned=armix::ui::createHostedAudioEditor(p);
     auto* view=dynamic_cast<EnhancerNativeEditor*>(owned.get());
-    check(view,"actual browser-free editor factory");
+    check(view&&p.getName()=="Enhancer V2"&&!view->isOpaque(),"separate transparent V2 editor factory");
+    const auto cold=EnhancerNativeEditor::tubeFrame(0.f),hot=EnhancerNativeEditor::tubeFrame(1.f);
+    check(cold.isValid()&&cold.getBounds()==hot.getBounds(),"one tube photograph geometry");
+    int lightChanged=0;
+    for(int y=0;y<hot.getHeight();++y)for(int x=0;x<hot.getWidth();++x){
+        const auto a=cold.getPixelAt(x,y),b=hot.getPixelAt(x,y);
+        check(a.getAlpha()==b.getAlpha(),"heater does not change the physical alpha silhouette");
+        if(b.getRed()>a.getRed()+25)++lightChanged;
+    }
+    check(lightChanged>100,"heater changes filament brightness");
     EnhancerNativeEditor::Reply pending;
     int sent=0,power=0;
     armix::ui::BuiltInFxBypass bypass=armix::ui::BuiltInFxBypass::none;
@@ -27,8 +46,8 @@ int main(int argc,char** argv){
     auto* amount=control<juce::Slider>(*view,"amount");
     auto* trim=control<juce::Slider>(*view,"trimDb");
     auto* lcd=control<juce::Label>(*view,"amount.lcd");
-    check(lcd&&lcd->getFont().isBold(),
-          "approved white bold numeric display");
+    check(lcd&&lcd->getFont().getTypefaceName().containsIgnoreCase("Doto"),
+          "embedded Doto luminous numeric display");
     armix::ui::meter::LaneState lane;
     check(lane.observe(true,-12.f,100.,14)&&lane.peak==11,"shared meter starts on hot input");
     lane.observe(true,-48.f,100.+armix::ui::meter::holdMs-1.,14);
@@ -100,6 +119,17 @@ int main(int argc,char** argv){
         }
         return count;
     };
+    // Compare an unobstructed header strip to the original RGBA photo. A
+    // retained LED brush opacity previously darkened the entire hardware.
+    int length=0;const auto* bytes=NativeEnhancerArtworkBinary::getNamedResource("body_bass_light_apertures_png",length);
+    const auto original=juce::ImageCache::getFromMemory(bytes,length);
+    double authored=0,rendered=0;
+    for(int y=8;y<13;++y)for(int x=260;x<340;++x){
+        const auto src=original.getPixelAt(x*2,y*2),dst=image.getPixelAt(x,y);
+        authored+=src.getRed()+src.getGreen()+src.getBlue();
+        rendered+=dst.getRed()+dst.getGreen()+dst.getBlue();
+    }
+    check(rendered>authored*.90,"chassis retains photo luminosity independently of the bass LED");
     const auto activeBlue=blueEmitters(image,amount->getBounds());
     check(activeBlue>40,"live rotary shows saturated blue emitters, not a dark track");
     const auto inner=amount->getBounds().reduced(juce::roundToInt(amount->getWidth()*.22f));

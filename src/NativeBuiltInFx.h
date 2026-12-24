@@ -314,6 +314,11 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_ENHANCER_UNSUPPORTED_AUDIO_FORMAT","NATIVE_ENHANCER_PREPARE_REJECTED",
         "NATIVE_ENHANCER_PREPARE_EXCEPTION","Saved Enhancer state rejected; graph unchanged",
         prepareNativeBuiltInFx<EnhancerProcessor>},
+    NativeBuiltInFx{EnhancerV2Processor::catalogIdentity,"Enhancer V2","Utility",true,44100.,192000.,
+        "NATIVE_ENHANCER_HOST_UNAVAILABLE","NATIVE_ENHANCER_DEVICE_CHANGED",
+        "NATIVE_ENHANCER_UNSUPPORTED_AUDIO_FORMAT","NATIVE_ENHANCER_PREPARE_REJECTED",
+        "NATIVE_ENHANCER_PREPARE_EXCEPTION","Saved Enhancer V2 state rejected; graph unchanged",
+        prepareNativeBuiltInFx<EnhancerV2Processor>},
 #endif
 };
 
@@ -343,11 +348,11 @@ static_assert(validNativeBuiltInFxCatalog(nativeBuiltInFx));
 #if defined(ARMIX_MULTIBAND_FIELD_SMOKE)
 // The full Windows WebView candidate must never silently lose a processor.
 // AntiVals requires a separate exact licensed checkout and opt-in; the
-// standard FIELD workflow does not supply it. All other 25 entries remain mandatory.
+// standard FIELD workflow does not supply it. All other 26 entries remain mandatory.
 #if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
-static_assert(nativeBuiltInFx.size()==26,"Incomplete integrated WebView native FX registry (AntiVals)");
+static_assert(nativeBuiltInFx.size()==27,"Incomplete integrated WebView native FX registry (AntiVals)");
 #else
-static_assert(nativeBuiltInFx.size()==25,"Incomplete integrated WebView native FX registry");
+static_assert(nativeBuiltInFx.size()==26,"Incomplete integrated WebView native FX registry");
 #endif
 #endif
 

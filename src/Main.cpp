@@ -499,7 +499,7 @@ public:
             ||dynamic_cast<armix::builtin_fx::KeyControlNativeEditor*>(editor)!=nullptr
 #endif
 #if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
-            ||dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor)!=nullptr
+            ||dynamic_cast<armix::builtin_fx::EnhancerEditorBinding*>(editor)!=nullptr
 #endif
 #if defined(ARMIX_NATIVE_TITANIUM_COMP)
             ||dynamic_cast<armix::builtin_fx::NativeTitaniumCompressorEditor*>(editor)!=nullptr
@@ -537,7 +537,11 @@ public:
         auto* vocalEditor=dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor);
         const bool alosisFaceplate=vocalEditor&&vocalEditor->isAlosis();
         auto* geq=svgFaceSizing?dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor):nullptr;
-        setContentOwnsChrome(opticFaceplate||antiValsFaceplate||benderFaceplate_||alosisFaceplate||geq!=nullptr);
+#if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
+        enhancerFaceplate_=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor)!=nullptr;
+#endif
+        if(enhancerFaceplate_){setOpaque(false);setBackgroundColour(juce::Colours::transparentBlack);setDropShadowEnabled(false);}
+        setContentOwnsChrome(enhancerFaceplate_||opticFaceplate||antiValsFaceplate||benderFaceplate_||alosisFaceplate||geq!=nullptr);
         if(alosisFaceplate){
             const auto prefs=machineSettingsDirectory().getChildFile("alosis-editor-scale-v1.txt");
             float preferred=1.f;
@@ -616,7 +620,7 @@ public:
         // HWND, not the owner captured by the first constructor call.
         (void)armix::ui::attachOwnedFloatingWindow(*this,mixer_);
         toFront (true);
-        if(benderFaceplate_||fixedFace_)triggerAsyncUpdate();
+        if(enhancerFaceplate_||benderFaceplate_||fixedFace_)triggerAsyncUpdate();
 #if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
         if(auto* b=dynamic_cast<armix::builtin_fx::BenderNativeEditor*>(ownedEditor_.get()))b->setHostVisible(isShowing());
 #endif
@@ -697,7 +701,7 @@ public:
             key->setHostVisible(isShowing());
 #endif
 #if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
-        if(auto* enh=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(ownedEditor_.get()))
+        if(auto* enh=dynamic_cast<armix::builtin_fx::EnhancerEditorBinding*>(ownedEditor_.get()))
             enh->setHostVisible(isShowing());
 #endif
 #if defined(ARMIX_NATIVE_OPTIC_CANDIDATE)
@@ -711,7 +715,7 @@ public:
 #if defined(ARMIX_NATIVE_BENDER_CANDIDATE)
         if(auto* b=dynamic_cast<armix::builtin_fx::BenderNativeEditor*>(ownedEditor_.get()))b->setHostVisible(isShowing());
 #endif
-        if(benderFaceplate_&&isShowing())triggerAsyncUpdate();
+        if((enhancerFaceplate_||benderFaceplate_)&&isShowing())triggerAsyncUpdate();
     }
 #if defined(ARMIX_BENDER_FIELD_SMOKE)
     bool fieldRegionMatches(){
@@ -720,8 +724,8 @@ public:
         return peer&&armix::ui::win32::hardwareWindowRegionMatches(peer->getNativeHandle(),armix::builtin_fx::bender_ui::width,armix::builtin_fx::bender_ui::cornerRadius);
     }
 #endif
-    void moved() override {juce::DocumentWindow::moved();if(benderFaceplate_||fixedFace_)triggerAsyncUpdate();}
-    void resized() override {juce::DocumentWindow::resized();if(benderFaceplate_||fixedFace_)triggerAsyncUpdate();}
+    void moved() override {juce::DocumentWindow::moved();if(enhancerFaceplate_||benderFaceplate_||fixedFace_)triggerAsyncUpdate();}
+    void resized() override {juce::DocumentWindow::resized();if(enhancerFaceplate_||benderFaceplate_||fixedFace_)triggerAsyncUpdate();}
     void closeButtonPressed() override {
         if(auto* guitar=dynamic_cast<armix::builtin_fx::GuitarRigEditor*>(ownedEditor_.get()))guitar->dismissPresetMenu();
         if(benderFaceplate_)juce::PopupMenu::dismissAllActiveMenus();
@@ -741,6 +745,7 @@ private:
 #endif
 #if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
         if(dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor))return 51;
+        if(dynamic_cast<armix::builtin_fx::LegacyEnhancerNativeEditor*>(editor))return 51;
 #endif
         juce::ignoreUnused(editor);
         return 0;
@@ -767,6 +772,10 @@ private:
         return applied;
     }
     void handleAsyncUpdate() override {
+#if defined(_WIN32) && defined(ARMIX_NATIVE_ENHANCER_EDITOR)
+        if(enhancerFaceplate_&&isShowing())if(auto* peer=getPeer())
+            (void)armix::ui::win32::clipHardwareWindow(peer->getNativeHandle(),1860,70);
+#endif
         if(fixedFace_&&isShowing())
             (void)fixedFace_->applyHostCorner(*this,armix::builtin_fx::GraphicEq31Editor::chassisCornerRadius);
 #if defined(_WIN32) && defined(ARMIX_NATIVE_BENDER_CANDIDATE)
@@ -774,7 +783,7 @@ private:
             (void)armix::ui::win32::clipHardwareWindow(peer->getNativeHandle(),armix::builtin_fx::bender_ui::width,armix::builtin_fx::bender_ui::cornerRadius);
 #endif
     }
-    bool benderFaceplate_=false;
+    bool enhancerFaceplate_=false,benderFaceplate_=false;
     std::unique_ptr<juce::NativeScaleFactorNotifier> benderScale_;
     juce::Component& mixer_; // ConsoleWindow outlives all editor windows.
     armix::ui::HostedAudioEditor ownedEditor_;
@@ -12372,7 +12381,7 @@ private:
         });
     }
 #if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
-    void bindNativeEnhancer(armix::builtin_fx::EnhancerNativeEditor& face,
+    void bindNativeEnhancer(armix::builtin_fx::EnhancerEditorBinding& face,
         armix::mixer::LiveChannelFxGraph::InstanceLease owner,std::uint64_t epoch,
         armix::mixer::ChannelId channel,std::size_t slot,const juce::String& token){
         using namespace armix::builtin_fx;
@@ -18761,7 +18770,7 @@ private:
                          static_cast<bool>(pendingNativeThrow_.owner))||
                     (catalog==armix::builtin_fx::DeEzzerProcessor::catalogIdentity&&
                          static_cast<bool>(pendingNativeDeEzzer_.owner))||
-                    (catalog==armix::builtin_fx::EnhancerProcessor::catalogIdentity&&
+                    (armix::builtin_fx::EnhancerProcessor::matchesCatalog(catalog)&&
                          std::any_of(pendingNativeEnhancers_.begin(),pendingNativeEnhancers_.end(),
                              [processor](const auto& p){return p.owner->processor.get()==processor;}));
                 auto* realtime=dynamic_cast<armix::mixer::RealtimeNativeFxControl*>(processor);
@@ -21916,7 +21925,7 @@ private:
                             }
 #endif
 #if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
-                            if(nativeTarget)if(auto* face=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor))
+                            if(nativeTarget)if(auto* face=dynamic_cast<armix::builtin_fx::EnhancerEditorBinding*>(editor))
                                 bindNativeEnhancer(*face,owner,retainedEpoch,armix::mixer::ChannelId{nativeChannel},
                                                    std::size_t(slot),token);
 #endif
