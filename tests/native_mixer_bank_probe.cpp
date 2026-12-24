@@ -1340,6 +1340,99 @@ int runBankProbe(int argc,char** argv){
         std::cout<<"PASS: Phase control bound to exact ChannelId, ACK and authoritative readback\n";
         return 0;
     }
+    if(argc>2&&juce::String::fromUTF8(argv[1])=="--send-face-stability"){
+        // Exact owner regression: existing ON/POST must not dim the
+        // routing ribbon or the physical MUTE/SOLO/PFL key row.
+        {
+            NativeMixerBank sendBank;
+            sendBank.setViewportSize(555,1032,0,3);sendBank.setVisible(true);
+            std::vector<juce::var> commands;bool trackAvailable=false;
+            sendBank.onIntent=[&](juce::var q){commands.push_back(std::move(q));};
+            sendBank.onRoutingState=[&](bool track,bool,bool){trackAvailable=track;};
+            auto state=juce::JSON::parse(juce::JSON::toString(snapshot,true));
+            state.getDynamicObject()->setProperty("mixerSession",juce::JSON::parse(R"({"authority":"CHANNEL_ID","deviceEpoch":"91","routeRevision":"25","rosterRevision":"9"})"));
+            auto* ops=state.getProperty("graph",{}).getProperty("capabilities",{}).getProperty("supportedOps",{}).getArray();
+            ops->add("CREATE_CHANNEL");ops->add("CREATE_GROUP");
+            auto graph=state.getProperty("graph",{});
+            auto* sendEdge=graph.getProperty("edges",{}).getArray()->getReference(0).getDynamicObject();
+            const auto cue=juce::JSON::parse(R"({"deviceEpoch":"91","graphRevision":"25","requested":"","applied":"","settled":true,"selectable":true,"available":false,"eligible":["9007199254740993","12"]})");
+            state.getDynamicObject()->setProperty("nativePfl",cue);
+            sendBank.acceptSnapshot(state);
+            for(auto* child:sendBank.getChildren())if(auto* wire=dynamic_cast<NativeWireLayer*>(child))
+                if(wire->onSelect)wire->onSelect(9223372036854775808ull);
+            sendBank.toggleSendsOnFaders(nullptr);
+            NativeMixerStrip* source=nullptr;
+            for(auto* child:sendBank.getChildren())if(auto* strip=dynamic_cast<NativeMixerStrip*>(child))
+                if(strip->identity()==9007199254740993ull)source=strip;
+            check(source,"SOF source strip remains visible");
+            auto* on=dynamic_cast<juce::Button*>(source->findChildWithID("mixer.sof.send"));
+            auto* post=dynamic_cast<juce::Button*>(source->findChildWithID("mixer.sof.tap"));
+            juce::Button *mute=nullptr,*solo=nullptr,*pfl=nullptr;
+            for(auto* child:source->getChildren())if(auto* key=dynamic_cast<juce::Button*>(child)){
+                if(key->getName()=="Mute")mute=key;
+                if(key->getName()=="Solo")solo=key;
+                if(key->getName()=="PFL")pfl=key;
+            }
+            check(on&&post&&mute&&solo&&pfl&&trackAvailable&&on->isEnabled()&&post->isEnabled()&&
+                  mute->isEnabled()&&solo->isEnabled()&&pfl->isEnabled(),"all resting send/roster/key capabilities ready");
+            const auto keyRaster=[&]{return source->createComponentSnapshot(source->row(Row::keys),true,1.f);};
+            const auto before=keyRaster();
+            const auto sameKeys=[&]{
+                const auto after=keyRaster();
+                if(before.getBounds()!=after.getBounds())return false;
+                for(int y=0;y<before.getHeight();++y)for(int x=0;x<before.getWidth();++x)
+                    if(before.getPixelAt(x,y)!=after.getPixelAt(x,y))return false;
+                return true;
+            };
+            const auto stable=[&]{return trackAvailable&&mute->isEnabled()&&solo->isEnabled()&&pfl->isEnabled()&&sameKeys();};
+            auto ack=juce::JSON::parse(R"({"status":"ACCEPTED","deviceEpoch":"91","graphRevision":"25","rosterRevision":"9"})");
+            on->onClick();
+            check(commands.size()==1&&commands.back().getProperty("operation",{})==juce::var("SET_SEND_ENABLED")&&stable(),
+                  "ON pending keeps Add Track and all unrelated key pixels stable");
+            ack.getDynamicObject()->setProperty("requestId",commands.back().getProperty("requestId",{}));
+            check(sendBank.acceptAck(ack)&&stable(),"ON ACK alone leaves resting faces stable");
+            sendEdge->setProperty("sendEnabled",false);
+            sendBank.acceptSnapshot(state);
+            check(on->getButtonText()=="OFF"&&stable(),"ON readback changes only its accepted send");
+            post->onClick();
+            check(commands.size()==2&&commands.back().getProperty("operation",{})==juce::var("APPLY_WIRE_TRANSACTION")&&stable(),
+                  "POST pending keeps Add Track and keys stable");
+            // Simulate an independently arriving graph/cue receipt. No
+            // new PFL command may use a missing cue, but its resting paint
+            // must not flash for this same authorized send transaction.
+            state.getDynamicObject()->removeProperty("nativePfl");
+            sendBank.acceptSnapshot(state);
+            check(trackAvailable&&mute->isEnabled()&&solo->isEnabled()&&!pfl->isEnabled()&&sameKeys(),
+                  "temporary missing PFL receipt preserves neutral appearance, not action authority");
+            pfl->onClick();
+            check(commands.size()==2,"no stale PFL action admitted");
+            ack.getDynamicObject()->setProperty("requestId",commands.back().getProperty("requestId",{}));
+            ack.getDynamicObject()->setProperty("graphRevision","26");
+            check(sendBank.acceptAck(ack),"POST ACK is matched");
+            graph.getDynamicObject()->setProperty("revision","26");
+            state.getProperty("mixerSession",{}).getDynamicObject()->setProperty("routeRevision","26");
+            cue.getDynamicObject()->setProperty("graphRevision","26");
+            state.getDynamicObject()->setProperty("nativePfl",cue);
+            sendEdge->setProperty("tap","PRE_FADER");
+            sendBank.acceptSnapshot(state);
+            check(post->getButtonText()=="PRE"&&stable(),"accepted tap readback changes only affected send");
+            post->onClick();
+            check(commands.size()==3&&stable(),"second send tap remains responsive");
+            sendBank.createWorkflowStrip(MixerStripKind::audio);
+            check(commands.size()==3&&trackAvailable,"Add Track clicks defer rather than dim during send edit");
+            ack.getDynamicObject()->setProperty("requestId",commands.back().getProperty("requestId",{}));
+            ack.getDynamicObject()->setProperty("graphRevision","27");
+            check(sendBank.acceptAck(ack),"second send ACK");
+            graph.getDynamicObject()->setProperty("revision","27");
+            state.getProperty("mixerSession",{}).getDynamicObject()->setProperty("routeRevision","27");
+            cue.getDynamicObject()->setProperty("graphRevision","27");
+            sendEdge->setProperty("tap","POST_FADER");
+            sendBank.acceptSnapshot(state);
+            check(commands.size()==4&&commands.back().getProperty("action",{})==juce::var("routingNativeTrackCreate"),
+                  "deferred Add Track uses fresh accepted graph exactly once");
+        }
+        std::cout<<"NATIVE_SOF_SEND_FACE_STABILITY_PASS\n";return 0;
+    }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--player-prism"){
         probePrismPlayer(argv[2]);
         return 0;

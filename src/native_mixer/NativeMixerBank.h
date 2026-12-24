@@ -410,7 +410,8 @@ public:
         sofSend.setLookAndFeel(nullptr);sofTap.setLookAndFeel(nullptr);
         removeMouseListener(&visualMouse);rackScroll.removeListener(this);rackScroll.setLookAndFeel(nullptr);
     }
-    void bind(const MixerProjection& p,const ChannelView& c,bool busy,bool selected,std::uint64_t sof,const juce::String& extLabel="Unavailable",bool formatBusy=false,const juce::String& mainOutput=juce::String::fromUTF8("Configure audio output\xE2\x80\xA6"),const juce::String& mainMonitor="None",bool faderInFlight=false,bool sofPatchAllowed=false,bool sofControlsReady=false){
+    void bind(const MixerProjection& p,const ChannelView& c,bool busy,bool selected,std::uint64_t sof,const juce::String& extLabel="Unavailable",bool formatBusy=false,const juce::String& mainOutput=juce::String::fromUTF8("Configure audio output\xE2\x80\xA6"),const juce::String& mainMonitor="None",bool faderInFlight=false,bool sofPatchAllowed=false,bool sofControlsReady=false,bool holdMissingPflFace=false){
+        const bool sameChannel=channel.id==c.id;
         const auto* out=p.find(c.out);
         juce::String nextOut=c.role=="MAIN"?mainOutput:out?out->name:juce::String("None");
         const bool nextPan=!busy&&p.allows(c,"SET_PAN");
@@ -515,7 +516,9 @@ public:
         mute.setAcceptedFace(c.mute?KeyFace::on:KeyFace::off);solo.setAcceptedFace(c.solo?KeyFace::on:KeyFace::off);
         mute.setIntentAvailable(!busy&&p.allows(c,"SET_MUTE"));solo.setIntentAvailable(!busy&&p.allows(c,"SET_SOLO"));
         pfl.setAcceptedFace(p.pflRequested==c.id?KeyFace::on:KeyFace::off);
-        pfl.setIntentAvailable(p.allows(c,"SET_PFL"));
+        // Do not claim a live cue while its readback is missing. Only keep
+        // the neutral resting brightness on the same verified send transition.
+        pfl.setIntentAvailable(p.allows(c,"SET_PFL"),holdMissingPflFace&&sameChannel&&c.known);
         pfl.setTitle(p.pflRequested==c.id&&p.pflApplied!=c.id?"PFL selected · waiting for MON audio":"PFL");
         const bool nextAdd=p.allows(c,"LOAD_INSERT")&&c.effects.size()<8;
         const bool nextRemove=p.allows(c,"REMOVE_INSERT")&&!busy;
@@ -1429,8 +1432,8 @@ public:
     std::function<juce::var(const juce::var&)> readNamedPresets;
     void acceptSnapshot(const juce::var& s){
         auto p=MixerProjection::read(s);
-        if(!p){busPatch.invalidate();logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();dismissWireBusChoice();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();deferredLinked.clear();deferredStrip.reset();groupMembers.clear();groupAnchor=0;freshReceipt=freshScalarReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
-        freshReceipt=freshScalarReceipt=rackFreshReceipt=false;lastSnapshot=now();
+        if(!p){busPatch.invalidate();logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();dismissWireBusChoice();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();deferredLinked.clear();deferredStrip.reset();groupMembers.clear();groupAnchor=0;freshReceipt=freshDeferredStripReceipt=rackFreshReceipt=false;holdMissingPflFaces=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
+        freshReceipt=freshDeferredStripReceipt=rackFreshReceipt=false;lastSnapshot=now();
         physicalSnapshot=s;physical.observe(*p,s,lastSnapshot);busPatch.observe(*p,s,lastSnapshot);logicalIo.observe(*p,s,lastSnapshot);
         if(activeWire&&(activeWire->context.epoch!=p->epoch||activeWire->context.workspace!=p->workspace||activeWire->context.roster!=p->roster||activeWire->context.revision!=p->revision||activeWire->context.logicalToken!=p->logicalToken||
            (!p->admitted&&(!p->logicalOnly||p->logicalToken.isEmpty()))))cancelWireDraft();
@@ -1449,6 +1452,14 @@ public:
         if(workspaceChanged){groupMembers.clear();groupAnchor=0;}
         else std::erase_if(groupMembers,[&](auto id){return !MixerIntentGate::canGroupMember(*p,id);});
         const auto pending=gate.pending;
+        // The next accepted graph may precede its independent PFL receipt.
+        // Hold only neutral paint for the same live workspace/roster during
+        // an exact pending send edit; loss of authority disables immediately.
+        holdMissingPflFaces=pending&&MixerIntentGate::sendFaceEdit(pending->op)&&
+            projection.admitted&&p->admitted&&!p->pflSelectable&&
+            pending->epoch==p->epoch&&pending->workspace==p->workspace&&
+            pending->roster==p->roster&&projection.epoch==p->epoch&&
+            projection.workspace==p->workspace&&projection.roster==p->roster;
         const auto removed=pending&&(pending->op=="WIRE_REMOVE"||pending->op=="WIRE_CLEAR_PRIMARY")?layer.visualFor(pending->edge):std::nullopt;
         if(projection.workspace!=p->workspace)sof=0;
         if(workspaceChanged){visualSelection=0;selection=0;page=0;selectedEdge=0;layoutDirty=true;queue.clear();}
@@ -1522,9 +1533,10 @@ public:
         if(rackGate.acceptAck(a)){rackFreshReceipt=true;syncFxManagerInsert();repaint(0,0,getWidth(),commandHeight);return true;}
         if(editor.acceptAck(a)){repaintStatus();return true;}
         if(pflGate.acceptAck(a))return true;
-        const bool scalarReceipt=gate.pending&&(scalarOp(gate.pending->op).has_value()||gate.pending->op=="LINKED_SCALAR");
+        const bool queueableReceipt=gate.pending&&(scalarOp(gate.pending->op).has_value()||
+            gate.pending->op=="LINKED_SCALAR"||MixerIntentGate::sendFaceEdit(gate.pending->op));
         if(!gate.acceptAck(a))return false;
-        freshReceipt=true;freshScalarReceipt=scalarReceipt;repaintStatus();return true;
+        freshReceipt=true;freshDeferredStripReceipt=queueableReceipt;repaintStatus();return true;
     }
     void setAssistantSpotlight(std::uint64_t id,bool fx){
         if(assistantSpotlightId==id&&assistantSpotlightFx==fx)return;
@@ -2225,7 +2237,7 @@ public:
         g.setColour(juce::Colour(0xff9aa0a2));
         g.drawFittedText(detail,footer.withTrimmedRight(13),juce::Justification::centredLeft,1,.85f);
     }
-    void visibilityChanged()override{if(!isShowing()){dismissFxPicker();closeFxManager();cancelWireDraft();dismissWireBusChoice();stopTimer();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();deferredLinked.clear();deferredStrip.reset();freshReceipt=freshScalarReceipt=rackFreshReceipt=false;}}
+    void visibilityChanged()override{if(!isShowing()){dismissFxPicker();closeFxManager();cancelWireDraft();dismissWireBusChoice();stopTimer();gate.invalidate();rackGate.invalidate();pflGate.invalidate();fileGate.invalidate();editor.invalidate();globalFxIntent.invalidate();queue.clear();deferredLinked.clear();deferredStrip.reset();freshReceipt=freshDeferredStripReceipt=rackFreshReceipt=false;holdMissingPflFaces=false;}}
 private:
     NativePanelLook panelLook;
     juce::TextButton recoveryIo{"Audio I/O"};
@@ -2252,7 +2264,8 @@ private:
         const auto height = viewportHeight.value_or(getHeight());
         return solveLayout(std::max(0, height - chromeHeight()), fold, height+(externalFooter?statusHeight:0) < 800);
     }
-    bool freshReceipt=false,freshScalarReceipt=false,rackFreshReceipt=false,layoutDirty=true,wireProjectionDirty=false;
+    bool freshReceipt=false,freshDeferredStripReceipt=false,rackFreshReceipt=false,layoutDirty=true,wireProjectionDirty=false;
+    bool holdMissingPflFaces=false;
     double lastDispatch=-1000,lastSnapshot=-1000;
     Layout paintedLayout;FoldState paintedFold;
     juce::String paintedStatus,hostStatus,footerLatency,footerRt,footerCpu,footerRam,trackDeleteRequest;
@@ -2828,12 +2841,14 @@ private:
         auto request=editor.begin(projection,id,slot,instance,now());
         if(request.isObject()){repaint(0,0,getWidth(),commandHeight);auto callback=onIntent;callback(request);}
     }
-    // Ribbon availability describes topology capability, not the occupancy
-    // of the scalar serialiser. Mute/Solo/Fader ACKs must never dim Add Track.
+    // Ribbon availability describes roster capability, not occupancy of
+    // a scalar or existing-send serializer. A creation click is deferred
+    // until the accepted readback, never submitted against the old revision.
     bool stripCreationAvailable(MixerStripKind kind,double t)const{
-        const bool topologyWrite=gate.pending&&!scalarOp(gate.pending->op);
+        const bool topologyWrite=gate.pending&&!scalarOp(gate.pending->op)&&
+            !MixerIntentGate::sendFaceEdit(gate.pending->op);
         return onIntent&&!busPatch.pending&&!logicalIo.pending&&!physical.pending&&!rackGate.pending&&
-            !rackFreshReceipt&&!fileGate.pending&&!topologyWrite&&(!freshReceipt||freshScalarReceipt)&&
+            !rackFreshReceipt&&!fileGate.pending&&!topologyWrite&&(!freshReceipt||freshDeferredStripReceipt)&&
             MixerIntentGate::canCreateStrip(projection,kind)&&t-lastSnapshot<=2500;
     }
     bool sendStripCreation(MixerStripKind kind,const std::vector<std::uint64_t>& members,double t){
@@ -3913,7 +3928,8 @@ private:
         // Keep the accepted faces stable for unrelated pending commands.
         // send() still serializes topology/format changes and uses exact ACKs.
         const auto& pending=gate.pending;
-        const bool geometryBusy=pending&&pending->op!="SET_PROCESSING_FORMAT"&&MixerIntentGate::structural(pending->op);
+        const bool geometryBusy=pending&&pending->op!="SET_PROCESSING_FORMAT"&&
+            MixerIntentGate::structural(pending->op)&&!MixerIntentGate::sendFaceEdit(pending->op);
         const bool sofReady=sof&&wireReady();
         for(i=0;i<strips.size();++i){
             const auto& row=*visible[i];
@@ -3925,7 +3941,7 @@ private:
             strips[i]->bind(projection,row,geometryBusy,!soundPadSelected&&(visualSelection?visualSelection:selection)==row.id,sof,
                 stripExtLabel(projection,physicalSnapshot,row.id),
                 formatPending,row.role=="MAIN"?mixerMainOutLabel(projection,physicalSnapshot):juce::String{},
-                row.role=="MAIN"?mixerMainMonitorLabel(projection,physicalSnapshot):juce::String{},faderPending(row.id),canAdd,sofReady);
+                row.role=="MAIN"?mixerMainMonitorLabel(projection,physicalSnapshot):juce::String{},faderPending(row.id),canAdd,sofReady,holdMissingPflFaces);
         }
         const bool several=bankCount(count,cap)>1;
         prev.setEnabled(several);next.setEnabled(several);
