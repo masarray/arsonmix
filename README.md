@@ -122,11 +122,11 @@ Windows is the primary release platform; earlier Linux/macOS builds have their o
 
 Tried a mix? We'd love to hear what you created, which FX you enjoyed and what would make the console even easier to use. Suggestions and bug reports both help prioritize the next release.
 
-- [Report a problem](https://arsonmix.discourse.group/new-topic?category_id=7) — describe what happened; version and audio device details are optional if you know them.
-- [Suggest a feature or workflow improvement](https://arsonmix.discourse.group/new-topic?category_id=7) — explain what you would like to do.
+- [Report a problem](https://arsonmix.discourse.group/new-topic?category_id=7&jenis=Laporan%20masalah) — describe what happened; version and audio device details are optional if you know them.
+- [Suggest a feature or workflow improvement](https://arsonmix.discourse.group/new-topic?category_id=7&jenis=Usulan%20fitur) — explain what you would like to do.
 - [Browse community discussions](https://arsonmix.discourse.group/latest) — ask for help, share presets, and find existing answers. Sign in to the forum to post; never share passwords or private remote-help codes.
 
-You can download ArSonMix without a GitHub account. Posting an issue requires GitHub sign-in.
+You can download ArSonMix without an account. Sign in to the community forum to report a problem or suggest an improvement.
 
 ## Free and open source
 

@@ -1,4 +1,5 @@
 """Community configuration, localized actual-topic and safe lazy embed contracts."""
+from html.parser import HTMLParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -7,7 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from public_community import (validate_community, document, community_routes, decorate_home,
-                              build_community, ROUTES, community_support_block)
+                              build_community, ROUTES, community_support_block, feedback_href)
 from pages_public_origin import sitemap_xml, render_landing_metadata
 from public_locale import localize_copy, publish_home_locale
 
@@ -19,7 +20,40 @@ LIVE = {"origin": "https://unit-test-fixture.discourse.group",
 SNAP = {"schemaVersion": 1, "origin": LIVE["origin"], "checkedDate": "2026-12-23",
         "topics": [{"id":20,"title":"Help","category":"welcome","date":"2026-12-22"}]}
 
+class FeedbackLinks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "a":
+            self.links.append(dict(attrs).get("href"))
+
+
+def feedback_links(html):
+    parser = FeedbackLinks()
+    parser.feed(html)
+    return [href for href in parser.links if href and "/new-topic?category_id=13" in href]
+
+
 class CommunityTest(unittest.TestCase):
+    def test_distinct_native_feedback_prefills(self):
+        composer = LIVE["origin"] + "/new-topic?category_id=13"
+        expected = [composer + "&jenis=Laporan%20masalah", composer + "&jenis=Usulan%20fitur"]
+        self.assertEqual(feedback_href(LIVE), composer)
+        self.assertEqual(feedback_href(LIVE, "report"), expected[0])
+        self.assertEqual(feedback_href(LIVE, "suggestion"), expected[1])
+        with self.assertRaises(KeyError):
+            feedback_href(LIVE, "unverified")
+        with patch("public_community.load_community", return_value=LIVE):
+            for id_lang in (False, True):
+                block = community_support_block(id_lang)
+                self.assertEqual(feedback_links(block), expected)
+                self.assertEqual(block.count("&amp;jenis="), 2)
+                self.assertNotIn("&jenis=", block)
+        with patch("public_community.load_community", return_value=None):
+            self.assertEqual(community_support_block(True), "")
+
     def test_closed_by_default(self):
         self.assertIsNone(validate_community({"origin":None,"categories":{},"topicsEmbed":False,"welcomeTopic":None}))
         with patch("public_community.load_community", return_value=None):
@@ -102,7 +136,13 @@ class CommunityTest(unittest.TestCase):
             self.assertIn('href="./community/">Komunitas</a>',localized)
             self.assertIn("Gabung komunitas",localized)
             self.assertNotIn("github.com/masarray/arsonmix/issues",html)
-            self.assertEqual(html.count(LIVE["origin"]+"/new-topic?category_id=13"),2)
+            expected = [LIVE["origin"] + "/new-topic?category_id=13&jenis=Laporan%20masalah",
+                        LIVE["origin"] + "/new-topic?category_id=13&jenis=Usulan%20fitur"]
+            self.assertEqual(feedback_links(html), expected)
+            self.assertEqual(feedback_links(localized), expected)
+            self.assertEqual(html.count("&amp;jenis="), 2)
+            self.assertNotIn("&jenis=", html)
+            self.assertIn(LIVE["origin"] + "/c/feedback/13", html)
             self.assertIn("Laporkan masalah",localized)
             self.assertIn("Usulkan fitur",localized)
             self.assertIn("Help</strong>",html)
@@ -125,6 +165,8 @@ class CommunityTest(unittest.TestCase):
                 self.assertIn("Help</strong>",id_home)  # preserve author title verbatim
                 self.assertIn("topic_ids=20",id_home)
                 self.assertNotIn("github.com/masarray/arsonmix/issues",id_home)
+                self.assertEqual(feedback_links(id_home), expected)
+                self.assertEqual(feedback_links((root/"index.html").read_text("utf-8")), expected)
         with patch("public_community.load_community", return_value=None):
             self.assertNotIn(BASE+"community/",sitemap_xml(BASE))
 
