@@ -15,7 +15,7 @@ namespace armix::remote {
 // A bounded projection of *accepted speaker design settings*, not physical
 // port state, PCM output state, a second LMS graph, or a device rearm command.
 // Opaque ordinal row token is valid only with the exact workspace/epoch/revision.
-enum class DlmsField : std::uint8_t { gain, delay, ceiling };
+enum class DlmsField : std::uint8_t { gain, delay, ceiling, prepare };
 struct DlmsOutputRow {
     std::uint64_t token=0;
     int section=0,side=0;
@@ -27,6 +27,7 @@ struct DlmsView {
     std::uint64_t workspace=0,epoch=0,revision=0;
     bool editable=false;
     std::vector<DlmsOutputRow> rows;
+    bool preparable=false;
     bool operator==(const DlmsView&)const=default;
 };
 struct DlmsRequest {
@@ -42,11 +43,13 @@ inline bool dlmsValueAllowed(DlmsField field,double value)noexcept{
         case DlmsField::gain:return value>=-60.&&value<=6.;
         case DlmsField::delay:return value>=0.&&value<=500.;
         case DlmsField::ceiling:return value>=-60.&&value<=0.;
+        case DlmsField::prepare:return value==0.;
     }
     return false;
 }
 inline bool validDlmsView(const DlmsView& v){
-    if(v.rows.empty()||v.rows.size()>dlmsMaxRows)return false;
+    if(v.rows.empty())return v.preparable&&!v.editable;
+    if(v.preparable||v.rows.size()>dlmsMaxRows)return false;
     for(std::size_t i=0;i<v.rows.size();++i){
         const auto& r=v.rows[i];
         if(r.token!=i+1||r.section<0||r.section>=16||r.side<0||r.side>1||
@@ -82,6 +85,7 @@ inline bool dlmsHasExactFields(std::string_view s,std::size_t fields)noexcept{
 }
 inline std::string encodeDlmsView(const DlmsView& v){
     if(!validDlmsView(v))return {};
+    if(v.preparable)return "DLMS_PREPARE_STATE\t"+std::to_string(v.workspace)+"\t"+std::to_string(v.epoch)+"\t"+std::to_string(v.revision);
     std::string s="DLMS_STATE\t"+std::to_string(v.workspace)+"\t"+std::to_string(v.epoch)+"\t"+
         std::to_string(v.revision)+"\t"+(v.editable?"1":"0")+"\t"+std::to_string(v.rows.size());
     for(const auto& r:v.rows)s+="\t"+std::to_string(r.token)+"\t"+std::to_string(r.section)+"\t"+
@@ -92,6 +96,12 @@ inline std::string encodeDlmsView(const DlmsView& v){
 inline std::optional<DlmsView> decodeDlmsView(std::string_view wire){
     if(wire.size()>12*1024)return {};
     DlmsView v;std::uint64_t editable=0,count=0;
+    if(wire.starts_with("DLMS_PREPARE_STATE\t")){
+        if(!dlmsHasExactFields(wire,4))return {};
+        (void)dlmsTake(wire);v.preparable=true;
+        if(!dlmsUInt(dlmsTake(wire),v.workspace)||!dlmsUInt(dlmsTake(wire),v.epoch)||!dlmsUInt(dlmsTake(wire),v.revision))return {};
+        return v;
+    }
     if(dlmsTake(wire)!="DLMS_STATE"||!dlmsUInt(dlmsTake(wire),v.workspace)||!dlmsUInt(dlmsTake(wire),v.epoch)||
        !dlmsUInt(dlmsTake(wire),v.revision)||!dlmsUInt(dlmsTake(wire),editable)||editable>1||
        !dlmsUInt(dlmsTake(wire),count)||!count||count>dlmsMaxRows||
@@ -109,7 +119,7 @@ inline std::optional<DlmsView> decodeDlmsView(std::string_view wire){
     return wire.empty()&&validDlmsView(v)?std::optional<DlmsView>(std::move(v)):std::nullopt;
 }
 inline std::string encodeDlmsRequest(const DlmsRequest& q){
-    if(!q.ticket||!q.token||q.token>dlmsMaxRows||!dlmsValueAllowed(q.field,q.value))return {};
+    if(!q.ticket||(q.field==DlmsField::prepare?q.token!=0:(!q.token||q.token>dlmsMaxRows))||!dlmsValueAllowed(q.field,q.value))return {};
     return "DLMS_SET\t"+std::to_string(q.ticket)+"\t"+std::to_string(q.workspace)+"\t"+
         std::to_string(q.epoch)+"\t"+std::to_string(q.revision)+"\t"+std::to_string(q.token)+"\t"+
         std::to_string(static_cast<unsigned>(q.field))+"\t"+dlmsDecimal(q.value);
@@ -119,8 +129,8 @@ inline std::optional<DlmsRequest> decodeDlmsRequest(std::string_view s){
     DlmsRequest q;std::uint64_t field=0;
     if(!dlmsUInt(dlmsTake(s),q.ticket)||!q.ticket||!dlmsUInt(dlmsTake(s),q.workspace)||
        !dlmsUInt(dlmsTake(s),q.epoch)||!dlmsUInt(dlmsTake(s),q.revision)||!dlmsUInt(dlmsTake(s),q.token)||
-       !q.token||q.token>dlmsMaxRows||!dlmsUInt(dlmsTake(s),field)||field>2||!dlmsNumber(dlmsTake(s),q.value))return {};
-    q.field=static_cast<DlmsField>(field);return dlmsValueAllowed(q.field,q.value)?std::optional<DlmsRequest>(q):std::nullopt;
+       q.token>dlmsMaxRows||!dlmsUInt(dlmsTake(s),field)||field>3||!dlmsNumber(dlmsTake(s),q.value))return {};
+    q.field=static_cast<DlmsField>(field);return (q.field==DlmsField::prepare?q.token==0:q.token!=0)&&dlmsValueAllowed(q.field,q.value)?std::optional<DlmsRequest>(q):std::nullopt;
 }
 inline std::string encodeDlmsAck(const DlmsAck& a){
     return "DLMS_ACK\t"+std::to_string(a.ticket)+"\t"+(a.accepted?"1":"0")+"\t"+std::to_string(a.revision);
@@ -141,12 +151,21 @@ public:
         if(!read_)return {};
         auto v=read_();
         if(!v||v->workspace!=workspace||!validDlmsView(*v))return {};
-        v->editable=v->editable&&bool(write_)&&v->revision!=UINT64_MAX;return v;
+        v->editable=v->editable&&bool(write_)&&v->revision!=UINT64_MAX;
+        v->preparable=v->preparable&&bool(write_)&&v->revision!=UINT64_MAX;
+        return validDlmsView(*v)?v:std::nullopt;
     }
     DlmsAck apply(const DlmsRequest& q,std::uint64_t workspace)const{
         DlmsAck a{q.ticket,false,0};const auto before=state(workspace);
-        if(!q.ticket||!before||!before->editable||q.workspace!=workspace||q.epoch!=before->epoch||
-           q.revision!=before->revision||!q.token||q.token>before->rows.size()||!dlmsValueAllowed(q.field,q.value))return a;
+        if(!q.ticket||!before||q.workspace!=workspace||q.epoch!=before->epoch||q.revision!=before->revision||!dlmsValueAllowed(q.field,q.value))return a;
+        if(q.field==DlmsField::prepare){
+            if(!before->preparable||q.token!=0||!write_(q))return a;
+            const auto after=state(workspace);
+            if(!after||after->epoch!=q.epoch||after->revision!=q.revision+1||after->preparable||after->rows.size()!=8)return a;
+            for(std::size_t i=0;i<8;++i)if(after->rows[i].section!=static_cast<int>(i/2)||after->rows[i].side!=static_cast<int>(i%2))return a;
+            a.revision=after->revision;a.accepted=true;return a;
+        }
+        if(!before->editable||!q.token||q.token>before->rows.size())return a;
         a.revision=before->revision;
         if(!write_(q))return a;
         const auto after=state(workspace);
@@ -158,6 +177,7 @@ public:
             case DlmsField::gain:row.gainDb=q.value;break;
             case DlmsField::delay:row.delayMs=q.value;break;
             case DlmsField::ceiling:row.ceilingDbfs=q.value;break;
+            case DlmsField::prepare:return a;
         }
         a.revision=after->revision;a.accepted=after->rows==expected.rows;return a;
     }

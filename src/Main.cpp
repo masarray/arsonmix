@@ -17193,13 +17193,18 @@ private:
     std::optional<armix::remote::DlmsView> remoteDlmsSnapshot() const {
         if(updaterProbeMode_||sessionLifecycleShuttingDown_)return {};
         const auto& draft=engine_.dlmsDesign();
-        if(!draft||draft->outputs.empty()||draft->outputs.size()>armix::remote::dlmsMaxRows)return {};
         armix::remote::DlmsView view;
         view.workspace=workspaceGeneration_;view.epoch=engine_.dryRoutingLabEpoch();view.revision=engine_.dlmsDesignRevision();
         // The exact workspace/profile owner must have completed its startup
         // restore before remote design edits, independent of PCM admission.
         view.editable=dlmsProfileLoaded_&&dlmsProfileSession_==mixerSessionId_&&
             dlmsProfileWorkspace_==workspaceGeneration_&&!deviceApply_.busy()&&!pendingDeviceApply_;
+        if(!draft){
+            view.preparable=view.editable&&engine_.dlmsCanPrepareEmptyDesign();
+            view.editable=false;
+            return view.preparable?std::optional<armix::remote::DlmsView>(std::move(view)):std::nullopt;
+        }
+        if(draft->outputs.empty()||draft->outputs.size()>armix::remote::dlmsMaxRows)return {};
         view.rows.reserve(draft->outputs.size());
         for(const auto& row:draft->outputs)view.rows.push_back({view.rows.size()+1,row.section,row.sourceSide,
             row.gainDb,row.delayMs,row.ceilingDbfs,row.limiterEnabled});
@@ -17207,15 +17212,35 @@ private:
     }
     bool dispatchRemoteDlms(const armix::remote::DlmsRequest& q){
         const auto before=remoteDlmsSnapshot();const auto& draft=engine_.dlmsDesign();
-        if(!before||!before->editable||!draft||q.workspace!=before->workspace||q.epoch!=before->epoch||
-           q.revision!=before->revision||!q.token||q.token>draft->outputs.size()||
+        if(!before||q.workspace!=before->workspace||q.epoch!=before->epoch||q.revision!=before->revision||
            !armix::remote::dlmsValueAllowed(q.field,q.value))return false;
+        if(q.field==armix::remote::DlmsField::prepare){
+            if(!before->preparable||q.token!=0||!engine_.dlmsCanPrepareEmptyDesign())return false;
+            // Same owner and default as first local DLMS presentation.
+            // No route or endpoint is assigned and all new outputs are muted.
+            auto next=armix::lms::OfflineSpeakerEditor::newStereoFourWay();
+            if(!engine_.replaceDlmsDesign(q.revision,std::move(next)))return false;
+            const auto& accepted=engine_.dlmsDesign();
+            if(!accepted||accepted->outputs.size()!=8||!engine_.dlmsRoutes().empty())return false;
+            for(const auto& row:accepted->outputs)engine_.updateDlmsPendingMute(row.outputId,true);
+            const auto& intents=engine_.dlmsLocalIntents();
+            if(intents.size()!=8)return false;
+            for(const auto& row:accepted->outputs){
+                const auto it=intents.find(row.outputId);
+                if(it==intents.end()||it->second.type!=armix::lms::LocalOutputIntent::Type::none||
+                   it->second.identity.isNotEmpty()||it->second.device.isNotEmpty()||it->second.port.isNotEmpty()||
+                   it->second.pin!=-1||!it->second.mute)return false;
+            }
+            return engine_.dlmsRoutes().empty();
+        }
+        if(!before->editable||!draft||!q.token||q.token>draft->outputs.size())return false;
         using F=armix::lms::ui::DlmsWorkspaceViewModel::Field;
         F field=F::gain;
         switch(q.field){
             case armix::remote::DlmsField::gain:field=F::gain;break;
             case armix::remote::DlmsField::delay:field=F::delay;break;
             case armix::remote::DlmsField::ceiling:field=F::ceiling;break;
+            case armix::remote::DlmsField::prepare:return false;
         }
         // Same canonical DLMS scalar transaction as local gain/delay/limiter.
         // Stable ID resolved at host from current accepted revision. Never

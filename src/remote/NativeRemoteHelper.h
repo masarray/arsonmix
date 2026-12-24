@@ -209,10 +209,13 @@ public:
     }
     std::shared_ptr<const DlmsView> dlmsView()const noexcept{return dlmsView_.load(std::memory_order_acquire);}
     bool takeDlmsAck(DlmsAck& ack)noexcept{return dlmsAcks_.tryPop(ack);}
+    std::uint64_t submitDlmsPrepare(){return submitDlms(DlmsField::prepare,0,0.);}
     std::uint64_t submitDlms(DlmsField field,std::uint64_t token,double value){
         const auto view=dlmsView();
         if(stop_.load()||phase()!=HelperPhase::active||!dlmsSelected_.load()||!dlmsAvailable()||
-           !view||!view->editable||!token||token>view->rows.size()||!dlmsValueAllowed(field,value)||serial_==UINT64_MAX)return 0;
+           !view||!dlmsValueAllowed(field,value)||serial_==UINT64_MAX)return 0;
+        if(field==DlmsField::prepare){if(!view->preparable||token!=0)return 0;}
+        else if(!view->editable||!token||token>view->rows.size())return 0;
         bool expected=false;if(!dlmsBusy_.compare_exchange_strong(expected,true,std::memory_order_acq_rel))return 0;
         Command cmd;cmd.dlms=true;cmd.dlmsRequest={++serial_,view->workspace,view->epoch,view->revision,token,field,value};
         pendingCount_.fetch_add(1,std::memory_order_release);
