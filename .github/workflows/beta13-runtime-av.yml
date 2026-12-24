@@ -1,0 +1,152 @@
+name: Beta13 exact standard CEF - protected-volume Defender scan
+on:
+  push:
+    branches: [qualification/beta13-runtime-av]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  scan:
+    name: Verify and scan standard CEF candidate runtime (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-11-arm
+            artifact: 17777476849
+            digest: ccd3f88c0ad0e3a1b2b37ab6e264f84451f9f5bfb0685e9c7c96e2c009d7cdb7
+            source: fe7ce51dada36e79567a6ce53e230301b4a921c2
+    steps:
+      - name: Verify scan engine and update signatures
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $state = Get-MpComputerStatus
+          if (-not $state.AMServiceEnabled -or -not $state.AntivirusEnabled -or -not $state.RealTimeProtectionEnabled) { throw 'ANTIVIRUS_SCAN_UNAVAILABLE' }
+          $platform = Get-ChildItem -LiteralPath "$env:ProgramData\Microsoft\Windows Defender\Platform" -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | ForEach-Object { Join-Path $_.FullName 'MpCmdRun.exe' } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $platform) { $platform = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe' }
+          if (-not (Test-Path -LiteralPath $platform)) { throw 'ANTIVIRUS_CLI_UNAVAILABLE' }
+          # Direct official MMPC service instead of the failed WMI/RPC cmdlet.
+          & $platform -SignatureUpdate -MMPC
+          $updateCode = $LASTEXITCODE
+          Write-Host "DEFENDER_UPDATE_RESULT $updateCode"
+          $state = Get-MpComputerStatus
+          if (-not $state.AMServiceEnabled -or -not $state.AntivirusEnabled -or -not $state.RealTimeProtectionEnabled) { throw 'ANTIVIRUS_SCAN_UNAVAILABLE' }
+          if (-not $state.AntivirusSignatureVersion -or -not $state.AntivirusSignatureLastUpdated) { throw 'ANTIVIRUS_SIGNATURE_UNKNOWN' }
+          if ($updateCode -ne 0 -and $state.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-1)) { throw 'ANTIVIRUS_UPDATE_FAILED_AND_SIGNATURE_STALE' }
+          if ($updateCode -ne 0) { Write-Warning 'Update failed; testing only with independently verified signatures less than 24 hours old.' }
+          "MP_COMMAND=$platform" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $state | Select-Object AMProductVersion, AMEngineVersion, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, AntivirusEnabled, RealTimeProtectionEnabled | Format-List
+          if ($state.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-3)) { throw 'ANTIVIRUS_SIGNATURE_STALE' }
+      - name: Provision dedicated temporary NTFS scan volume; never modify host exclusions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vhd = Join-Path $env:RUNNER_TEMP ("arsonmix-audit-" + [guid]::NewGuid().ToString('N') + ".vhdx")
+          if (Test-Path -LiteralPath $vhd) { throw 'TEMP_VOLUME_ALREADY_EXISTS' }
+          $script = Join-Path $env:RUNNER_TEMP 'create-arsonmix-audit-vhd.txt'
+          @("create vdisk file=`"$vhd`" maximum=2048 type=expandable","exit") | Set-Content -LiteralPath $script -Encoding ascii
+          & diskpart.exe /s $script
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $vhd -PathType Leaf)) { throw 'ISOLATED_SCAN_VHD_CREATE_FAILED' }
+          "ARSON_SCAN_VHD=$vhd" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $image = Mount-DiskImage -ImagePath $vhd -StorageType VHDX -Access ReadWrite -PassThru
+          $disk = @($image | Get-Disk)
+          # Format only the newly created virtual image, never any named physical host disk.
+          if ($disk.Count -ne 1 -or $disk[0].IsBoot -or $disk[0].IsSystem -or $disk[0].PartitionStyle -ne 'RAW' -or $disk[0].Size -ne 2GB) { throw 'ISOLATED_SCAN_DISK_IDENTITY_MISMATCH' }
+          $number = $disk[0].Number
+          $disk[0] | Initialize-Disk -PartitionStyle GPT
+          $partition = New-Partition -DiskNumber $number -UseMaximumSize -AssignDriveLetter
+          $volume = Format-Volume -Partition $partition -FileSystem NTFS -NewFileSystemLabel "ArsonSecurityAudit" -Confirm:$false
+          $letter = $partition.DriveLetter
+          if (-not $letter -or $letter -in @('C','D') -or $volume.FileSystemLabel -ne 'ArsonSecurityAudit') { throw 'ISOLATED_SCAN_VOLUME_IDENTITY_MISMATCH' }
+          $root = Join-Path ('{0}:\' -f $letter) 'browser-audit-${{ matrix.artifact }}'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $check = (& $env:MP_COMMAND -CheckExclusion -Path $root | Out-String)
+          $code = $LASTEXITCODE
+          Write-Host $check
+          if ($code -ne 1 -or $check -notmatch '(?i)is not excluded') { throw 'SCAN_COVERAGE_UNVERIFIED_OR_EXCLUDED' }
+          "ARSON_SCAN_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # CheckExclusion is expected to return 1 for protected paths. Do not let the shell wrapper interpret that verified success as a step failure.
+          exit 0
+      - name: Download fixed artifact, compare hashes, scan without execution
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ matrix.artifact }}
+          EXPECTED_DIGEST: ${{ matrix.digest }}
+          EXPECTED_SOURCE: ${{ matrix.source }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:ARSON_SCAN_ROOT
+          if (-not $root -or -not (Test-Path -LiteralPath $root -PathType Container)) { throw 'ISOLATED_SCAN_ROOT_MISSING' }
+          $zip = Join-Path $root 'runtime.zip'
+          $payload = Join-Path $root 'payload'
+          $url = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARTIFACT/zip"
+          $start = Get-Date
+          try {
+            curl.exe --silent --show-error --fail --location --max-time 180 --header "Authorization: Bearer $env:GH_TOKEN" --header 'Accept: application/vnd.github+json' --output $zip $url
+            if ($LASTEXITCODE -ne 0) { throw 'ARTIFACT_DOWNLOAD_FAILED' }
+            $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($hash -cne $env:EXPECTED_DIGEST) { throw 'ARTIFACT_DIGEST_MISMATCH' }
+            Write-Host "ARTIFACT_SHA256 $hash"
+            # Do not execute any artifact code. Defender may quarantine on extraction.
+            Expand-Archive -LiteralPath $zip -DestinationPath $payload
+            $manifest = @(Get-ChildItem -LiteralPath $payload -Recurse -File -Filter CEF_RUNTIME_PROVENANCE.json)
+            if ($manifest.Count -ne 1) { throw 'RUNTIME_MANIFEST_MISSING_OR_AMBIGUOUS' }
+            $proof = Get-Content -LiteralPath $manifest[0].FullName -Raw | ConvertFrom-Json
+            if ($proof.sourceCommit -cne $env:EXPECTED_SOURCE) { throw 'RUNTIME_SOURCE_MISMATCH' }
+            $dll = Join-Path $manifest[0].DirectoryName 'ArSonBrowser.dll'
+            if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { throw 'BROWSER_DLL_MISSING_AFTER_EXTRACTION' }
+            $dllHash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($dllHash -cne $proof.files.'ArSonBrowser.dll') { throw 'DLL_MANIFEST_MISMATCH' }
+            Write-Host "BROWSER_DLL_SHA256 $dllHash"
+            Write-Host "BROWSER_DLL_AUTHENTICODE $((Get-AuthenticodeSignature -LiteralPath $dll).Status)"
+            # Verify the complete declared stock CEF payload before scanning.
+            if ($proof.sdkSha256 -cne '4220c0606d745d0b1e2f0e268dedb98843137e22466efde4e190094d9ea89699' -or $proof.workspaceReceipt.pass -ne $true -or $proof.workspaceReceipt.pcmCaptured -ne $true -or $proof.workspaceReceipt.adFilterBraveStandardProfile -ne $false -or $proof.workspaceReceipt.adFilterTogglePreservedPcm -ne $false -or $proof.braveProfile) { throw 'STANDARD_CEF_RECEIPT_MISMATCH' }
+            $declared = @($proof.files.PSObject.Properties)
+            $actual = @(Get-ChildItem -Recurse -File -LiteralPath $manifest[0].DirectoryName)
+            if ($declared.Count + 1 -ne $actual.Count) { throw 'RUNTIME_INVENTORY_MISMATCH' }
+            foreach ($entry in $declared) {
+              if ($entry.Name -notmatch '^[A-Za-z0-9_+. -]+(/[A-Za-z0-9_+. -]+)*$' -or $entry.Name -match '(?:^|/)[.][.]?(?:/|$)' -or $entry.Name -like 'AD-FILTER-*') { throw 'INVALID_OR_EXPERIMENTAL_RUNTIME_PAYLOAD' }
+              $file = Join-Path $manifest[0].DirectoryName $entry.Name
+              if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $entry.Value) { throw 'RUNTIME_PAYLOAD_HASH_MISMATCH' }
+            }
+            Write-Host "STANDARD_RUNTIME_FILE_INVENTORY_VERIFIED $($declared.Count)"
+            # Verify the protected root and all payloads, not merely the broker DLL.
+            foreach ($target in @($payload) + @($actual.FullName)) {
+              $check = (& $env:MP_COMMAND -CheckExclusion -Path $target | Out-String)
+              $code = $LASTEXITCODE
+              if ($code -ne 1 -or $check -notmatch '(?i)is not excluded') { Write-Host $check; throw 'SCAN_COVERAGE_UNVERIFIED_OR_EXCLUDED' }
+            }
+            Write-Host 'DEFENDER_SCAN_PATHS_NOT_EXCLUDED'
+            # Scan all extracted files, no exclusions, no policy changes.
+            & $env:MP_COMMAND -Scan -ScanType 3 -File $payload
+            if ($LASTEXITCODE -ne 0) { throw "TARGETED_ANTIVIRUS_SCAN_FAILED_OR_DETECTED_$LASTEXITCODE" }
+            $detections = @(Get-MpThreatDetection | Where-Object { ($_.Resources -join ' ') -like "*browser-audit-$env:ARTIFACT*" -and $_.InitialDetectionTime -ge $start.AddMinutes(-1) })
+            if ($detections.Count -ne 0) { throw 'ARTIFACT_ANTIVIRUS_DETECTION' }
+            if (-not (Test-Path -LiteralPath $dll -PathType Leaf) -or (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant() -cne $dllHash) { throw 'BROWSER_DLL_CHANGED_OR_QUARANTINED' }
+            foreach ($entry in $declared) {
+              $file = Join-Path $manifest[0].DirectoryName $entry.Name
+              if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $entry.Value) { throw 'RUNTIME_PAYLOAD_CHANGED_OR_QUARANTINED' }
+            }
+            $state = Get-MpComputerStatus
+            if (-not $state.AntivirusEnabled -or -not $state.RealTimeProtectionEnabled) { throw 'ANTIVIRUS_SCAN_UNAVAILABLE' }
+            Write-Host 'TARGETED_ARTIFACT_SCAN_NO_DETECTIONS_OBSERVED'
+          } finally {
+            $events = @(Get-MpThreatDetection | Where-Object { ($_.Resources -join ' ') -like "*browser-audit-$env:ARTIFACT*" -and $_.InitialDetectionTime -ge $start.AddMinutes(-1) })
+            foreach ($event in $events) {
+              $event | Select-Object ThreatID,InitialDetectionTime,ActionSuccess,ThreatStatusID,Resources | Format-List
+            }
+            if ($events.Count -ne 0) { throw 'ARTIFACT_ANTIVIRUS_DETECTION' }
+          }
+      - name: Dismount only the disposable scan VHD
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:ARSON_SCAN_VHD -and (Test-Path -LiteralPath $env:ARSON_SCAN_VHD -PathType Leaf)) {
+            $img = Get-DiskImage -ImagePath $env:ARSON_SCAN_VHD -ErrorAction SilentlyContinue
+            if ($img -and $img.Attached) { Dismount-DiskImage -ImagePath $env:ARSON_SCAN_VHD }
+            Remove-Item -LiteralPath $env:ARSON_SCAN_VHD -Force
+          }
