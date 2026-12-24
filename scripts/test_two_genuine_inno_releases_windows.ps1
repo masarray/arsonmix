@@ -295,7 +295,7 @@ try {
         $previous=if($nativeBeta11){'Beta.10'}elseif($nativeBeta13){'Beta.12'}elseif($nativeBeta12){'Beta.9'}elseif($nativeBeta10){'Beta.9'}elseif($nativeBeta9){'Beta.8'}elseif($nativeBeta8){'Beta.7'}else{'Beta.6'}
         Run-Silent $baseline.installer "$previous baseline"
         Verify-Installed $baseline.sha "$previous baseline"
-        Verify-InstalledBrowserRuntime $baseline.sha "$previous baseline"
+        Verify-InstalledBrowserRuntime $baseline.sha "$previous baseline" -CurrentNativeSdk:$nativeBeta13
         Run-Silent $CandidateInstaller 'Native in-place upgrade'
         Verify-Installed $CandidateSource 'Native in-place upgrade'
         Verify-InstalledBrowserRuntime $CandidateSource 'Native in-place upgrade' -CurrentNativeSdk
@@ -313,7 +313,7 @@ try {
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $install 'ArSonMix.exe'))) 'Native executable remains after uninstall'
         Run-Silent $baseline.installer "$previous manual rollback"
         Verify-Installed $baseline.sha "$previous manual rollback"
-        Verify-InstalledBrowserRuntime $baseline.sha "$previous manual rollback"
+        Verify-InstalledBrowserRuntime $baseline.sha "$previous manual rollback" -CurrentNativeSdk:$nativeBeta13
         New-Item -ItemType Directory -Force -Path $NativeEvidenceDir | Out-Null
         [ordered]@{
             schema='arsonmix.native-installer-migration.v1'
