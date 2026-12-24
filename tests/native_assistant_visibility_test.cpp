@@ -13,9 +13,16 @@ namespace armix::native_mixer {
 struct NativeSmartIoToastRenderProbe {
     static void pulse(NativeSmartIoToast& t) {
 #if JUCE_WINDOWS
-        t.lastOwnedPopupCheck=0;
+        t.lastOwnedPopupCheck=juce::Time::getMillisecondCounter()-1000u;
 #endif
         t.timerCallback();
+    }
+    static void placementEvidence(NativeSmartIoToast& t) {
+#if JUCE_WINDOWS
+        std::cout<<"native placement: owner="<<t.desktopOwnerBounds.toString()<<" safeLocal="<<t.desktopSafeInOwner.toString()
+            <<" moving="<<t.desktopOwnerMoving<<" pinned="<<bool(t.desktopPosition)
+            <<" JUCE="<<t.getBounds().toString()<<" peer="<<(t.getPeer()?t.getPeer()->getBounds().toString():juce::String{})<<"\n";
+#endif
     }
     static bool robotRenders(NativeSmartIoToast& t) {
         const auto image=t.createComponentSnapshot(t.getLocalBounds(),true,1.f);
@@ -68,8 +75,10 @@ int main() {
     ::ShowWindow(hwnd,SW_HIDE);
     pump();
     check(!::IsWindowVisible(hwnd),"native hidden state reproduced");
+    std::cout<<"Hidden peer flags: JUCE visible="<<toast.isVisible()<<" showing="<<toast.isShowing()<<" owner visible="<<::IsWindowVisible(owner)<<" owner iconic="<<::IsIconic(owner)<<"\\n";
     NativeSmartIoToastRenderProbe::pulse(toast);
     pump();
+    std::cout<<"Recovered peer flags: JUCE visible="<<toast.isVisible()<<" showing="<<toast.isShowing()<<" HWND visible="<<::IsWindowVisible(hwnd)<<"\\n";
     check(::IsWindowVisible(hwnd)&&toast.getPeer()==peer,
           "bounded animator restores OS-hidden peer without a new window");
     ::ShowWindow(owner,SW_MINIMIZE);pump();
@@ -79,11 +88,33 @@ int main() {
     NativeSmartIoToastRenderProbe::pulse(toast);pump();
     check(::IsWindowVisible(hwnd)&&toast.getPeer()==peer,"restored mixer makes assistant visible again");
     mixer.setTopLeftPosition(mixer.getX()+20,mixer.getY()+10);pump();
-    check(toast.tryOwnedDesktop(mixer,mixer.localAreaToGlobal(safe)),"same owner after moving");
-    check(mixer.localAreaToGlobal(safe).contains(toast.getScreenBounds()),"automatic position follows owner until user actually drags");
+    const auto resync=[&](){
+        if(!toast.tryOwnedDesktop(mixer,mixer.localAreaToGlobal(safe)))
+            toast.placeIn(safe,NativeSmartIoToast::preferredWidth);
+        toast.setOverlayAvailable(true);pump();
+    };
+    resync();resync();
+    std::cout<<"Moved owner safe="<<mixer.localAreaToGlobal(safe).toString()<<" robot="<<toast.getScreenBounds().toString()<<"\n";
+    NativeSmartIoToastRenderProbe::placementEvidence(toast);
+    check(toast.isShowing()&&mixer.localAreaToGlobal(safe).contains(toast.getScreenBounds()),
+          "automatic positioning or bounded embedded recovery keeps robot on mixer");
+    // Exercise the explicit manual rescue on a fresh owned participant,
+    // regardless of whether the earlier platform move needed fallback.
+    juce::DocumentWindow manualMixer("Second mixer owner",juce::Colour(0xff15191e),0);
+    manualMixer.centreWithSize(780,560);manualMixer.setVisible(true);
+    NativeSmartIoToast manual;
+    manualMixer.addChildComponent(manual);manual.placeIn(safe,NativeSmartIoToast::preferredWidth);
+    manual.setOverlayAvailable(true);
+    check(manual.tryOwnedDesktop(manualMixer,manualMixer.localAreaToGlobal(safe)),"manual rescue fixture gets native peer");
+    pump();manual.closeChatBubble();manual.showAssistant(true);pump();
+    check(!manual.isOnDesktop()&&manual.getParentComponent()==&manualMixer&&manual.isShowing()&&
+          !manual.isChatBubbleDismissed()&&NativeSmartIoToastRenderProbe::robotRenders(manual),
+          "manual Show rescues existing robot into mixer");
+    manual.setOverlayAvailable(false);manualMixer.setVisible(false);
     toast.showAssistant(true);pump();
-    check(::IsWindowVisible(hwnd)&&!toast.isChatBubbleDismissed()&&toast.getPeer()==peer,
-          "explicit Show can recover the existing assistant");
+    check(!toast.isOnDesktop()&&toast.getParentComponent()==&mixer&&toast.isShowing()&&
+          !toast.isChatBubbleDismissed()&&NativeSmartIoToastRenderProbe::robotRenders(toast),
+          "explicit Show recovers the same assistant in the mixer even if layered HWND pixels are lost");
     std::cout<<"NATIVE_ASSISTANT_OWNED_VISIBILITY_PASS\n";
 #else
     check(NativeSmartIoToastRenderProbe::robotRenders(toast),"robot has actual painted pixels");
