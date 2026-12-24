@@ -15,7 +15,7 @@ NativeFaderPanel* firstFader(juce::Component& c){
     return nullptr;
 }
 void keys(juce::Component& c,std::vector<HardwareKey*>& out){
-    if(auto* key=dynamic_cast<HardwareKey*>(&c);key&&key->getTitle()=="MUTE")out.push_back(key);
+    if(auto* key=dynamic_cast<HardwareKey*>(&c);key&&key->getTitle().equalsIgnoreCase("MUTE"))out.push_back(key);
     for(int i=0;i<c.getNumChildComponents();++i)keys(*c.getChildComponent(i),out);
 }
 void png(juce::Component& c,const juce::File& f){
