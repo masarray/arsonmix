@@ -82,10 +82,13 @@ int main() {
     check(::IsWindowVisible(hwnd)&&toast.getPeer()==peer,"restored mixer makes assistant visible again");
     mixer.setTopLeftPosition(mixer.getX()+20,mixer.getY()+10);pump();
     check(toast.tryOwnedDesktop(mixer,mixer.localAreaToGlobal(safe)),"same owner after moving");
+    pump();
+    std::cout<<"Moved owner safe="<<mixer.localAreaToGlobal(safe).toString()<<" robot="<<toast.getScreenBounds().toString()<<"\n";
     check(mixer.localAreaToGlobal(safe).contains(toast.getScreenBounds()),"automatic position follows owner until user actually drags");
     toast.showAssistant(true);pump();
-    check(::IsWindowVisible(hwnd)&&!toast.isChatBubbleDismissed()&&toast.getPeer()==peer,
-          "explicit Show can recover the existing assistant");
+    check(!toast.isOnDesktop()&&toast.getParentComponent()==&mixer&&toast.isShowing()&&
+          !toast.isChatBubbleDismissed()&&NativeSmartIoToastRenderProbe::robotRenders(toast),
+          "explicit Show recovers the same assistant in the mixer even if layered HWND pixels are lost");
     std::cout<<"NATIVE_ASSISTANT_OWNED_VISIBILITY_PASS\n";
 #else
     check(NativeSmartIoToastRenderProbe::robotRenders(toast),"robot has actual painted pixels");

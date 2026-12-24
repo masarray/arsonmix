@@ -268,6 +268,8 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.doesNotMatch(availability,/clearStatus|speechQueue.clear/);
   assert.match(toast,/if\(!hasPresented\)\{hasPresented=true;clearStatus\(\);\}/);
   assert.match(toast,/if\(overlayAvailable&&!dismissed&&desktopOwner&&isOnDesktop\(\)\)startTimer\(500\)/);
+  assert.match(toast,/if\(recoverPosition\)\{[\s\S]*?if\(isOnDesktop\(\)&&fallbackParent\)restoreEmbeddedAssistant\(\)/);
+  assert.match(toast,/void restoreEmbeddedAssistant\(\)[\s\S]*?removeFromDesktop\(\)[\s\S]*?parent->addChildComponent\(\*this\)/);
   assert.match(toast,/close.onClick=\[this\]\{closeChatBubble\(\);\}/);
   const dismiss=toast.split('void closeChatBubble()')[1].split('void resized()')[0];
   assert.match(dismiss,/bubbleDismissed=true;/);

@@ -263,7 +263,7 @@ public:
             setVisible(wasVisible);
             return false;
         }
-        desktopOwner=handle;
+        desktopOwner=handle;desktopPresentationFailures=0;
         desktopOwnerComponent=&owner;
         setVisible(wasVisible);
         if(wasVisible){
@@ -492,7 +492,14 @@ public:
     void showAssistant(bool recoverPosition=false){
         dismissed=false;
 #if JUCE_WINDOWS
-        if(recoverPosition)desktopPosition.reset();
+        if(recoverPosition){
+            desktopPosition.reset();
+            // Show is an explicit rescue command. A compositor can report
+            // a layered HWND visible while its pixels are absent; never
+            // require that same OS peer to recover the robot. Reattach the
+            // existing component to its mixer once, without restarting it.
+            if(isOnDesktop()&&fallbackParent)restoreEmbeddedAssistant();
+        }
 #else
         juce::ignoreUnused(recoverPosition);
 #endif
@@ -915,6 +922,25 @@ private:
         if(!display)return {};
         return displays.physicalToLogical(physical,display);
     }
+    void restoreEmbeddedAssistant(){
+        const auto owner=desktopOwner;
+        const auto wasVisible=isVisible();
+        auto* parent=fallbackParent.getComponent();
+        if(!parent)return;
+        const auto globalSafe=desktopSafeInOwner.translated(desktopOwnerBounds.getX(),desktopOwnerBounds.getY());
+        setVisible(false);
+        armix::ui::win32::removePopupOwnerMoveObserver(owner,this);
+        desktopOwner=nullptr;desktopOwnerComponent=nullptr;desktopOwnerMoving=false;
+        desktopFailedOwner=owner; // fallback lasts for this owner, not all future sessions
+        if(isOnDesktop())removeFromDesktop();
+        parent->addChildComponent(*this);
+        setAlwaysOnTop(true); // only within that mixer, never system-wide
+        auto safe=parent->getLocalArea(nullptr,globalSafe).getIntersection(parent->getLocalBounds());
+        if(safe.getWidth()<minimumWidth||safe.getHeight()<preferredHeight)safe=parent->getLocalBounds().reduced(10);
+        placeIn(safe,std::min(preferredWidth,safe.getWidth()));
+        setVisible(wasVisible);
+        if(wasVisible)toFront(false);
+    }
     void ownerMoveChanged(bool moving){
         if(desktopOwnerMoving==moving)return;
         desktopOwnerMoving=moving;
@@ -967,6 +993,7 @@ private:
     void* desktopOwner=nullptr;
     bool desktopOwnerMoving=false,desktopDragValid=false;
     juce::uint32 lastOwnedPopupCheck=0;
+    unsigned desktopPresentationFailures=0;
     armix::ui::win32::PopupDragAnchor desktopDragAnchor;
     juce::Component::SafePointer<juce::Component> desktopOwnerComponent;
     void* desktopFailedOwner=nullptr;
@@ -1416,9 +1443,18 @@ private:
                 lastOwnedPopupCheck=tick;
                 if(auto* popup=getPeer()){
                     if(!armix::ui::win32::ensureOwnedPopupVisible(popup->getNativeHandle(),desktopOwner)){
-                        // Minimized/hidden owner: wait without activating it.
+                        // Minimized/hidden owner is not a fault. If the
+                        // visible owner cannot present its popup twice,
+                        // degrade to the mixer child without retry churn.
+                        const auto owner=static_cast<HWND>(desktopOwner);
+                        if(::IsWindowVisible(owner)&&!::IsIconic(owner)){
+                            if(++desktopPresentationFailures>=2&&fallbackParent){
+                                restoreEmbeddedAssistant();syncVisibility();return;
+                            }
+                        }else desktopPresentationFailures=0;
                         startTimer(500);return;
                     }
+                    desktopPresentationFailures=0;
                     if(!isVisible())syncVisibility();
                 }
             }
