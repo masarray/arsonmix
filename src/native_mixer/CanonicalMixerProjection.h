@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -237,10 +238,17 @@ struct MixerProjection {
         const auto meters=!offline&&telemetry.getProperty("channelMeterGraphRevision",{})==liveMeterRevision?
             telemetry.getProperty("channelMeterRmsPeak",{}):!p.admitted&&matchingStandby?
             telemetry.getProperty("standbyChannelMeterPeak",{}):juce::var{};
-        std::unordered_set<std::uint64_t> ids,edgeIds;
+        // One temporary index for this immutable readback; do not scan the
+        // entire roster for each style, route or PFL entry. No stale cache.
+        std::unordered_map<std::uint64_t,std::size_t> ids;
+        std::unordered_set<std::uint64_t> edgeIds;
+        const auto rowCount=static_cast<std::size_t>(rows.size());
+        const auto edgeCount=static_cast<std::size_t>(edges.size());
+        ids.reserve(rowCount);edgeIds.reserve(edgeCount);
+        p.channels.reserve(rowCount);p.edges.reserve(edgeCount);
         unsigned ordinal=0;
         for(const auto& row:*rows.getArray()){
-            auto id=decimalId(row.getProperty("id",{}));if(!id||!ids.insert(*id).second)return {};
+            auto id=decimalId(row.getProperty("id",{}));if(!id||!ids.emplace(*id,p.channels.size()).second)return {};
             ChannelView c;c.id=*id;c.name=row.getProperty("name","").toString();c.role=row.getProperty("role","").toString();
             if(c.name.isEmpty()||(c.role!="INPUT"&&c.role!="GROUP"&&c.role!="FX_RETURN"&&c.role!="MAIN"&&c.role!="MONITOR"))return {};
             // Presentation only: never convert this ordinal into a ChannelId.
@@ -259,6 +267,7 @@ struct MixerProjection {
                 c.source=acceptedInputSourceLabel(row.getProperty("source",{}),
                                                   s.getProperty("applicationInputLabel",{}));
             const auto inserts=row.getProperty("inserts",{});if(!inserts.isArray()||inserts.getArray()->size()>8)return {};
+            c.effects.reserve(static_cast<std::size_t>(inserts.size()));
             const auto rack = row.getProperty("fxRackBypassed", {});
             if (rack.isBool()) c.rackBypassed = bool(rack);
             for (const auto& fx : *inserts.getArray()) {
@@ -285,10 +294,18 @@ struct MixerProjection {
             auto id=decimalId(a.getProperty("id",{}));if(!id)continue;
             auto color=a.getProperty("color","").toString();
             if(color.length()!=7||color[0]!='#'||!color.substring(1).containsOnly("0123456789abcdefABCDEF"))continue;
-            for(auto& c:p.channels)if(c.id==*id){c.color=color;c.icon=appearance::Store::resolvedIcon(a);auto name=a.getProperty("name","").toString();if(name.isNotEmpty())c.name=name;break;}
+            if(const auto it=ids.find(*id);it!=ids.end()){
+                auto& c=p.channels[it->second];
+                c.color=color;c.icon=appearance::Store::resolvedIcon(a);
+                auto name=a.getProperty("name","").toString();if(name.isNotEmpty())c.name=name;
+            }
         }
-        const auto* mainRow=p.find(p.main);if(!mainRow||mainRow->role!="MAIN")return {};
-        for(const auto& c:p.channels)if((c.role=="MAIN"&&c.id!=p.main)||(c.out&&!p.find(c.out)))return {};
+        const auto findReadback=[&](std::uint64_t id)->const ChannelView*{
+            const auto it=ids.find(id);
+            return it==ids.end()?nullptr:&p.channels[it->second];
+        };
+        const auto* mainRow=findReadback(p.main);if(!mainRow||mainRow->role!="MAIN")return {};
+        for(const auto& c:p.channels)if((c.role=="MAIN"&&c.id!=p.main)||(c.out&&!ids.count(c.out)))return {};
         for(const auto& x:*edges.getArray()){
             auto id=decimalId(x.getProperty("edgeId",{})),a=decimalId(x.getProperty("from",{})),b=decimalId(x.getProperty("to",{}));
             auto gain=finiteNumber(x.getProperty("gainLinear",{}));
@@ -344,7 +361,7 @@ struct MixerProjection {
             const auto eligible=cue.getProperty("eligible",{});
             bool valid=eligible.isArray();
             if(valid)for(const auto& v:*eligible.getArray()){
-                const auto id=decimalId(v);const auto* row=id?p.find(*id):nullptr;
+                const auto id=decimalId(v);const auto* row=id?findReadback(*id):nullptr;
                 if(!row||(row->role!="INPUT"&&row->role!="GROUP"&&row->role!="FX_RETURN")||!p.pflEligible.insert(*id).second){valid=false;break;}
             }
             const auto cueId=[&](const juce::var& v)->std::optional<std::uint64_t>{
