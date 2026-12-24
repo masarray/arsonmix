@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <memory>
 #include <array>
+#include <string_view>
 
 using armix::builtin_fx::ImerSipP92Processor;
 using armix::builtin_fx::imersipP92ReferenceScene;
@@ -698,8 +699,16 @@ static void verifyOwnedImmerSIBPresentation() {
     std::puts("P0_IMMERSIB_ACTUAL_JUCE_OWNED_REOPEN_PASS cycles=100 owners=2 recreated=10");
 }
 #endif
-int main() {
+int main(int argc,char** argv) {
     juce::ScopedJuceInitialiser_GUI gui;
+    if(argc==2&&std::string_view(argv[1])=="--live-save-regression"){
+        for(int rate:{44100,48000}){
+            liveSpatialPersistence<armix::builtin_fx::SonKuSpatialProcessor>(rate);
+            liveSpatialPersistence<ImerSipP92Processor>(rate);
+        }
+        std::puts("SPATIAL_LIVE_SAVE_RECEIPT_PASS");
+        return 0;
+    }
 #if defined(_WIN32)
     verifyOwnedImmerSIBPresentation();
 #endif
@@ -1242,10 +1251,6 @@ int main() {
     editorFx->releaseResources();
     sonkuProductIsolation(44100);
     sonkuProductIsolation(48000);
-    for(int rate:{44100,48000}){
-        liveSpatialPersistence<armix::builtin_fx::SonKuSpatialProcessor>(rate);
-        liveSpatialPersistence<ImerSipP92Processor>(rate);
-    }
     nativeParity(44100);
     nativeParity(48000);
     editorReopenStress(44100);

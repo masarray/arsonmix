@@ -139,7 +139,7 @@ jobs:
             # Reuse this existing JUCE runner rather than a separate FAT or
             # additional permanent expensive gate. No packaging or audio device.
             $wanted = @('M4NativeFxCatalogExtensionAndStatePreparation',
-              'P0DynamicMixerSessionDocumentAndCrashSafeRecovery','NativeImmerSIBJucePresetACKStateAndBypass')
+              'P0LivePortableMixerSaveOverwriteAndRecovery','NativeSpatialLiveSaveReceipt')
             $catalog = (& ctest --test-dir vd-build --show-only=json-v1 | Out-String | ConvertFrom-Json)
             if ($LASTEXITCODE -ne 0) { throw 'SMIX_CTEST_CATALOG_FAILED' }
             foreach($name in $wanted) {

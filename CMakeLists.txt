@@ -1329,6 +1329,8 @@ if(BUILD_TESTING)
         PRIVATE ${IMMERSIB_RC_DEFINES})
     add_test(NAME NativeImmerSIBJucePresetACKStateAndBypass
         COMMAND ARMixImerSipP92NativeTests)
+    add_test(NAME NativeSpatialLiveSaveReceipt
+        COMMAND ARMixImerSipP92NativeTests --live-save-regression)
     add_executable(ARMixImmerSIBP99NativeSonicGate
         tests/immersib_p98_native_sonic_gate.cpp)
     target_compile_features(ARMixImmerSIBP99NativeSonicGate PRIVATE cxx_std_20)
@@ -2407,6 +2409,8 @@ if(BUILD_TESTING)
     target_link_libraries(ARMixDurableMixerSessionTests PRIVATE ARMixReverbInterFont)
   endif()
   add_test(NAME P0DynamicMixerSessionDocumentAndCrashSafeRecovery COMMAND ARMixDurableMixerSessionTests)
+  add_test(NAME P0LivePortableMixerSaveOverwriteAndRecovery
+      COMMAND ARMixDurableMixerSessionTests --live-save-regression)
   # H1 OS-global shortcut registration and stable identity are control-only.
   juce_add_console_app(ARMixNativeHotkeyTests PRODUCT_NAME "ArSonMix Native Hotkey Registry Tests")
   target_sources(ARMixNativeHotkeyTests PRIVATE tests/native_hotkey_registry_test.cpp

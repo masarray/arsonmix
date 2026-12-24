@@ -3629,6 +3629,59 @@ static void verifyLiveInsertWithSecondaryMainTap(){
         assert(mixer.captureRackFile(pins.epoch,current[0],current[1],{16},-1,{},check,true).isEmpty());
         assert(check.effects[0].binary==originalBytes&&check.effects[0].bypass);
     }
+    assert(directory.deleteRecursively());
+    std::cout<<"LIVE_RACK_ARCHIVE_RESTORE_PCM_PASS\n";
+    std::cout<<"LIVE_INSERT_SECONDARY_MAIN_TAP_PASS\n";
+}
+// Focused actual session test can execute independently of historical
+// broad routing/GUI fixtures. It exercises installed ChannelId owners,
+// real callback PCM, current accepted FX bytes and atomic disk replacement.
+static void verifyLiveSameNameMixerSave(){
+    FixtureDevice device(true);device.outputMask.clear();device.outputMask.setRange(0,2,true);
+    auto storage=std::make_unique<LiveDryRoutingLab>();
+    auto& mixer=*storage;mixer.prepareDevice(&device);
+    armix::device::JuceActivePortSnapshot pins;
+    armix::device::JuceActivePortSnapshot::Fault fault{};
+    assert(armix::device::JuceActivePortSnapshot::capture(&device,mixer.epoch(),pins,fault));
+    auto doc=makeSession();
+    doc.binding={"ASIO","Verified ASIO","Verified ASIO","3","3",48000.,480,
+        device.getInputChannelNames(),device.getOutputChannelNames()};
+    doc.request.maxFrames=480;doc.rackBypassed.clear();
+    juce::AudioPluginFormatManager formats;
+    std::shared_ptr<DynamicChannelFxLeaseBank> bank;
+    assert(NativeMixerSessionFxRestore::prepare(doc,{},formats,48000.,480,pins.epoch,
+        mixer.nativeGraphRevisionForRestore(),bank).isEmpty());
+    assert(mixer.restoreNativeMixerSession(doc,std::move(bank),pins,true).isEmpty());
+    std::array<float,480> inL{},inR{},outL{},outR{};
+    inL.fill(.1f);inR.fill(.1f);
+    const float* in[]={inL.data(),inR.data()};float* out[]={outL.data(),outR.data()};
+    auto render=[&] {
+        std::array<float*,2> splitTap{};
+        std::array<int,2> mainPair{};
+        const auto lease=mixer.captureNativeOutputLease();
+        assert(mixer.process(in,2,out,2,480,1.f,false,nullptr,nullptr,false,
+             &mainPair,nullptr,false,{},false,&lease,false,&splitTap));
+        for(int i=0;i<480;++i)assert(std::isfinite(outL[i])&&std::isfinite(outR[i]));
+        return outL.back();
+    };
+    render();assert(render()>.01f);
+    auto revisions=[&] {
+        const auto state=mixer.nativeBusStatus();std::uint64_t rev=0,roster=0;
+        assert(parseDecimal(state.getProperty("graphRevision",{}),rev));
+        assert(parseDecimal(state.getProperty("rosterRevision",{}),roster));
+        return std::array<std::uint64_t,2>{rev,roster};
+    };
+    auto add=[&](const char* id,ChannelId target,std::array<std::uint64_t,2> base) {
+        const auto* fx=armix::builtin_fx::findNativeBuiltInFx(id);assert(fx);
+        auto processor=fx->prepare(48000.,480,nullptr,0);assert(processor);
+        auto owner=std::make_shared<LiveChannelFxGraph::FxInstance>(std::move(processor),
+             fx->id,fx->name,LiveDryRoutingLab::Block::hardFrameLimit);
+        return mixer.attachNativeInsert(pins.epoch,base[0],base[1],target,
+             fx->id,std::move(owner),true,false);
+    };
+    const auto directory=juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getNonexistentChildFile("armix-live-save-","",false);
+    assert(directory.createDirectory().wasOk());
     // Owner-facing regression: a performer saves, adds a previously
     // unsupported FX during live audio, then overwrites that SAME file.
     // Do not require a prior checkpoint for the new instance.
@@ -3690,8 +3743,6 @@ static void verifyLiveInsertWithSecondaryMainTap(){
     assert(render()>.01f);
     std::cout<<"LIVE_SAME_FILE_SAVE_NEW_FX_REOPEN_PASS\n";
     assert(directory.deleteRecursively());
-    std::cout<<"LIVE_RACK_ARCHIVE_RESTORE_PCM_PASS\n";
-    std::cout<<"LIVE_INSERT_SECONDARY_MAIN_TAP_PASS\n";
 }
 static void checkCheckpointCadenceAndRecoveredMute() {
     SessionCheckpointCadence cadence;
@@ -4460,7 +4511,12 @@ static void verifyLinkedLogicalScalar(){
     assert(std::abs(workspace.document().roster.find({2})->faderLinear-std::pow(10.,-18./20.))<1.e-6);
 }
 
-int main(){
+int main(int argc,char** argv){
+    if(argc==2&&std::string_view(argv[1])=="--live-save-regression"){
+        checkLiveControlsCheckpoint();
+        verifyLiveSameNameMixerSave();
+        return 0;
+    }
     verifyLinkedLogicalScalar();
     verifyAuditedFallbackCheckpoint();
     checkAuxLimiterSessionRoundTrip();
