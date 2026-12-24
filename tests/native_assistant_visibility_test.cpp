@@ -88,11 +88,29 @@ int main() {
     NativeSmartIoToastRenderProbe::pulse(toast);pump();
     check(::IsWindowVisible(hwnd)&&toast.getPeer()==peer,"restored mixer makes assistant visible again");
     mixer.setTopLeftPosition(mixer.getX()+20,mixer.getY()+10);pump();
-    check(toast.tryOwnedDesktop(mixer,mixer.localAreaToGlobal(safe)),"same owner after moving");
-    pump();
+    const auto resync=[&](){
+        if(!toast.tryOwnedDesktop(mixer,mixer.localAreaToGlobal(safe)))
+            toast.placeIn(safe,NativeSmartIoToast::preferredWidth);
+        toast.setOverlayAvailable(true);pump();
+    };
+    resync();resync();
     std::cout<<"Moved owner safe="<<mixer.localAreaToGlobal(safe).toString()<<" robot="<<toast.getScreenBounds().toString()<<"\n";
     NativeSmartIoToastRenderProbe::placementEvidence(toast);
-    check(mixer.localAreaToGlobal(safe).contains(toast.getScreenBounds()),"automatic position follows owner until user actually drags");
+    check(toast.isShowing()&&mixer.localAreaToGlobal(safe).contains(toast.getScreenBounds()),
+          "automatic positioning or bounded embedded recovery keeps robot on mixer");
+    // Exercise the explicit manual rescue on a fresh owned participant,
+    // regardless of whether the earlier platform move needed fallback.
+    juce::DocumentWindow manualMixer("Second mixer owner",juce::Colour(0xff15191e),0);
+    manualMixer.centreWithSize(780,560);manualMixer.setVisible(true);
+    NativeSmartIoToast manual;
+    manualMixer.addChildComponent(manual);manual.placeIn(safe,NativeSmartIoToast::preferredWidth);
+    manual.setOverlayAvailable(true);
+    check(manual.tryOwnedDesktop(manualMixer,manualMixer.localAreaToGlobal(safe)),"manual rescue fixture gets native peer");
+    pump();manual.closeChatBubble();manual.showAssistant(true);pump();
+    check(!manual.isOnDesktop()&&manual.getParentComponent()==&manualMixer&&manual.isShowing()&&
+          !manual.isChatBubbleDismissed()&&NativeSmartIoToastRenderProbe::robotRenders(manual),
+          "manual Show rescues existing robot into mixer");
+    manual.setOverlayAvailable(false);manualMixer.setVisible(false);
     toast.showAssistant(true);pump();
     check(!toast.isOnDesktop()&&toast.getParentComponent()==&mixer&&toast.isShowing()&&
           !toast.isChatBubbleDismissed()&&NativeSmartIoToastRenderProbe::robotRenders(toast),

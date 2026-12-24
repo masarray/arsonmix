@@ -215,6 +215,7 @@ public:
             // Native ownership, not a global topmost flag, controls stacking.
             // A hidden popup can be restored without activation when its mixer returns.
             if(placementChanged||(!desktopPosition&&!safeScreenArea.contains(getScreenBounds())))layoutDesktop();
+            if(isVisible()&&!verifyDefaultPlacement(safeScreenArea))return false;
             if(isVisible()){
                 (void)armix::ui::win32::ensureOwnedPopupVisible(attachedPeer->getNativeHandle(),handle);
                 if(!isTimerRunning())startTimer(500);
@@ -263,7 +264,7 @@ public:
             setVisible(wasVisible);
             return false;
         }
-        desktopOwner=handle;desktopPresentationFailures=0;
+        desktopOwner=handle;desktopPresentationFailures=desktopPlacementFailures=0;
         desktopOwnerComponent=&owner;
         setVisible(wasVisible);
         if(wasVisible){
@@ -922,6 +923,21 @@ private:
         if(!display)return {};
         return displays.physicalToLogical(physical,display);
     }
+    bool verifyDefaultPlacement(juce::Rectangle<int> safe){
+        if(desktopPosition||desktopOwnerMoving||dragHeld||!fallbackParent||
+           safe.getWidth()<minimumWidth||
+           safe.getHeight()<desiredBubbleHeight(std::min(preferredWidth,safe.getWidth()))){
+            desktopPlacementFailures=0;return true;
+        }
+        if(safe.contains(getScreenBounds())){desktopPlacementFailures=0;return true;}
+        const auto owner=static_cast<HWND>(desktopOwner);
+        if(!::IsWindowVisible(owner)||::IsIconic(owner))return true;
+        // A native peer may refuse the re-anchor after a rare restore or
+        // DPI transition. Two distinct presentation observations suffice;
+        // preserve the live robot in the mixer instead of repeated moves.
+        if(++desktopPlacementFailures<2)return true;
+        restoreEmbeddedAssistant();syncVisibility();return false;
+    }
     void restoreEmbeddedAssistant(){
         const auto owner=desktopOwner;
         const auto wasVisible=isVisible();
@@ -1004,7 +1020,7 @@ private:
     void* desktopOwner=nullptr;
     bool desktopOwnerMoving=false,desktopDragValid=false;
     juce::uint32 lastOwnedPopupCheck=0;
-    unsigned desktopPresentationFailures=0;
+    unsigned desktopPresentationFailures=0,desktopPlacementFailures=0;
     armix::ui::win32::PopupDragAnchor desktopDragAnchor;
     juce::Component::SafePointer<juce::Component> desktopOwnerComponent;
     void* desktopFailedOwner=nullptr;
@@ -1469,6 +1485,8 @@ private:
                     desktopPresentationFailures=0;
                     if(!isVisible())syncVisibility();
                     if(wasHidden&&!desktopPosition)layoutDesktop(); // recovered HWND follows its current owner
+                    if(!desktopPosition&&!verifyDefaultPlacement(desktopSafeInOwner.translated(
+                        desktopOwnerBounds.getX(),desktopOwnerBounds.getY())))return;
                 }
             }
         }
