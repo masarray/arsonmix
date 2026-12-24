@@ -144,9 +144,9 @@ def replace_plain_text(html, opening, closing, text):
 
 
 WINDOWS_HOLD_MARKER = '<body data-windows-security-hold="true">'
-WINDOWS_MIN_MARKER = '<body data-windows-min-release="v0.5.0-beta.12">'
-WINDOWS_MIN_RELEASE = "v0.5.0-beta.12"
-BETA12_SETUP_SHA = "06ca42a0eca4db8eb4f49f424984e705fcab0f000297414a94b7ee5d53f8b50e"
+WINDOWS_MIN_MARKER = '<body data-windows-min-release="v0.5.0-beta.13">'
+WINDOWS_MIN_RELEASE = "v0.5.0-beta.13"
+BETA13_SETUP_SHA = "4350b8beaffb38e4101d34723812a5cf0872205505ebe5cdab1b5e4a60bad1e9"
 
 
 def site_catalog(verified, html_source):
@@ -158,7 +158,7 @@ def site_catalog(verified, html_source):
         if item is not None and (release_sort_key({"tag_name": item.get("tag")})[:5] <
                                  release_sort_key({"tag_name": WINDOWS_MIN_RELEASE})[:5] or
                                  (item.get("tag") == WINDOWS_MIN_RELEASE and
-                                  (item.get("sha256") != BETA12_SETUP_SHA or
+                                  (item.get("sha256") != BETA13_SETUP_SHA or
                                    item.get("name") != f"ArSonMix-{WINDOWS_MIN_RELEASE}-Windows-x64-Setup.exe"))):
             return {**verified, "platforms": {**verified["platforms"], "windows": None}}
     return verified
