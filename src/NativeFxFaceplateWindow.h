@@ -13,8 +13,12 @@ public:
   return contentOwnsChrome_?juce::BorderSize<int>{}:juce::DocumentWindow::getBorderThickness();
  }
  void setTransparentFaceplate() {
-  transparentFaceplate_=true;setOpaque(false);
-  setBackgroundColour(juce::Colours::transparentBlack);setDropShadowEnabled(false);
+  transparentFaceplate_=true;
+  // ResizableWindow::setBackgroundColour forcibly marks the window opaque
+  // on backends that report no compositor, even for transparentBlack.
+  // Set the actual colour ID, then the explicit component alpha policy.
+  setColour(juce::ResizableWindow::backgroundColourId,juce::Colours::transparentBlack);
+  setOpaque(false);setDropShadowEnabled(false);
  }
  void paint(juce::Graphics& g) override {
   if(!transparentFaceplate_)juce::DocumentWindow::paint(g);

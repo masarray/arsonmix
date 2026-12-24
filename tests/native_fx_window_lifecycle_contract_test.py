@@ -43,7 +43,7 @@ class NativeFxWindowLifecycle(unittest.TestCase):
                         ctor.index("setContentNonOwned (editor, true);"))
         face=(ROOT/"src/NativeFxFaceplateWindow.h").read_text(encoding="utf-8")
         self.assertIn("setOpaque(false)",face)
-        self.assertIn("setBackgroundColour(juce::Colours::transparentBlack)",face)
+        self.assertIn("setColour(juce::ResizableWindow::backgroundColourId,juce::Colours::transparentBlack)",face)
         self.assertIn("if(!transparentFaceplate_)juce::DocumentWindow::paint(g);",face)
         self.assertIn("if(!transparentFaceplate_)juce::DocumentWindow::paintOverChildren(g);",face)
         self.assertIn("auto* geq=svgFaceSizing?dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor):nullptr;",ctor)
