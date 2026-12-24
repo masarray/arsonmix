@@ -149,6 +149,11 @@ int main(int argc,char** argv){
         ack.getDynamicObject()->setProperty("requestId",q.getProperty("requestId",{}));
         ack.getDynamicObject()->setProperty("status","ACCEPTED");
         ++nativeHelperWrites;require(ownerCoordinator->ack(ack),"actual host receipt");
+    },{},[]{
+        // The Effects ribbon must be enabled only when the actual host
+        // publishes a catalogue. Supply a synthetic host inventory here,
+        // not a local manager or a blanket UI capability override.
+        return juce::JSON::parse(R"({"builtIns":[{"id":"armix.fixture.eq","name":"Parametric EQ","category":"EQ","showInPicker":true},{"id":"armix.fixture.comp","name":"Compressor","category":"Dynamics","showInPicker":true}],"items":[],"scanning":false})");
     });
     ownerCoordinator=&coordinator;
     mixer.setRemoteHelpWorkspace(&coordinator.workspace(),&coordinator.toolbar());
@@ -365,7 +370,8 @@ int main(int argc,char** argv){
     png(full,out.getChildFile("arsonlink-native-routing-workflow.png"));
     auto* fxTab=findWorkflowTab(full,"arsonlink.full.tab.effects");fxTab->onClick();
     auto* pluginControl=findRemoteControl(*full.getContentComponent(),"arsonlink.full.plugins",findRemoteControl);
-    require(pluginControl&&pluginControl->isShowing()&&pluginControl->isEnabled()&&!matrixControl->isShowing(),
+    require(remoteView->data.getProperty("remoteFxCatalog",{}).getProperty("builtIns",{}).size()==2&&
+        pluginControl&&pluginControl->isShowing()&&pluginControl->isEnabled()&&!matrixControl->isShowing(),
         "Effects shows real host-catalog Plugin Manager, no local plugin owner");
     png(full,out.getChildFile("arsonlink-native-effects-workflow.png"));
     auto* playerTab=findWorkflowTab(full,"arsonlink.full.tab.player");playerTab->onClick();
