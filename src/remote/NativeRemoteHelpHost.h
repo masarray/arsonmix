@@ -128,6 +128,10 @@ public:
            rosterAction=="routingNativeTrackDelete"||rosterAction=="routingNativeBusDelete"||rosterAction=="arsonlinkNativeIdentitySet")
             roster_.localChanged(armix::native_mixer::decimalId(request.getProperty("channelId",{})).value_or(0));
         const auto fxAction=request.getProperty("action",{}).toString();
+        if(fxAction=="routingFxEditor"){
+            if(auto channel=armix::native_mixer::decimalId(request.getProperty("channelId",{})))params_.localChanged(*channel);
+            return; // revoke queued remote parameter writes before local editor opens
+        }
         if(fxAction=="routingNativeFxRackBypass"||fxAction=="routingNativeFxInsertBypass"){
             if(auto channel=armix::native_mixer::decimalId(request.getProperty("channelId",{}))){edits_.localChanged(*channel);params_.localChanged(*channel);}
             return;

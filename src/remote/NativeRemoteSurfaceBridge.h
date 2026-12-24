@@ -162,9 +162,7 @@ private:
         auto id=decimal(req.getProperty("channelId",{}));auto slot=slotIndex(req.getProperty("slot",{}));
         if(!id||!slot)return reject(req);
         const auto* row=p.find(*id);if(!row||*slot>=row->effects.size()||row->effects[*slot].instance!=req.getProperty("instanceId",{}).toString())return reject(req);
-        const auto& fx=row->effects[*slot];
-        if(fx.catalog.startsWith("host-vst3:"))return reject(req); // no fabricated vendor editor
-        ParamSelection sel;sel.channel=*id;
+        const auto& fx=row->effects[*slot];ParamSelection sel;sel.channel=*id;
         if(!sel.instance.assign(fx.instance.toStdString())||!sel.catalog.assign(fx.catalog.toStdString())||!sel.valid())return reject(req);
         if(!onOpenFx(*id,fx.instance,fx.catalog))return reject(req);
         editor_=EditorPending{req,sel,now()};return true;

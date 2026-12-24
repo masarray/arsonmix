@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../../engine/remote/RemoteDetailContract.h"
+#include "NativeRemotePluginCatalog.h"
 #include "../../engine/builtin_fx/NativeMidiScalarOwner.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <atomic>
@@ -109,15 +110,18 @@ public:
         d.setProperty("workspace",id(p.workspace));d.setProperty("device",id(p.epoch));
         d.setProperty("graph",id(p.revision));d.setProperty("roster",id(p.roster));d.setProperty("fence",id(f));
         d.setProperty("live",true);
-        juce::Array<juce::var> params;
+        juce::Array<juce::var> params;std::size_t rowBytes=0;
         for(const auto& row:rows){
             juce::var v(new juce::DynamicObject());auto& o=*v.getDynamicObject();
             o.setProperty("id",row.id);o.setProperty("name",row.name.substring(0,48));
             o.setProperty("value",row.value.value);o.setProperty("steps",row.value.steps>=2&&row.value.steps<=1024?row.value.steps:0);
             o.setProperty("toggle",row.value.steps==2);
             o.setProperty("canWrite",row.canWrite&&!busy()&&!row.value.pendingTicket);
-            params.add(v);
+            const auto bytes=juce::JSON::toString(v,true).getNumBytesAsUTF8()+1;
+            if(rowBytes+bytes>14000)break; // reserve frame metadata and delimiters
+            rowBytes+=bytes;params.add(v);
         }
+        if(params.isEmpty())return {};
         d.setProperty("rows",juce::var(params));return packet;
     }
     Result begin(const Projection& p,const ParamIntent& q,const Scope& scope,double now){
@@ -163,7 +167,7 @@ private:
         const auto* c=p.find(s.channel);if(!s.valid()||!p.admitted||!p.liveRosterVerified||p.logicalOnly||
             !c||!c->known||!scope||!scope(ChannelId{s.channel}))return false;
         return std::any_of(c->effects.begin(),c->effects.end(),[&](const auto& f){
-            return f.instance==jstr(s.instance)&&f.catalog==jstr(s.catalog);
+            return f.instance==jstr(s.instance)&&NativeRemotePluginCatalog::wireId(f.catalog)==jstr(s.catalog);
         });
     }
     std::uint64_t observe(const Projection& p,const ParamSelection& s,const Rows& rows){

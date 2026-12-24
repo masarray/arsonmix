@@ -79,10 +79,9 @@ public:
                 const auto wireCatalog=NativeRemotePluginCatalog::wireId(f.catalog);
                 x.setProperty("name",NativeRemotePluginCatalog::label(f.name,"FX",48));
                 x.setProperty("catalog",wireCatalog);
-                // External inserts can be loaded/reordered/bypassed/removed,
-                // but only an actual admitted native parameter adapter may
-                // advertise their editor. Never pass an opaque ID as a path.
-                x.setProperty("canParams",valid&&!wireCatalog.startsWith("host-vst3:")&&paramAvailable&&paramAvailable(channel,f.instance,f.catalog));
+                // Expose only actual host parameter adapters; the token is
+                // never passed to a filesystem/plug-in path operation.
+                x.setProperty("canParams",valid&&wireCatalog.isNotEmpty()&&paramAvailable&&paramAvailable(channel,f.instance,wireCatalog));
                 if(f.bypassed)x.setProperty("bypassed",*f.bypassed);
                 x.setProperty("canPower",valid&&f.bypassed.has_value()&&p.allows(*c,"FX_SLOT_POWER")&&!local);
                 x.setProperty("canRemove",valid&&p.allows(*c,"REMOVE_INSERT")&&!local);
