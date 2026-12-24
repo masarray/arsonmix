@@ -346,7 +346,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: masarray/antivals
-          ref: 2161be08821a8364445c7cc20f65627f01765683
+          ref: 4737176b35bf287a6ab5abd8292b10421912705a
           path: av-source
           persist-credentials: false
       - name: Stage pinned AntiVals editor atlas
@@ -398,7 +398,7 @@ jobs:
           if ($manifest.sourceCommit -ne $env:EXPECTED_SOURCE_SHA) { throw 'FIELD_PREVIEW_SOURCE_SHA_MISMATCH' }
           if ($manifest.immersibAcousticProfile -cne 'P102_3_OWNER_APPROVED_REFERENCE') { throw 'NATIVE_FIELD_IMMERSIB_WRONG_PROFILE' }
           $avHead = (git -C av-source rev-parse HEAD).Trim()
-          if ($LASTEXITCODE -ne 0 -or $avHead -cne '2161be08821a8364445c7cc20f65627f01765683') { throw 'FIELD_ANTIVALS_PIN_MISMATCH' }
+          if ($LASTEXITCODE -ne 0 -or $avHead -cne '4737176b35bf287a6ab5abd8292b10421912705a') { throw 'FIELD_ANTIVALS_PIN_MISMATCH' }
           $manifest | Add-Member -NotePropertyName antiValsSourceCommit -NotePropertyValue $avHead
           $manifest | Add-Member -NotePropertyName antiValsLicenseSha256 -NotePropertyValue (Get-FileHash av-source/LICENSE -Algorithm SHA256).Hash.ToLowerInvariant()
           $rcFlags=@()
