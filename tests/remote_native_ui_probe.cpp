@@ -106,7 +106,7 @@ int main(int argc,char** argv){
     continuous(art,localMaterialBefore);continuous(remoteMaterial,bodyMetal);
 
 
-    const auto liveSnapshot=juce::JSON::parse(R"({"schemaVersion":6,"workspaceGeneration":"0","device":{"epoch":"2"},"mixerSession":{"authority":"CHANNEL_ID","deviceEpoch":"2","routeRevision":"3","rosterRevision":"4","main":{"db":0,"mute":false}},"legacyM4":{"routingRevision":"8"},"channelAppearance":{"schema":"arsonmix.native.channel-appearance.v1","revision":"0","readOnly":false,"entries":[]},"graph":{"revision":"3","rosterRevision":"4","mainChannelId":"5","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["CREATE_CHANNEL","CREATE_GROUP","DELETE_CHANNEL","REMOVE_BUS","SET_INPUT_GAIN","SET_INPUT_POLARITY","SET_PROCESSING_FORMAT","SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"]},"channels":[{"id":"1","name":"MIC","role":"INPUT","processingFormat":"MONO","primaryOutId":"5","fxRackBypassed":false,"controls":{"faderDb":-10,"pan":0,"mute":false,"solo":false,"inputGainDb":0,"polarityInverted":false},"inserts":[]},{"id":"5","name":"MAIN","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"inserts":[]}],"edges":[{"edgeId":"8","from":"1","to":"5","gainLinear":1,"primaryOutput":true,"enabled":true,"sendEnabled":true,"tap":"POST_FADER"}]}})");
+    auto liveSnapshot=juce::JSON::parse(R"({"schemaVersion":6,"workspaceGeneration":"0","device":{"epoch":"2"},"mixerSession":{"authority":"CHANNEL_ID","deviceEpoch":"2","routeRevision":"3","rosterRevision":"4","main":{"db":0,"mute":false}},"legacyM4":{"routingRevision":"8"},"channelAppearance":{"schema":"arsonmix.native.channel-appearance.v1","revision":"0","readOnly":false,"entries":[]},"graph":{"revision":"3","rosterRevision":"4","mainChannelId":"5","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["CREATE_CHANNEL","CREATE_GROUP","DELETE_CHANNEL","REMOVE_BUS","SET_INPUT_GAIN","SET_INPUT_POLARITY","SET_PROCESSING_FORMAT","SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"]},"channels":[{"id":"1","name":"MIC","role":"INPUT","processingFormat":"MONO","primaryOutId":"5","fxRackBypassed":false,"controls":{"faderDb":-10,"pan":0,"mute":false,"solo":false,"inputGainDb":0,"polarityInverted":false},"inserts":[]},{"id":"5","name":"MAIN","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"inserts":[]}],"edges":[{"edgeId":"8","from":"1","to":"5","gainLinear":1,"primaryOutput":true,"enabled":true,"sendEnabled":true,"tap":"POST_FADER"}]}})");
     // Representative *test-only* accepted host graph. It exercises the same
     // projection as the actual remote bank, not a decorative mixer mock.
     auto graph=liveSnapshot.getProperty("graph",{});
@@ -407,7 +407,8 @@ int main(int argc,char** argv){
     auto* audioIo=header->findChildWithID("arsonlink.full.io");
     require(audioIo&&audioIo->isShowing()&&audioIo->isEnabled(),"audio setup remains accessible offline");
     const auto dragHeader=[&](juce::Component& h,juce::DocumentWindow& w){
-        const auto source=juce::Desktop::getInstance().getMainMouseSource();
+        auto source=juce::Desktop::getInstance().getMainMouseSource();
+        const auto previousPointer=source.getScreenPosition();
         const auto time=juce::Time::getCurrentTime();
         const juce::Point<float> start{40,16},finish{65,36};
         const auto event=[&](auto pos,auto mods,bool dragged){
@@ -415,10 +416,19 @@ int main(int argc,char** argv){
         };
         const auto before=w.getPosition();
         const juce::ModifierKeys left(juce::ModifierKeys::leftButtonModifier);
-        h.mouseDown(event(start,left,false));h.mouseDrag(event(finish,left,true));
+        // JUCE's desktop ComponentDragger reads MouseInputSource's actual
+        // screen position, not the queued MouseEvent coordinate. Move the
+        // X11 cursor before each synthetic caption gesture.
+        source.setScreenPosition(h.localPointToGlobal(start));
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(25);
+        h.mouseDown(event(start,left,false));
+        source.setScreenPosition(h.localPointToGlobal(finish));
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(25);
+        h.mouseDrag(event(finish,left,true));
         h.mouseUp(event(finish,juce::ModifierKeys{},true));
         juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
-        require(w.getPosition()!=before,"actual remote caption drags window");
+        require(w.getPosition().getDistanceFrom(before)>=10,"actual remote caption drags window");
+        source.setScreenPosition(previousPointer);
     };
     dragHeader(*header,offlineFull);
     png(offlineFull,out.getChildFile("arsonlink-native-offline-full.png"));
