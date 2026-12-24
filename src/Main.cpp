@@ -1637,7 +1637,7 @@ public:
                         if(remoteHelp_)remoteHelp_->ack(ack);
                         if(error.isEmpty())emitApprovedNativeSnapshot();
                     }else if(action=="routingM4Control"||action=="routingNativeFxRackBypass"||action=="routingNativeFxInsertBypass"||
-                            action=="routingNativeTrackCreate"||action=="routingNativeBusCreate"||action=="routingNativeTrackDelete"||action=="routingNativeBusDelete")onAction(request);
+                            action=="routingNativeTrackCreate"||action=="routingNativeBusCreate"||action=="routingNativeTrackDelete"||action=="routingNativeBusDelete"||action=="routingNativeSourcePatch")onAction(request);
                     else handleApprovedNativeControl(request);
                 },
                 [this](const armix::remote::ControlTarget& target){
@@ -18206,7 +18206,7 @@ private:
     {
         auto action = args.getProperty ("action", {}).toString();
 #if defined(ARMIX_ARSONLINK_LAN_DEV)
-        if(remoteHelp_&&(action=="routingNativeTrackCreate"||action=="routingNativeBusCreate"||action=="routingNativeTrackDelete"||action=="routingNativeBusDelete"))remoteHelp_->localIntent(args);
+        if(remoteHelp_&&(action=="routingNativeTrackCreate"||action=="routingNativeBusCreate"||action=="routingNativeTrackDelete"||action=="routingNativeBusDelete"||action=="routingNativeSourcePatch"))remoteHelp_->localIntent(args);
 #endif
 #if defined(_WIN32)
         if(action=="applicationInputList"||action=="applicationInputSelect"||action=="applicationInputStop")

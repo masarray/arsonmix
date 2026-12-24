@@ -13,8 +13,22 @@ juce::var obj(){return juce::var(new juce::DynamicObject());}
 int main(){
     auto snap=juce::JSON::parse(R"({"schemaVersion":6,"workspaceGeneration":"0","device":{"epoch":"2"},"mixerSession":{"authority":"CHANNEL_ID","deviceEpoch":"2","routeRevision":"3","rosterRevision":"4","main":{"db":0,"mute":false}},"legacyM4":{"routingRevision":"8"},"channelAppearance":{"schema":"arsonmix.native.channel-appearance.v1","revision":"0","readOnly":false,"entries":[]},"graph":{"revision":"3","rosterRevision":"4","mainChannelId":"5","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["CREATE_CHANNEL","CREATE_GROUP","DELETE_CHANNEL","REMOVE_BUS","SET_INPUT_GAIN","SET_INPUT_POLARITY","SET_PROCESSING_FORMAT","SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"]},"channels":[{"id":"1","name":"MIC","role":"INPUT","processingFormat":"MONO","primaryOutId":"5","fxRackBypassed":false,"controls":{"faderDb":-10,"pan":0,"mute":false,"solo":false,"inputGainDb":0,"polarityInverted":false},"inserts":[]},{"id":"5","name":"MAIN","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"inserts":[]}],"edges":[{"edgeId":"8","from":"1","to":"5","gainLinear":1,"primaryOutput":true,"enabled":true,"sendEnabled":true,"tap":"POST_FADER"}]}})");
     auto inv=juce::JSON::parse(R"({"driverReadbackStale":false,"active":{"backend":"Windows Audio","captureDevice":"Mic","playbackDevice":"Speakers","deviceGeneration":7,"open":true,"authorized":true,"driverReadbackStale":false,"outputMuted":false,"rate":48000,"buffer":480},"types":[{"name":"Windows Audio","separate":true,"inputs":["Mic"],"outputs":["Speakers","USB"]}]})");
-    NativeRemoteHelpHost* owner=nullptr;int rosterCalls=0,deviceCalls=0;
+    auto physicalDevice=snap.getProperty("device",{});
+    put(physicalDevice,"inputEndpoints",juce::JSON::parse(R"([{"port":0,"label":"MIC","active":true},{"port":2,"label":"LINE","active":true}])"));
+    put(physicalDevice,"enabledInputs",juce::JSON::parse("[0,2]"));
+    auto firstStrip=snap.getProperty("graph",{}).getProperty("channels",{})[0];put(firstStrip,"source",juce::JSON::parse(R"({"label":"None","sourceFormat":"NONE"})"));
+    NativeRemoteHelpHost* owner=nullptr;int rosterCalls=0,deviceCalls=0,physicalCalls=0;
     NativeRemoteHelpHost host([&]{return snap;},[&](const juce::var& req){
+        if(req.getProperty("action",{})==juce::var("routingNativeSourcePatch")){
+            ++physicalCalls;assert(req.getProperty("channelId",{})==juce::var("1"));
+            const auto mode=req.getProperty("mode",{}).toString();
+            auto source=obj();put(source,"sourceFormat",mode);
+            if(mode=="MONO"){assert(req.getProperty("left",{})==juce::var(2));put(source,"label","LINE");put(source,"portId","in:2");}
+            else{assert(mode=="NONE");put(source,"label","None");}
+            auto row=snap.getProperty("graph",{}).getProperty("channels",{})[0];put(row,"source",source);
+            auto ack=obj();put(ack,"requestId",req.getProperty("requestId",{}));put(ack,"channelId","1");put(ack,"ok",true);
+            assert(owner->acceptAck(ack));return;
+        }
         ++rosterCalls;assert(req.getProperty("action",{})==juce::var("routingNativeBusCreate"));
         auto ack=obj();put(ack,"requestId",req.getProperty("requestId",{}));put(ack,"ok",true);
         put(ack,"createdId","7");put(ack,"graphRevision","4");assert(owner->acceptAck(ack));
@@ -54,6 +68,21 @@ int main(){
     assert(wait([&]{return client->takeDeviceAck(ack);})&&ack.ticket==ticket&&ack.accepted);
     assert(wait([&]{auto v=client->deviceView();return v&&v->revision>=ack.minReadbackRevision&&v->data.getProperty("playback",{})==juce::var("USB");}));
     assert(rosterCalls==1&&deviceCalls==1);
+    client->selectNativeSnapshot(true);
+    assert(wait([&]{auto v=client->nativeSnapshot();return v&&v->live&&v->data.getProperty("remoteInputPatch",{})==juce::var(true);}));
+    auto read=client->nativeSnapshot();auto p=armix::native_mixer::MixerProjection::read(read->data);
+    assert(p&&armix::native_mixer::remoteInputPatchAdmitted(*p,read->data,1)&&!armix::native_mixer::physicalPatchAdmitted(*p,read->data));
+    PhysicalInputIntent physical;physical.observed={p->workspace,p->epoch,p->revision,p->roster};physical.channel=1;physical.left=3;
+    const auto bind=client->submitPhysicalInput(physical);assert(bind);
+    assert(wait([&]{return client->takeRosterAck(ack);})&&ack.ticket==bind&&ack.accepted);
+    assert(wait([&]{auto v=client->nativeSnapshot();return v&&armix::native_mixer::physicalChoiceMatches(v->data,1,false,{"LINE","MONO",2,-1});}));
+    assert(wait([&]{physical.left=2;const auto t=client->submitPhysicalInput(physical);if(!t)return false;ticket=t;return true;}));
+    assert(wait([&]{return client->takeRosterAck(ack);})&&ack.ticket==ticket&&!ack.accepted); // inactive pin must not dispatch
+    assert(wait([&]{physical.left=0;const auto t=client->submitPhysicalInput(physical);if(!t)return false;ticket=t;return true;}));
+    assert(wait([&]{return client->takeRosterAck(ack);})&&ack.ticket==ticket&&ack.accepted);
+    assert(wait([&]{auto v=client->nativeSnapshot();return v&&armix::native_mixer::physicalChoiceMatches(v->data,1,false,{"None","NONE",-1,-1});}));
+    assert(physicalCalls==2);
+    std::cout<<"ARSONLINK_PHYSICAL_INPUT_TLS_SCOPED_READBACK_PASS\n";
     client->stop();host.stop();
     assert(wait([&]{return host.done()&&client->done();}));
     std::cout<<"ARSONLINK_R4_ADMIN_DEVICE_TLS_RECEIPTS_PASS\n";

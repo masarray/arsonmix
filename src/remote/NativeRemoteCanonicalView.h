@@ -80,6 +80,20 @@ public:
         set(result,"schemaVersion",6);set(result,"remoteView",true);set(result,"workspaceGeneration",id(p.workspace));
         set(result,"remoteViewSession",id(session));set(result,"remoteViewSerial",id(serial));
         set(device,"epoch",id(p.epoch));set(result,"device",device);
+        // Read-only host hardware descriptors for the narrowly typed INPUT
+        // patch capability. Never publish device paths or output authority.
+        const bool physicalInputs=live&&rosterEnabled&&armix::native_mixer::physicalPatchAdmitted(p,raw)&&
+            raw.getProperty("driverReadbackStale",false)==juce::var(false);
+        if(physicalInputs){
+            juce::Array<juce::var> endpoints,enabled;
+            for(const auto& [port,name]:armix::native_mixer::verifiedPhysicalPins(raw,false)){
+                auto row=obj();set(row,"port",port);set(row,"label",label(name,"Input"));set(row,"active",true);
+                endpoints.add(row);enabled.add(port);
+            }
+            set(device,"inputEndpoints",juce::var(endpoints));set(device,"enabledInputs",juce::var(enabled));
+            set(device,"captureDevice",label(raw.getProperty("device",{}).getProperty("captureDevice",{}).toString(),"Host input"));
+            set(result,"remoteInputPatch",true);
+        }
         set(graph,"revision",id(p.revision));set(graph,"rosterRevision",id(p.roster));set(graph,"mainChannelId",id(p.main));
         set(caps,"callbackOwnsChannelIds",live);
         // Only commands that already have a typed remote gateway. Global
@@ -112,7 +126,23 @@ public:
                 if(c.polarityInverted)set(controls,"polarityInverted",*c.polarityInverted);
             }
             if(admitted&&c.rackBypassed)set(row,"fxRackBypassed",*c.rackBypassed);
-            if(admitted&&c.role=="INPUT"){auto source=obj();set(source,"label",label(c.source,"Input"));set(row,"source",source);}
+            if(admitted&&c.role=="INPUT"){
+                auto source=obj();set(source,"label",label(c.source,"Input"));
+                if(physicalInputs){
+                    const auto original=armix::native_mixer::physicalRow(raw.getProperty("graph",{}).getProperty("channels",{}),c.id,"id").getProperty("source",{});
+                    const auto mode=original.getProperty("sourceFormat",{}).toString();
+                    if(!original.isObject()||(mode.isEmpty()&&c.source=="None"))set(source,"sourceFormat","NONE");
+                    if(mode=="MONO"||mode=="STEREO"||mode=="NONE"||mode=="PLAYER"||mode=="BROWSER")set(source,"sourceFormat",mode);
+                    for(const auto* key:{"portId","portIdRight"}){
+                        const auto port=original.getProperty(key,{}).toString();
+                        if(port.startsWith("in:")&&port.length()>3&&port.substring(3).containsOnly("0123456789")&&port.length()<=5&&port.substring(3).getIntValue()<64)set(source,key,port);
+                    }
+                    if(original.getProperty("bindingState",{})==juce::var("NEEDS_REMAP"))set(source,"bindingState","NEEDS_REMAP");
+                    for(const auto* key:{"requestedSwitchTicket","appliedSwitchTicket"})
+                        if(const auto ticket=armix::native_mixer::decimalId(original.getProperty(key,{}),true))set(source,key,id(*ticket));
+                }
+                set(row,"source",source);
+            }
             set(row,"controls",controls);
             juce::Array<juce::var> inserts,permitted;
             if(admitted){
@@ -124,6 +154,7 @@ public:
                     if(f.bypassed)set(fx,"bypassed",*f.bypassed);
                     inserts.add(fx);
                 }
+                if(physicalInputs&&c.role=="INPUT"&&allowed(c,"REMOTE_INPUT_PATCH")){permitted.add("REMOTE_INPUT_PATCH");addOp("REMOTE_INPUT_PATCH");}
                 for(const auto* op:channelOps){
                     const juce::String name(op);
                     if(!rosterEnabled&&(name=="DELETE_CHANNEL"||name=="REMOVE_BUS"||name=="SET_PROCESSING_FORMAT"||
