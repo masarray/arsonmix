@@ -304,6 +304,13 @@ int main(int argc,char** argv){
         coordinator.service(false);coordinator.service(true);juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
     }
     require(ownerApprove->isShowing()&&ownerApprove->isEnabled(),"authenticated PAKE helper gets real visible consent");
+    const auto recordConsentVisible=[](juce::Component& c,auto&& self)->bool{
+        if(auto* label=dynamic_cast<juce::Label*>(&c);label&&label->isShowing()&&
+            (label->getText().containsIgnoreCase("rekam pada proyek terbuka")||label->getText().containsIgnoreCase("recording in the open project")))return true;
+        for(auto* child:c.getChildren())if(self(*child,self))return true;
+        return false;
+    };
+    require(recordConsentVisible(coordinator.workspace(),recordConsentVisible),"owner desktop consent discloses Record on already open host project");
     ownerApprove->onClick();
     for(int i=0;i<250&&incoming->phase()!=armix::remote::HelperPhase::active;++i){
         coordinator.service(false);coordinator.service(true);juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
@@ -389,6 +396,13 @@ int main(int argc,char** argv){
     require(dlmsControl&&dlmsControl->isShowing()&&!dlmsControl->isEnabled()&&!sceneControl->isShowing(),
         "DLMS real fields only enabled after host design capability");
     png(full,out.getChildFile("arsonlink-native-dlms-workflow.png"));
+    auto* recordWorkflowTab=findWorkflowTab(full,"arsonlink.full.tab.record");recordWorkflowTab->onClick();
+    auto* recordControl=findRemoteControl(*full.getContentComponent(),"arsonlink.full.record.start",findRemoteControl);
+    auto* recordStopControl=findRemoteControl(*full.getContentComponent(),"arsonlink.full.record.stop",findRemoteControl);
+    require(recordControl&&recordStopControl&&recordControl->isShowing()&&recordStopControl->isShowing()&&
+        !recordControl->isEnabled()&&!recordStopControl->isEnabled()&&!dlmsControl->isShowing(),
+        "Record workflow never invents host recorder/project authority");
+    png(full,out.getChildFile("arsonlink-native-record-workflow.png"));
     findWorkflowTab(full,"arsonlink.full.tab.mixer")->onClick();
     require(nativeHelperWrites==0,"tab navigation never mutates host");
 

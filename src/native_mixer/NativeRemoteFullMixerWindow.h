@@ -64,6 +64,12 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             using SceneAction=armix::remote::SceneAction;
             sceneBrowse.onClick=[this]{submitScene(SceneAction::browse);};sceneSave.onClick=[this]{submitScene(SceneAction::save);};
             sceneRecall.onClick=[this]{submitScene(SceneAction::recall,selectedSceneToken());};
+            recordStart.setComponentID("arsonlink.full.record.start");recordStop.setComponentID("arsonlink.full.record.stop");
+            recordStart.setTitle("Start recording to the open host project");recordStop.setTitle("Stop recording on host");
+            recordStart.setToggleable(true);recordStart.setClickingTogglesState(false);
+            panelDanger(recordStart);
+            recordStart.onClick=[this]{submitRecord(armix::remote::RecordOperation::start);};
+            recordStop.onClick=[this]{submitRecord(armix::remote::RecordOperation::stop);};
             ribbon.addChildComponent(dlmsChoices);dlmsChoices.setLookAndFeel(&look);dlmsChoices.setTextWhenNothingSelected("Choose output");
             dlmsChoices.setComponentID("arsonlink.full.dlms.output");dlmsChoices.onChange=[this]{refreshDlms();};
             dlmsPrepare.setComponentID("arsonlink.full.dlms.prepare");
@@ -126,6 +132,7 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             if(playerSubscribed)client->selectPlayerTransport(false);
             if(sceneSubscribed)client->selectScenes(false);
             if(dlmsSubscribed)client->selectDlms(false);
+            if(recordSubscribed)client->selectRecord(false);
             dlmsChoices.setLookAndFeel(nullptr);for(auto* f:dlmsFields())f->setLookAndFeel(nullptr);
             sceneChoices.setLookAndFeel(nullptr);
             if(bridge)bridge->reset();
@@ -143,7 +150,7 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             }
             const bool changed=active!=value;active=value;
             deviceAvailable=canDevice;rosterAvailable=canRoster;
-            if(!active){browserTicket=0;playerTicket=0;sceneTicket=0;dlmsTicket=0;}
+            if(!active){browserTicket=0;playerTicket=0;sceneTicket=0;dlmsTicket=0;recordTicket=0;recordWatch=false;}
             syncSubscriptions();refreshAvailability();
             if(changed)repaint(getLocalBounds().withHeight(headerHeight));
         }
@@ -191,6 +198,9 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             armix::remote::DlmsAck dlmsAck;
             while(client->takeDlmsAck(dlmsAck))if(dlmsAck.ticket==dlmsTicket){dlmsTicket=0;dlmsLastAccepted=dlmsAck.accepted;dlmsResultKnown=true;}
             if(workflow==Workflow::dlms&&isShowing())refreshDlms();
+            armix::remote::RecordAck recordAck;
+            while(client->takeRecordAck(recordAck))if(recordAck.ticket==recordTicket){recordTicket=0;recordReceipt=recordAck.result;}
+            if((workflow==Workflow::record||recordWatch)&&isShowing())refreshRecord();
         }
         void resized()override{
             auto r=getLocalBounds();auto h=r.removeFromTop(headerHeight).reduced(10,7);
@@ -232,7 +242,7 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             void paint(juce::Graphics& g)override{armix::ribbon_glass::drawDesktopRibbon(g,getLocalBounds());}
         };
         std::array<NativeWorkflowTab*,10> tabs(){return {&mixerTab,&browserTab,&ioTab,&fxTab,&routingTab,&scenesTab,&playerTab,&recordTab,&dlmsTab,&remoteTab};}
-        std::array<juce::TextButton*,10> commands(){return {&io,&routes,&channels,&plugins,&wire,&sof,&sceneBrowse,&sceneSave,&sceneRecall,&dlmsPrepare};}
+        std::array<juce::TextButton*,12> commands(){return {&io,&routes,&channels,&plugins,&wire,&sof,&sceneBrowse,&sceneSave,&sceneRecall,&dlmsPrepare,&recordStart,&recordStop};}
         std::array<prism::OpticalKey*,4> playerKeys(){return {&playerPrevious,&playerToggle,&playerStop,&playerNext};}
         std::array<juce::TextEditor*,3> dlmsFields(){return {&dlmsGain,&dlmsDelay,&dlmsCeiling};}
         std::array<juce::Label*,3> dlmsLabels(){return {&dlmsGainLabel,&dlmsDelayLabel,&dlmsCeilingLabel};}
@@ -244,6 +254,7 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
                 workflow=next;
             }
             for(auto* tab:tabs())tab->setToggleState(tab->workflow()==workflow,juce::dontSendNotification);
+            if(workflow!=Workflow::record)ribbonStatus.setColour(juce::Label::textColourId,juce::Colour(0xffc1d6dc));
             surface.setMixerRibbonVisible(workflow==Workflow::mixer);
             ribbon.setVisible(workflow!=Workflow::mixer);
             layoutCommands();syncSubscriptions();refreshAvailability();
@@ -268,11 +279,13 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             dlmsPrepare.setVisible(dlmsMode&&dlmsPrepareMode);dlmsChoices.setVisible(showDlmsFields);
             for(auto* field:dlmsFields())field->setVisible(showDlmsFields);for(auto* label:dlmsLabels())label->setVisible(showDlmsFields);
             for(auto* key:playerKeys())key->setVisible(playerMode);
+            const bool recordMode=workflow==Workflow::record;recordStart.setVisible(recordMode);recordStop.setVisible(recordMode);
             if(ioMode){place(io,103);place(channels,100);}
             else if(routeMode){place(routes,104);place(wire,118);place(sof,94);place(channels,100);}
             else if(fxMode)place(plugins,123);
             else if(browserMode)place(browserToggle,lane.getHeight());
             else if(playerMode)for(auto* key:playerKeys())place(*key,lane.getHeight());
+            else if(recordMode){place(recordStart,92);place(recordStop,74);}
             else if(sceneMode){place(sceneChoices,juce::jlimit(140,245,lane.getWidth()/3));place(sceneBrowse,86);place(sceneSave,94);place(sceneRecall,76);}
             else if(dlmsMode&&dlmsPrepareMode)place(dlmsPrepare,118);
             else if(dlmsMode){place(dlmsChoices,155);place(dlmsGainLabel,48);place(dlmsGain,65);place(dlmsDelayLabel,54);place(dlmsDelay,65);place(dlmsCeilingLabel,62);place(dlmsCeiling,65);}
@@ -291,7 +304,7 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             channels.setEnabled(active&&rosterAvailable&&bool(onRoster));
             routes.setEnabled(live());wire.setEnabled(live());sof.setEnabled(live());
             plugins.setEnabled(hasFxCatalog());
-            refreshBrowser();refreshPlayer();refreshScenes();refreshDlms();
+            refreshBrowser();refreshPlayer();refreshScenes();refreshDlms();refreshRecord();
             end.setEnabled(active);
             if(!active){ribbonNotice("Koneksi berakhir");return;}
             switch(workflow){
@@ -299,7 +312,7 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
                 case Workflow::audioIo:ribbonNotice(deviceAvailable?"Pengaturan perangkat host":"Pengaturan I/O belum tersedia");break;
                 case Workflow::routing:ribbonNotice(live()?"Routing host":"Hubungkan perangkat audio terlebih dahulu");break;
                 case Workflow::fx:ribbonNotice(hasFxCatalog()?"Katalog FX host":"Katalog FX belum tersedia");break;
-                case Workflow::browser:case Workflow::player:case Workflow::scenes:case Workflow::dlms:break; // already refreshed above
+                case Workflow::browser:case Workflow::player:case Workflow::scenes:case Workflow::dlms:case Workflow::record:break; // already refreshed above
                 case Workflow::remote:ribbonNotice("Sesi bantuan aktif");break;
                 default:ribbonNotice("Kontrol host belum tersedia");break;
             }
@@ -315,6 +328,8 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             if(wantScenes!=sceneSubscribed){sceneSubscribed=wantScenes;client->selectScenes(wantScenes);}
             const bool wantDlms=active&&isShowing()&&workflow==Workflow::dlms;
             if(wantDlms!=dlmsSubscribed){dlmsSubscribed=wantDlms;client->selectDlms(wantDlms);}
+            const bool wantRecord=active&&isShowing()&&(workflow==Workflow::record||recordWatch||recordTicket);
+            if(wantRecord!=recordSubscribed){recordSubscribed=wantRecord;client->selectRecord(wantRecord);}
         }
         void refreshBrowser(){
             using Result=armix::remote::BrowserTransportResult;
@@ -477,6 +492,55 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             if(dlmsResultKnown){ribbonNotice(dlmsLastAccepted?"DLMS diperbarui":"DLMS tidak berubah");return;}
             ribbonNotice(row!=dlmsRows.end()&&!row->limiterEnabled?"Output DLMS · Limiter OFF":"Pengaturan output DLMS");
         }
+        void submitRecord(armix::remote::RecordOperation op){
+            if(!active||workflow!=Workflow::record||recordTicket)return;
+            const auto view=client->recordView();
+            if(!view||view->busy||!view->allows(op))return;
+            recordTicket=client->submitRecord(op);
+            if(recordTicket){recordWorkspace=view->workspace;recordContext=view->context;recordReceipt=armix::remote::RecordResult::idle;recordWatch=true;}
+            refreshRecord();
+        }
+        void refreshRecord(){
+            using Op=armix::remote::RecordOperation;using State=armix::remote::RecordState;using Result=armix::remote::RecordResult;
+            const auto view=client->recordView();
+            const bool available=active&&client->recordViewAvailable()&&bool(view);
+            const bool recording=available&&view->state==State::recording;
+            const bool paused=available&&view->state==State::paused;
+            const bool transition=available&&(view->state==State::starting||view->state==State::stopping);
+            // Only actual host capture state drives presentation (never the
+            // pressed Start button). An active host recording remains
+            // observable across tabs, but not when the remote window hides.
+            if(!active)recordWatch=false;
+            else if(available)recordWatch=recording||paused||transition||recordTicket;
+            else if(!recordTicket&&workflow!=Workflow::record)recordWatch=false;
+            recordTab.setActivityIndicator(recording||paused);
+            recordStart.setToggleState(recording||paused,juce::dontSendNotification);
+            const bool ready=available&&!view->busy&&!recordTicket;
+            recordStart.setEnabled(ready&&view->allows(Op::start));
+            recordStop.setEnabled(ready&&view->allows(Op::stop));
+            if(workflow!=Workflow::record)return;
+            const auto color=juce::Colour(recording?0xffff8c83:0xffc1d6dc);
+            if(ribbonStatus.findColour(juce::Label::textColourId)!=color)ribbonStatus.setColour(juce::Label::textColourId,color);
+            if(!active){ribbonNotice("Koneksi berakhir");return;}
+            if(!available){ribbonNotice("Record belum tersedia pada host");return;}
+            if(recordTicket||view->busy){ribbonNotice("Menunggu konfirmasi Record");return;}
+            const bool same=recordWorkspace==view->workspace&&recordContext==view->context;
+            if(same&&recordReceipt==Result::outcomeUnknown){ribbonNotice("Status rekaman belum diketahui");return;}
+            if(same&&(recordReceipt==Result::rejected||recordReceipt==Result::superseded)){ribbonNotice("Perintah Record tidak diterapkan");return;}
+            if(recording||paused){
+                const auto seconds=view->seconds;
+                const auto mm=juce::String(juce::int64(seconds/60)).paddedLeft('0',2);
+                const auto ss=juce::String(int(seconds%60)).paddedLeft('0',2);
+                ribbonNotice((recording?juce::String("REC  "):juce::String("Jeda  "))+mm+":"+ss+"  |  Host");return;
+            }
+            switch(view->state){
+                case State::starting:ribbonNotice("Menyiapkan rekaman host");break;
+                case State::stopping:ribbonNotice("Menyelesaikan rekaman host");break;
+                case State::ready:ribbonNotice("Proyek host siap direkam");break;
+                case State::error:ribbonNotice("Record mengalami kendala");break;
+                default:ribbonNotice("Buka proyek rekaman pada host");break;
+            }
+        }
         void freezeProjection(){
             if(!lastDrawable||!lastDrawable->data.isObject()||!isShowing())return;
             auto frozen=juce::JSON::parse(juce::JSON::toString(lastDrawable->data,true));
@@ -504,7 +568,7 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
         Ribbon ribbon;
         juce::Label ribbonStatus;
         juce::TextButton io{"Audio Setup"},routes{"Matrix"},channels{"Channels"},plugins{"Plugin Manager"},
-            wire{"WIRE Navigator"},sof{"SOF"},end{"Akhiri"},sceneBrowse{"Browse"},sceneSave{"Save Show"},sceneRecall{"Recall"},dlmsPrepare{"Prepare DLMS"};
+            wire{"WIRE Navigator"},sof{"SOF"},end{"Akhiri"},sceneBrowse{"Browse"},sceneSave{"Save Show"},sceneRecall{"Recall"},dlmsPrepare{"Prepare DLMS"},recordStart{"Record"},recordStop{"Stop"};
         juce::ComboBox sceneChoices;std::vector<armix::remote::SceneRow> sceneRows;
         juce::ComboBox dlmsChoices;std::vector<armix::remote::DlmsOutputRow> dlmsRows;
         juce::Label dlmsGainLabel,dlmsDelayLabel,dlmsCeilingLabel;
@@ -515,8 +579,9 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             playerToggle{"Play",NativeMixerArtworkBinary::player_optical_play_svg,NativeMixerArtworkBinary::player_optical_play_svgSize,19},
             playerStop{"Stop",NativeMixerArtworkBinary::player_optical_stop_svg,NativeMixerArtworkBinary::player_optical_stop_svgSize,19},
             playerNext{"Next",NativeMixerArtworkBinary::player_optical_next_svg,NativeMixerArtworkBinary::player_optical_next_svgSize,15};
-        bool active=false,deviceAvailable=false,rosterAvailable=false,browserSubscribed=false,playerSubscribed=false,playerPlaying=false,sceneSubscribed=false,dlmsSubscribed=false,dlmsResultKnown=false,dlmsLastAccepted=false,dlmsPrepareMode=false;
-        std::uint64_t browserTicket=0,playerTicket=0,sceneTicket=0,dlmsTicket=0,browserWorkspace=0,browserContext=0,playerWorkspace=0,playerContext=0;
+        bool active=false,deviceAvailable=false,rosterAvailable=false,browserSubscribed=false,playerSubscribed=false,playerPlaying=false,sceneSubscribed=false,dlmsSubscribed=false,dlmsResultKnown=false,dlmsLastAccepted=false,dlmsPrepareMode=false,recordSubscribed=false,recordWatch=false;
+        std::uint64_t browserTicket=0,playerTicket=0,sceneTicket=0,dlmsTicket=0,browserWorkspace=0,browserContext=0,playerWorkspace=0,playerContext=0,recordTicket=0,recordWorkspace=0,recordContext=0;
+        armix::remote::RecordResult recordReceipt=armix::remote::RecordResult::idle;
         armix::remote::SceneResult sceneReceipt=armix::remote::SceneResult::idle;
         armix::remote::PlayerTransportResult playerReceipt=armix::remote::PlayerTransportResult::idle;
         armix::remote::BrowserTransportResult browserReceipt=armix::remote::BrowserTransportResult::idle;
