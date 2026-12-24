@@ -47,35 +47,33 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
         NativeMixerSurface& mixer()noexcept{return surface;}
         void setActive(bool value,bool canDevice=false,bool canRoster=false){
             if(active&&!value){
-                // Last accepted visual state is read only; no stale metering
-                // or authorization survives a disconnect.
-                bridge->reset();surface.closeRouting();surface.setHostStatus("Koneksi remote berakhir");
-                if(latest&&latest->data.isObject()){
-                    auto frozen=juce::JSON::parse(juce::JSON::toString(latest->data,true));
-                    if(auto* root=frozen.getDynamicObject()){
-                        root->setProperty("telemetry",juce::var(new juce::DynamicObject()));
-                        auto graph=frozen.getProperty("graph",{}),caps=graph.getProperty("capabilities",{});
-                        if(auto* c=caps.getDynamicObject()){
-                            c->setProperty("callbackOwnsChannelIds",false);c->setProperty("supportedOps",juce::var(juce::Array<juce::var>{}));
-                        }
-                        root->setProperty("remoteViewScope",juce::var(new juce::DynamicObject()));
-                    }
-                    if(isShowing())surface.snapshot(frozen);
-                }
+                bridge->reset();surface.closeRouting();freezeProjection();
+                surface.setHostStatus("Koneksi remote berakhir");
             }
-            const bool changed=active!=value;active=value;surface.setEnabled(active);
+            const bool changed=active!=value;active=value;
+            refreshAvailability();
             io.setEnabled(active&&canDevice);channels.setEnabled(active&&canRoster);
-            routes.setEnabled(active);end.setEnabled(active);
+            end.setEnabled(active);
             if(changed)repaint(getLocalBounds().withHeight(headerHeight));
         }
         void observe(std::shared_ptr<const View> view){
-            if(!active||!view||!view->live)return;
+            if(!active||!view)return;
             if(latest&&view->revision==latest->revision){bridge->pump();return;}
-            latest=std::move(view);
-            bridge->observeNativeSnapshot(latest);
+            if(!view->live){
+                if(latest&&latest->live){
+                    freezeProjection();surface.closeRouting();
+                    surface.setHostStatus("Mixer teman sedang menyiapkan audio");
+                }
+                latest=std::move(view);bridge->observeNativeSnapshot(latest);refreshAvailability();return;
+            }
+            latest=std::move(view);lastLive=latest;
+            bridge->observeNativeSnapshot(latest);refreshAvailability();
             if(isShowing()){surface.snapshot(latest->data);surface.setHostStatus("Remote mixer - terhubung");}
         }
-        void visibleRefresh(){if(active&&latest&&latest->live)surface.snapshot(latest->data);}
+        void visibleRefresh(){
+            if(active&&latest&&latest->live)surface.snapshot(latest->data);
+            else if(lastLive)freezeProjection();
+        }
         void scalarAck(const armix::remote::HelperAck& ack){bridge->acceptScalarAck(ack);}
         void detailAck(const armix::remote::HelperDetailAck& ack){bridge->acceptDetailAck(ack);}
         void rosterAck(const armix::remote::HelperDetailAck& ack){bridge->acceptRosterAck(ack);}
@@ -102,6 +100,24 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
             g.drawFittedText(active?"Terhubung":"Terputus",status,juce::Justification::centredRight,1,.8f);
         }
     private:
+        void refreshAvailability(){
+            const bool live=active&&latest&&latest->live;
+            surface.setEnabled(live);routes.setEnabled(live);
+        }
+        void freezeProjection(){
+            if(!lastLive||!lastLive->data.isObject()||!isShowing())return;
+            auto frozen=juce::JSON::parse(juce::JSON::toString(lastLive->data,true));
+            if(auto* root=frozen.getDynamicObject()){
+                root->setProperty("telemetry",juce::var(new juce::DynamicObject()));
+                auto graph=frozen.getProperty("graph",{}),caps=graph.getProperty("capabilities",{});
+                if(auto* c=caps.getDynamicObject()){
+                    c->setProperty("callbackOwnsChannelIds",false);
+                    c->setProperty("supportedOps",juce::var(juce::Array<juce::var>{}));
+                }
+                root->setProperty("remoteViewScope",juce::var(new juce::DynamicObject()));
+            }
+            surface.snapshot(frozen);
+        }
         static constexpr int headerHeight=44;
         std::shared_ptr<Helper> client;
         juce::String identity;
@@ -109,7 +125,7 @@ class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
         std::unique_ptr<Bridge> bridge;
         NativePanelLook look;
         juce::TextButton io{"Audio I/O"},routes{"Routing"},channels{"Channels"},end{"Akhiri"};
-        std::shared_ptr<const View> latest;
+        std::shared_ptr<const View> latest,lastLive;
         bool active=false;
     };
 public:

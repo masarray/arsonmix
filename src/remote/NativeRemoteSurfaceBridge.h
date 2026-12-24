@@ -2,19 +2,21 @@
 #pragma once
 #include "NativeRemoteHelper.h"
 #include <functional>
+#include <utility>
 
 namespace armix::remote {
 // Message-thread adapter. A native mixer bank issues its ordinary request;
 // only the finite typed ArSonLink vocabulary leaves this process. Correlation
 // to a terminal host receipt AND later readback is required before native ACK.
-class NativeRemoteSurfaceBridge final {
+template<class Helper> class NativeRemoteSurfaceBridgeT final {
     using Projection=armix::native_mixer::MixerProjection;
 public:
     using AckSink=std::function<void(const juce::var&)>;
-    explicit NativeRemoteSurfaceBridge(NativeRemoteHelper& helper,AckSink ack)
+    explicit NativeRemoteSurfaceBridgeT(Helper& helper,AckSink ack)
       :helper_(helper),ack_(std::move(ack)){}
     std::function<bool(std::uint64_t,juce::String,juce::String)> onOpenFx;
-    void reset(){if(pending_)finish(false);finishEditor(false);view_.reset();helper_.selectDetail(0);helper_.selectRoster(false);}
+    void reset(){view_.reset();finishScalars(false);if(pending_)finish(false);finishEditor(false);helper_.selectDetail(0);helper_.selectRoster(false);}
+    std::size_t scalarInFlight()const noexcept{return scalars_.size();}
     bool dispatch(const juce::var& req){
         const auto id=req.getProperty("requestId",{});if(!id.isString()||id.toString().isEmpty()||id.toString().length()>96)return false;
         if(!view_||!view_->live||helper_.phase()!=HelperPhase::active)return reject(req);
@@ -23,7 +25,6 @@ public:
         const auto operation=req.getProperty("operation",{}).toString();
         const auto payload=req.getProperty("payload",{});
         if(action=="routingFxEditor")return openEditor(req,*p);
-        if(pending_)return reject(req);
         std::uint64_t channel=0;
         Pending q;q.request=req;q.baseline=view_->revision;q.context={p->workspace,p->epoch,p->revision,p->roster};q.started=now();
         if(action=="routingM4Control"){
@@ -77,14 +78,22 @@ public:
         const auto ops=view_->data.getProperty("remoteViewScope",{}).getProperty(juce::Identifier(idText(channel)),{});
         if(!p->find(channel)||!ops.isArray()||!std::any_of(ops.getArray()->begin(),ops.getArray()->end(),[&](const auto& x){return x==juce::var(scope);}))return reject(req);
         if(q.kind==Kind::scalar){
+            // Native bank coalesces same-target final edits behind its
+            // own pending receipt. Admit independent targets without
+            // an additional global bridge lock. Never replay stale fences.
+            if(scalars_.size()>=maxScalarPending||std::any_of(scalars_.begin(),scalars_.end(),[&](const auto& old){
+                return (old.channel==channel&&old.op==q.op)||old.request.getProperty("requestId",{})==id; }))return reject(req);
             const auto v=helper_.readback();
             if(!v||!v->live||v->context!=q.context)return reject(req);
             q.ticket=helper_.submit(channel,q.op,q.value);
             if(!q.ticket)return reject(req);
+            scalars_.push_back(std::move(q));pump();return true;
         }else if(q.kind==Kind::roster){
+            if(pending_)return reject(req);
             if(!helper_.rosterAvailable())return reject(req);
             helper_.selectRoster(true);
         }else{
+            if(pending_)return reject(req);
             // DETAIL pages provide exact current fence and slot identity.
             // Do not create a fence from a native UI snapshot.
             helper_.selectDetail(channel);
@@ -92,11 +101,16 @@ public:
         pending_=std::move(q);pump();return true;
     }
     void observeNativeSnapshot(std::shared_ptr<const HelperAuxView> view){view_=std::move(view);pump();}
-    void acceptScalarAck(const HelperAck& a){if(pending_&&pending_->kind==Kind::scalar)accept(a.ticket,a.accepted,a.minReadbackRevision);}
+    void acceptScalarAck(const HelperAck& a){
+        auto it=std::find_if(scalars_.begin(),scalars_.end(),[&](const auto& q){return q.ticket==a.ticket;});
+        if(it==scalars_.end())return; // no resurrection of timed-out ticket
+        if(!a.accepted){auto req=it->request;scalars_.erase(it);emit(req,false,{});return;}
+        it->accepted=true;it->minimum=a.minReadbackRevision;pump();
+    }
     void acceptDetailAck(const HelperDetailAck& a){if(pending_&&pending_->kind==Kind::detail)accept(a.ticket,a.accepted,a.minReadbackRevision);}
     void acceptRosterAck(const HelperDetailAck& a){if(pending_&&pending_->kind==Kind::roster)accept(a.ticket,a.accepted,a.minReadbackRevision);}
     void pump(){
-        serviceEditor();if(!pending_)return;
+        serviceEditor();pumpScalars();if(!pending_)return;
         if(helper_.phase()!=HelperPhase::active||!view_||!view_->live){finish(false);return;}
         auto p=Projection::read(view_->data);if(!p||!p->admitted||!p->liveRosterVerified||
             p->workspace!=pending_->context.workspace||p->epoch!=pending_->context.device){finish(false);return;}
@@ -128,9 +142,7 @@ public:
             if(!pending_->ticket){finish(false);return;}
         }
         if(!pending_->accepted||view_->revision<=pending_->baseline)return;
-        if(pending_->kind==Kind::scalar){
-            auto v=helper_.readback();if(!v||!v->live||v->revision<pending_->minimum)return;
-        }else if(pending_->kind==Kind::roster){
+        if(pending_->kind==Kind::roster){
             auto r=helper_.rosterView();if(!r||!r->live||r->revision<pending_->minimum)return;
         }else{
             auto d=helper_.detail();if(!d||!d->live||d->channel!=pending_->channel||d->revision<pending_->minimum)return;
@@ -168,6 +180,36 @@ private:
         std::uint64_t channel=0,ticket=0,baseline=0,minimum=0;
         double started=0.;bool accepted=false;Operation op{};std::variant<double,bool> value{};DetailIntent detail{};RosterIntent roster{};
     };
+    static constexpr std::size_t maxScalarPending=32;
+    void finishScalars(bool /*accepted*/){
+        auto pending=std::exchange(scalars_,std::vector<Pending>{});
+        for(const auto& q:pending)emit(q.request,false,{});
+    }
+    void pumpScalars(){
+        if(scalars_.empty())return;
+        if(helper_.phase()!=HelperPhase::active||!view_||!view_->live){finishScalars(false);return;}
+        auto p=Projection::read(view_->data);
+        if(!p||!p->admitted||!p->liveRosterVerified||p->logicalOnly){finishScalars(false);return;}
+        auto v=helper_.readback();
+        struct Done {juce::var request;bool accepted;};
+        std::vector<Done> done;
+        const auto time=now();
+        // Keep a bounded independent lane per exact channel/op. Remove
+        // terminal entries before invoking native UI callbacks (reentrant).
+        std::erase_if(scalars_,[&](const auto& q){
+            if(p->workspace!=q.context.workspace||p->epoch!=q.context.device||
+               p->roster!=q.context.roster||time-q.started>2400.){
+                done.push_back({q.request,false});return true;
+            }
+            if(q.accepted&&view_->revision>q.baseline&&v&&v->live&&v->revision>=q.minimum&&
+               v->context.workspace==q.context.workspace&&v->context.device==q.context.device&&
+               v->context.roster==q.context.roster&&matches(*p,q)){
+                done.push_back({q.request,true});return true;
+            }
+            return false;
+        });
+        for(const auto& q:done)emit(q.request,q.accepted,p);
+    }
     static double now(){return double(juce::Time::getMillisecondCounterHiRes());}
     static std::optional<std::uint64_t> decimal(const juce::var& v){return armix::native_mixer::decimalId(v);}
     static juce::String idText(std::uint64_t n){return armix::native_mixer::decimalText(n);}
@@ -310,7 +352,8 @@ private:
         }else o.setProperty("errorCode","Remote control unavailable or not accepted");
         if(ack_)ack_(a);
     }
-    NativeRemoteHelper& helper_;AckSink ack_;
-    std::shared_ptr<const HelperAuxView> view_;std::optional<Pending> pending_;std::optional<EditorPending> editor_;
+    Helper& helper_;AckSink ack_;
+    std::shared_ptr<const HelperAuxView> view_;std::vector<Pending> scalars_;std::optional<Pending> pending_;std::optional<EditorPending> editor_;
 };
+using NativeRemoteSurfaceBridge=NativeRemoteSurfaceBridgeT<NativeRemoteHelper>;
 } // namespace armix::remote

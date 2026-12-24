@@ -518,11 +518,13 @@ private:
                 const auto* f=observeFence(*p,{k,ChannelId{c.id},0});return f&&!f->localEditing;
             }
             if(op=="DELETE_CHANNEL"||op=="REMOVE_BUS"||op=="SET_PROCESSING_FORMAT"||op=="SET_INPUT_GAIN"||op=="SET_INPUT_POLARITY"){
-                return rosterEnabled_&&!roster_.busy()&&(!viewRosterOwns_||(!viewRosterOwns_(0)&&!viewRosterOwns_(c.id)));
+                return rosterEnabled_&&(!viewRosterOwns_||(!viewRosterOwns_(0)&&!viewRosterOwns_(c.id)));
             }
-            return !edits_.busy()&&(!viewDetailOwns_||!viewDetailOwns_(c.id));
+            // A transient remote transaction does not change the visible permission.
+            // The authoritative gateway still enforces actual structural ownership.
+            return !viewDetailOwns_||!viewDetailOwns_(c.id);
         };
-        const bool roster=rosterEnabled_&&!roster_.busy()&&(!viewRosterOwns_||!viewRosterOwns_(0));
+        const bool roster=rosterEnabled_&&(!viewRosterOwns_||!viewRosterOwns_(0));
         auto out=nativeView_.request(*q,*p,raw,generation_,workspace_,tick,[this](auto id){return inScope(id);},
             permitted,roster,true,viewCatalog_?viewCatalog_():juce::var{});
         reply(out?std::string_view(*out):std::string_view("NVIEW_UNAVAILABLE"));

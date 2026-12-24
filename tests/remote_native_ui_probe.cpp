@@ -36,7 +36,22 @@ int main(int argc,char** argv){
     mixer.setSize(1078,890);
     auto& art=mixer.nativeSurface().artwork();
     const auto liveSnapshot=juce::JSON::parse(R"({"schemaVersion":6,"workspaceGeneration":"0","device":{"epoch":"2"},"mixerSession":{"authority":"CHANNEL_ID","deviceEpoch":"2","routeRevision":"3","rosterRevision":"4","main":{"db":0,"mute":false}},"legacyM4":{"routingRevision":"8"},"channelAppearance":{"schema":"arsonmix.native.channel-appearance.v1","revision":"0","readOnly":false,"entries":[]},"graph":{"revision":"3","rosterRevision":"4","mainChannelId":"5","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["CREATE_CHANNEL","CREATE_GROUP","DELETE_CHANNEL","REMOVE_BUS","SET_INPUT_GAIN","SET_INPUT_POLARITY","SET_PROCESSING_FORMAT","SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"]},"channels":[{"id":"1","name":"MIC","role":"INPUT","processingFormat":"MONO","primaryOutId":"5","fxRackBypassed":false,"controls":{"faderDb":-10,"pan":0,"mute":false,"solo":false,"inputGainDb":0,"polarityInverted":false},"inserts":[]},{"id":"5","name":"MAIN","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"inserts":[]}],"edges":[{"edgeId":"8","from":"1","to":"5","gainLinear":1,"primaryOutput":true,"enabled":true,"sendEnabled":true,"tap":"POST_FADER"}]}})");
-    NativeRemoteHelpCoordinator coordinator(mixer,art,[&]{return liveSnapshot;},[](const juce::var&){});
+    NativeRemoteHelpCoordinator* ownerCoordinator=nullptr;
+    int nativeHelperWrites=0;
+    NativeRemoteHelpCoordinator coordinator(mixer,art,[&]{return liveSnapshot;},[&](const juce::var& q){
+        require(q.getProperty("operation",{}).toString()=="SET_MUTE"&&
+            q.getProperty("targetChannelId",{}).toString()=="1","native full helper canonical channel intent");
+        auto rows=liveSnapshot.getProperty("graph",{}).getProperty("channels",{});
+        auto controls=rows[0].getProperty("controls",{});
+        const auto value=q.getProperty("payload",{}).getProperty("value",{});
+        require(value==juce::var(true),"actual MUTE intended state");
+        controls.getDynamicObject()->setProperty("mute",value);
+        juce::var ack(new juce::DynamicObject());
+        ack.getDynamicObject()->setProperty("requestId",q.getProperty("requestId",{}));
+        ack.getDynamicObject()->setProperty("status","ACCEPTED");
+        ++nativeHelperWrites;require(ownerCoordinator->ack(ack),"actual host receipt");
+    });
+    ownerCoordinator=&coordinator;
     mixer.setRemoteHelpWorkspace(&coordinator.workspace(),&coordinator.toolbar());
     mixer.onRemoteWorkspaceOpen=[&]{coordinator.open();};
     mixer.onRemoteWorkspaceClose=[&]{coordinator.close();};
@@ -199,6 +214,25 @@ int main(int argc,char** argv){
     full.setSize(1078,890);
     juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
     png(*full.getContentComponent(),out.getChildFile("arsonlink-native-full-1078.png"));
+    std::vector<HardwareKey*> fullMuteKeys;keys(full.nativeSurface(),fullMuteKeys);
+    auto actualMute=std::find_if(fullMuteKeys.begin(),fullMuteKeys.end(),[](auto* k){
+        for(auto* c=k->getParentComponent();c;c=c->getParentComponent())
+            if(auto* strip=dynamic_cast<NativeMixerStrip*>(c))
+                return strip->identity()==1&&k->isShowing()&&k->isEnabled()&&k->acceptedFace()==KeyFace::off;
+        return false;
+    });
+    require(actualMute!=fullMuteKeys.end(),"real native MUTE key available");
+    (*actualMute)->onClick();
+    for(int i=0;i<200&&(*actualMute)->acceptedFace()!=KeyFace::on;++i){
+        coordinator.service(false);coordinator.service(true);
+        armix::remote::HelperAck receipt;
+        while(incoming->takeAck(receipt))full.acceptScalarAck(receipt);
+        full.observe(incoming->nativeSnapshot());full.service();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    }
+    require(nativeHelperWrites==1&&(*actualMute)->acceptedFace()==KeyFace::on,
+        "native full mixer click reaches actual authenticated host exactly once and settles by accepted readback");
+
     full.closeButtonPressed();require(incoming->phase()==armix::remote::HelperPhase::active,
         "closing helper native window never revokes authorized host");
     full.present();
