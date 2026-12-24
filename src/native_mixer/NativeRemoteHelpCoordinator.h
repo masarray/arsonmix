@@ -4,7 +4,7 @@
 #include "../remote/NativeRemoteHelper.h"
 #include "NativeRemoteHelpPanel.h"
 #include "NativeRemoteInviteQr.h"
-#include "NativeRemoteMixerDeck.h"
+#include "NativeRemoteFullMixerWindow.h"
 #include "NativeRemoteMixerDetail.h"
 #include "NativeRemoteFxParameters.h"
 #include "NativeRemoteDevicePanel.h"
@@ -19,7 +19,7 @@ class NativeRemoteHelpCoordinator final {
     using LanPhase=armix::remote::LanPhase;
     using HelperPhase=armix::remote::HelperPhase;
     using Side=NativeRemoteHelpPresentation::Side;
-    using DeckWindow=NativeRemoteMixerDeck;
+    using DeckWindow=NativeRemoteFullMixerWindow;
     using DetailWindow=NativeAuxiliaryWindow<NativeRemoteMixerDetail>;
     using ParamWindow=NativeAuxiliaryWindow<NativeRemoteFxParameters>;
     using DeviceWindow=NativeAuxiliaryWindow<NativeRemoteDevicePanel>;
@@ -205,13 +205,13 @@ private:
         paramWindow_.reset();selectedParam_={};lastParamRevision_=0;
         detailWindow_.reset();selectedDetail_=lastDetailRevision_=0;ui_.showDeck(nullptr);deck_.reset();client_.reset();side_=side;++session_;revision_=1;
         phoneSession_=phone;
-        face_={Phase::inviting,Scope::none,0,1};peer_.clear();phrase_.clear();detail_.clear();
-        inviteReady_=mirrorReady_=mirrorLive_=false;supportId_.clear();supportPassword_.clear();phoneQr_={};ending_=Phase::ended;lastDeckRevision_=0;
+        face_={Phase::inviting,Scope::none,0,1};peer_.clear();remoteIdentity_.clear();phrase_.clear();detail_.clear();
+        inviteReady_=mirrorReady_=mirrorLive_=false;supportId_.clear();supportPassword_.clear();phoneQr_={};ending_=Phase::ended;
     }
     void transitionEnding(){
         face_.phase=Phase::ending;face_.scope=Scope::none;inviteReady_=mirrorReady_=false;
         supportId_.clear();supportPassword_.clear();phoneQr_={};ui_.showDeck(nullptr);
-        if(deck_&&client_)if(const auto v=client_->readback())publishDeck(*v);
+        if(deck_)deck_->setSessionActive(false);
         disableDetail();disableParam();disableAux();
         publish();
     }
@@ -260,6 +260,7 @@ private:
     void joinResolved(armix::remote::LanInvite invite){
         if(!canStart())return;
         prepare(Side::helper);
+        remoteIdentity_=juce::String(invite.sessionId());
         peer_="Pemilik mixer";face_.peerLabelRevision=1;
         detail_="Menyambungkan ke mixer teman.";
         client_=armix::remote::NativeRemoteHelper::start(std::move(invite),"Teman ArSonMix");
@@ -277,8 +278,9 @@ private:
                 }
                 return;
             case HelperPhase::active:{
-                const auto view=client_->readback();
-                const bool ready=(view&&!view->rows.empty())||client_->deviceAvailable()||client_->rosterAvailable();
+                client_->selectNativeSnapshot(true);
+                const auto view=client_->nativeSnapshot();
+                const bool ready=(view&&view->live)||client_->deviceAvailable()||client_->rosterAvailable();
                 const bool live=view&&view->live;
                 if(face_.phase!=Phase::active||mirrorReady_!=ready||mirrorLive_!=live){
                     face_.phase=Phase::active;face_.scope=Scope::limitedTest;mirrorReady_=ready;mirrorLive_=live;
@@ -287,11 +289,13 @@ private:
                 // ACK precedes later accepted readback; bounded drain, never
                 // redraw per network heartbeat or call a GUI from the worker.
                 armix::remote::HelperAck a;
-                for(unsigned i=0;i<32&&client_->takeAck(a);++i)if(deck_)deck_->ack(a.ticket,a.accepted,a.minReadbackRevision);
-                if(view&&deck_&&lastDeckRevision_!=view->revision)publishDeck(*view);
+                for(unsigned i=0;i<32&&client_->takeAck(a);++i)if(deck_)deck_->acceptScalarAck(a);
+                if(deck_){deck_->setSessionActive(true,client_->deviceAvailable(),client_->rosterAvailable());deck_->observe(view);}
                 armix::remote::HelperDetailAck detailAck;
-                for(unsigned i=0;i<16&&client_->takeDetailAck(detailAck);++i)
+                for(unsigned i=0;i<16&&client_->takeDetailAck(detailAck);++i){
+                    if(deck_)deck_->acceptDetailAck(detailAck);
                     if(detailWindow_)detailWindow_->panel.ack(detailAck.ticket,detailAck.accepted,detailAck.minReadbackRevision);
+                }
                 if(detailWindow_&&detailWindow_->ready()){
                     if(const auto d=client_->detail();d&&d->channel==selectedDetail_&&d->revision!=lastDetailRevision_)publishDetail(*d);
                 }
@@ -303,12 +307,15 @@ private:
                        v->revision!=lastParamRevision_)publishParam(*v);
                 }
                 armix::remote::HelperDetailAck auxAck;
-                for(unsigned i=0;i<16&&client_->takeRosterAck(auxAck);++i)
+                for(unsigned i=0;i<16&&client_->takeRosterAck(auxAck);++i){
+                    if(deck_)deck_->acceptRosterAck(auxAck);
                     if(rosterWindow_)rosterWindow_->panel.ack(auxAck.ticket,auxAck.accepted,auxAck.minReadbackRevision);
+                }
                 for(unsigned i=0;i<16&&client_->takeDeviceAck(auxAck);++i)
                     if(deviceWindow_)deviceWindow_->panel.ack(auxAck.ticket,auxAck.accepted,auxAck.minReadbackRevision);
                 if(rosterWindow_&&rosterWindow_->ready())if(auto v=client_->rosterView();v&&v->revision!=lastRosterRevision_)publishRoster(*v);
                 if(deviceWindow_&&deviceWindow_->ready())if(auto v=client_->deviceView();v&&v->revision!=lastDeviceRevision_)publishDevice(*v);
+                if(deck_)deck_->service();
                 return;
             }
             case HelperPhase::ended:
@@ -316,28 +323,28 @@ private:
                 face_.phase=client_->phase()==HelperPhase::ended?Phase::ended:Phase::failed;
                 face_.scope=Scope::none;mirrorReady_=false;
                 detail_=client_->incompatible()?"Gunakan versi ArSonMix yang sama di kedua perangkat.":"Koneksi berakhir. Minta undangan baru untuk menyambung lagi.";
-                if(deck_&&client_)if(const auto v=client_->readback())publishDeck(*v);
-                disableDetail();disableParam();publish();return;
+                if(deck_)deck_->setSessionActive(false);
+                disableDetail();disableParam();disableAux();publish();return;
         }
     }
     void openDeck(){
         if(!client_||face_.phase!=Phase::active)return;
         if(!deck_){
-            deck_=std::make_unique<DeckWindow>(art_);
-            deck_->onControl=[this](std::uint64_t id,armix::remote::Operation op,std::variant<double,bool> value){
-                return client_&&face_.phase==Phase::active?client_->submit(id,op,value):0;
+            deck_=std::make_unique<DeckWindow>(client_,remoteIdentity_.isNotEmpty()?remoteIdentity_:peer_);
+            deck_->onStop()=[this]{if(side_==Side::helper&&face_.phase==Phase::active)stop();};
+            deck_->onOpenDevice()=[this]{openDevice();};
+            deck_->onOpenRoster()=[this]{openRoster();};
+            deck_->onOpenFx()=[this](auto channel,auto instance,auto catalog){
+                openParam(channel,instance,catalog);
+                return paramWindow_&&paramWindow_->ready()&&selectedParam_.valid();
             };
-            deck_->onStop=[this]{if(side_==Side::helper&&face_.phase==Phase::active)stop();};
-            deck_->onSelectChannel=[this](std::uint64_t id){openDetail(id);};
-            deck_->onOpenDevice=[this]{openDevice();};deck_->onOpenRoster=[this]{openRoster();};
         }
-        deck_->setSessionActive(true);deck_->setSessionActions(client_->deviceAvailable(),client_->rosterAvailable());
-        if(const auto v=client_->readback())publishDeck(*v);
-        ui_.showDeck(deck_.get());
+        deck_->setSessionActive(true,client_->deviceAvailable(),client_->rosterAvailable());
+        deck_->observe(client_->nativeSnapshot());deck_->present();
     }
     void openDetail(std::uint64_t channel){
         if(!client_||side_!=Side::helper||face_.phase!=Phase::active||!channel)return;
-        auto* parent=mixer_.getTopLevelComponent();if(!parent||!parent->getPeer())return;
+        auto* parent=deck_&&deck_->isShowing()?static_cast<juce::Component*>(deck_.get()):mixer_.getTopLevelComponent();if(!parent||!parent->getPeer())return;
         if(!detailWindow_){
             detailWindow_=std::make_unique<DetailWindow>(*parent,"ArSonLink FX & Routing",448,548,art_);
             detailWindow_->panel.onControl=[this](const RemoteMixerDetailCommand& command){
@@ -382,10 +389,10 @@ private:
         detailWindow_->panel.observe(std::move(d));lastDetailRevision_=view.revision;
     }
     void openParam(std::uint64_t channel,const juce::String& instance,const juce::String& catalog){
-        if(!client_||side_!=Side::helper||face_.phase!=Phase::active||channel!=selectedDetail_)return;
+        if(!client_||side_!=Side::helper||face_.phase!=Phase::active||!channel)return;
         armix::remote::ParamSelection selected;selected.channel=channel;
         if(!selected.instance.assign(instance.toStdString())||!selected.catalog.assign(catalog.toStdString())||!selected.valid())return;
-        auto* parent=mixer_.getTopLevelComponent();if(!parent||!parent->getPeer())return;
+        auto* parent=deck_&&deck_->isShowing()?static_cast<juce::Component*>(deck_.get()):mixer_.getTopLevelComponent();if(!parent||!parent->getPeer())return;
         if(!paramWindow_){
             paramWindow_=std::make_unique<ParamWindow>(*parent,"ArSonLink FX Parameters",448,548,art_);
             paramWindow_->panel.onControl=[this](std::uint64_t id,const juce::String& instance,const juce::String& catalog,
@@ -424,7 +431,7 @@ private:
     }
     void openDevice(){
         if(!client_||!client_->deviceAvailable()||face_.phase!=Phase::active)return;
-        auto* parent=mixer_.getTopLevelComponent();if(!parent||!parent->getPeer())return;
+        auto* parent=deck_&&deck_->isShowing()?static_cast<juce::Component*>(deck_.get()):mixer_.getTopLevelComponent();if(!parent||!parent->getPeer())return;
         if(!deviceWindow_){
             deviceWindow_=std::make_unique<DeviceWindow>(*parent,"ArSonLink Audio I/O",470,356,art_);
             deviceWindow_->panel.onApply=[this](auto b,auto in,auto out){
@@ -465,7 +472,7 @@ private:
     }
     void openRoster(){
         if(!client_||!client_->rosterAvailable()||face_.phase!=Phase::active)return;
-        auto* parent=mixer_.getTopLevelComponent();if(!parent||!parent->getPeer())return;
+        auto* parent=deck_&&deck_->isShowing()?static_cast<juce::Component*>(deck_.get()):mixer_.getTopLevelComponent();if(!parent||!parent->getPeer())return;
         if(!rosterWindow_){
             rosterWindow_=std::make_unique<RosterWindow>(*parent,"ArSonLink Channels",580,480,art_);
             rosterWindow_->panel.onControl=[this](const RemoteRosterCommand& cmd){
@@ -511,28 +518,11 @@ private:
         if(rosterWindow_){RemoteRosterView d;d.session=session_;d.revision=lastRosterRevision_+1;rosterWindow_->panel.observe(std::move(d));}
     }
     void disableDetail(){
-        if(deck_){deck_->setSessionActive(false);deck_->setSessionActions(false,false);}
+        if(deck_)deck_->setSessionActive(false);
         if(detailWindow_&&selectedDetail_){
             RemoteMixerDetail d;d.session=session_;d.channel=selectedDetail_;d.revision=lastDetailRevision_+1;d.live=false;
             detailWindow_->panel.observe(std::move(d));
         }
-    }
-    void publishDeck(const armix::remote::HelperReadback& view){
-        if(!deck_)return;
-        deck_->setSessionActive(face_.phase==Phase::active);
-        deck_->setSessionActions(face_.phase==Phase::active&&client_&&client_->deviceAvailable(),face_.phase==Phase::active&&client_&&client_->rosterAvailable());
-        RemoteMixerSnapshot s;s.session=session_;
-        s.revision=face_.phase==Phase::active?view.revision:std::max(view.revision,lastDeckRevision_)+1;
-        s.live=view.live&&face_.phase==Phase::active;
-        s.rows.reserve(view.rows.size());
-        for(const auto& in:view.rows){
-            RemoteMixerRow row;row.channel=in.channel;row.name=in.name;row.role=in.role;
-            row.faderDb=in.faderDb;row.pan=in.pan;row.mute=in.mute;row.solo=in.solo;row.known=in.known;
-            row.stereo=in.stereo;row.peakL=in.peakL;row.peakR=in.peakR;row.clip=in.clip;
-            row.canFader=in.permitted[0];row.canPan=in.permitted[1];row.canMute=in.permitted[2];row.canSolo=in.permitted[3];
-            s.rows.push_back(std::move(row));
-        }
-        deck_->observe(std::move(s));lastDeckRevision_=view.revision;
     }
     RemoteHelpViewData data()const{
         RemoteHelpViewData d;d.peerLabel=peer_;d.verificationPhrase=phrase_;d.detail=detail_;
@@ -561,10 +551,10 @@ private:
     std::unique_ptr<ParamWindow> paramWindow_;armix::remote::ParamSelection selectedParam_{};std::uint64_t lastParamRevision_=0;
     std::unique_ptr<DetailWindow> detailWindow_;std::uint64_t selectedDetail_=0,lastDetailRevision_=0;
     armix::remote::HelpFace face_{};
-    std::uint64_t session_=0,revision_=0,lastDeckRevision_=0;
+    std::uint64_t session_=0,revision_=0;
     Side side_=Side::owner;
     Phase ending_=Phase::ended;
-    juce::String peer_,phrase_,detail_,supportId_,supportPassword_;
+    juce::String peer_,phrase_,detail_,supportId_,supportPassword_,remoteIdentity_;
     juce::Image phoneQr_;
     bool phoneAvailable_=false,phoneSession_=false;
     PendingAction pendingAction_=PendingAction::none;

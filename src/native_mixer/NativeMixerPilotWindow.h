@@ -132,6 +132,7 @@ public:
     }
     void closeRouting(){closeNavigator();hideRoutingWindows();}
     void setMixerRibbonVisible(bool enabled){bank.setMixerRibbonVisible(enabled);}
+    void setRemoteSessionMode(bool enabled){bank.setRemoteSessionMode(enabled);}
     void setOpenAudioIo(std::function<void()> fn){bank.onOpenAudioIo=std::move(fn);}
     void toggleFxManager(){bank.toggleFxManager();}
     void setWorkflowGlobalFxFace(juce::Button& face){bank.setWorkflowGlobalFxFace(face);}

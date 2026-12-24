@@ -68,13 +68,22 @@ public:
     }
     const juce::Image& panCap() const noexcept {return pan;}
     const juce::Image& gainKnob() const noexcept {return gain;}
+    // Per-view material identity. Local artwork remains the exact approved
+    // dark hardware; a remote control surface owns a different cache.
+    void setRemoteSilver(bool enabled) noexcept { remoteSilver_=enabled; }
+    bool remoteSilver()const noexcept{return remoteSilver_;}
+    void drawRemoteBody(juce::Graphics& g,juce::Rectangle<int> b)const{
+        if(b.isEmpty())return;
+        paintRackMaterial(g,b,0xffc2c9cb,0xe0d6dcde,0xe0a2abae,juce::Colour(0xe0c2c9cb));
+    }
     // Shipped WebView --armix-chassis: one unbroken grain/tint on each
     // strip. Individual controls seat into the plate; they do not repaint
     // the entire plate with a new dark gradient on every row.
     void drawConsoleChassis(juce::Graphics& g,juce::Rectangle<int> b)const{
         if(b.isEmpty())return;
-        paintRackMaterial(g,b,0xff303336,0xc735383b,0xd9282b2e,juce::Colour(0xcf2e3134));
-        g.setColour(juce::Colour(0xff1d2023));
+        if(remoteSilver_)drawRemoteBody(g,b);
+        else paintRackMaterial(g,b,0xff303336,0xc735383b,0xd9282b2e,juce::Colour(0xcf2e3134));
+        g.setColour(juce::Colour(remoteSilver_?0xff65727a:0xff1d2023));
         g.drawVerticalLine(b.getRight()-1,float(b.getY()),float(b.getBottom()));
     }
     // Same original tile, base and translucent tint stops as approved satin fader deck.
@@ -97,7 +106,7 @@ public:
     // Painted into the cached deck; no blur or repaint work on meter ticks.
     void drawFaderDeck(juce::Graphics& g,juce::Rectangle<int> b)const{
         if(b.isEmpty())return;
-        drawFaderMetal(g,b);
+        if(remoteSilver_)drawRemoteBody(g,b);else drawFaderMetal(g,b);
         g.setColour(juce::Colour(0xff101214));
         g.fillRect(b.removeFromTop(1));
         if(b.isEmpty())return;
@@ -400,6 +409,7 @@ private:
         if(!drawable) throw std::runtime_error("Invalid source rail SVG");
         return drawable;
     }
+    bool remoteSilver_=false;
     const juce::Image keys,pfl,silver,rose,pan,gain,grain,rackHeader,rackWell,rackRowOn,rackRowOff,rackAdd;
     std::array<juce::Image,12> keyCells;
     std::array<juce::Image,2> pflCells;

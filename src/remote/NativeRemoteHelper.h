@@ -65,6 +65,8 @@ public:
     std::shared_ptr<const HelperReadback> readback()const noexcept{return state_.load(std::memory_order_acquire);}
     bool takeAck(HelperAck& a)noexcept{return acks_.tryPop(a);}
     bool takeDetailAck(HelperDetailAck& a)noexcept{return detailAcks_.tryPop(a);}
+    void selectNativeSnapshot(bool selected)noexcept{nativeSelected_.store(selected,std::memory_order_release);}
+    std::shared_ptr<const HelperAuxView> nativeSnapshot()const noexcept{return nativeView_.load(std::memory_order_acquire);}
     void selectDetail(std::uint64_t channel)noexcept{selectedDetail_.store(channel,std::memory_order_release);}
     std::shared_ptr<const HelperDetailReadback> detail()const noexcept{return detail_.load(std::memory_order_acquire);}
     // Single CONTROL producer. Host values/fences come exclusively from last
@@ -415,6 +417,44 @@ private:
         if(!deviceAcks_.tryPush({seq,accepted,deviceSerial_+1}))return false;
         activeDevice_.reset();finishDevice_=true;force=true;return true;
     }
+    static bool nativeNumber(std::string_view text,std::uint64_t& out){
+        if(text.empty()||text.size()>20)return false;
+        const auto result=std::from_chars(text.data(),text.data()+text.size(),out);
+        return result.ec==std::errc{}&&result.ptr==text.data()+text.size();
+    }
+    void clearNativeDraft(){nativeBytes_.clear();nativeSerial_=nativePage_=nativeCount_=0;}
+    void unavailableNative(){
+        clearNativeDraft();const auto prior=nativeSnapshot();
+        if(prior&&prior->live){auto next=std::make_shared<HelperAuxView>();next->revision=++nativeViewSerial_;nativeView_.store(next,std::memory_order_release);}
+    }
+    // One bounded chunk per worker iteration; no network I/O on CONTROL.
+    bool refreshNativePart(LanClient& c){
+        LanFrame a;auto request="NVIEW\t"+std::to_string(nativeSerial_)+"\t"+std::to_string(nativePage_);
+        if(!exchange(c,request,a))return false;
+        const auto raw=a.view();const auto split=raw.find('\n');
+        if(raw=="NVIEW_UNAVAILABLE"||!raw.starts_with("NVIEW\t")||split==std::string_view::npos){unavailableNative();return true;}
+        auto header=raw.substr(6,split-6);std::array<std::uint64_t,3> n{};
+        for(std::size_t i=0;i<n.size();++i){const auto t=header.find('\t');if((i==2)!=(t==std::string_view::npos)||
+            !nativeNumber(header.substr(0,t),n[i])){unavailableNative();return true;}
+            if(t!=std::string_view::npos)header.remove_prefix(t+1);}
+        const auto payload=raw.substr(split+1);
+        constexpr std::size_t maxBytes=2*1024*1024, maxChunk=12000;
+        if(!n[0]||n[1]!=nativePage_||n[2]==0||n[2]>176||n[1]>=n[2]||
+           payload.empty()||payload.size()>maxChunk||nativeBytes_.size()>maxBytes-payload.size()||
+           (nativeSerial_&&(nativeSerial_!=n[0]||nativeCount_!=n[2]))){
+            unavailableNative();return true;
+        }
+        if(!nativeSerial_){nativeSerial_=n[0];nativeCount_=n[2];}
+        nativeBytes_.append(payload);++nativePage_;
+        if(nativePage_!=nativeCount_)return true;
+        juce::var data;
+        const auto result=juce::JSON::parse(juce::String::fromUTF8(nativeBytes_.data(),int(nativeBytes_.size())),data);
+        clearNativeDraft();
+        if(result.failed()||!data.isObject()||!data.getProperty("remoteViewScope",{}).isObject()||
+           !armix::native_mixer::MixerProjection::read(data)){unavailableNative();return true;}
+        auto next=std::make_shared<HelperAuxView>();next->data=std::move(data);next->live=true;next->revision=++nativeViewSerial_;
+        nativeView_.store(next,std::memory_order_release);return true;
+    }
     void run(LanInvite invite,std::string name)noexcept{
         using namespace std::chrono_literals;
         bool ok=false;
@@ -431,6 +471,7 @@ private:
                     }
                     phase_.store(HelperPhase::active,std::memory_order_release);
                     ok=true;auto refreshAt=Clock::now(),detailAt=refreshAt,resultAt=refreshAt,paramAt=refreshAt,paramResultAt=refreshAt,rosterAt=refreshAt,rosterResultAt=refreshAt,deviceAt=refreshAt,deviceResultAt=refreshAt;
+                    auto nativeAt=refreshAt;
                     bool forceReceipt=false,forceDetail=false,forceParam=false,forceRoster=false,forceDevice=false;bool priorRoster=false,priorDevice=false;std::shared_ptr<const ParamSelection> priorParam;std::uint64_t priorSelection=0;
                     while(!stop_.load(std::memory_order_acquire)){
                         const auto selection=selectedDetail_.load(std::memory_order_acquire);
@@ -517,12 +558,17 @@ private:
                             const auto view=readback();
                             refreshAt=Clock::now()+(selection?250ms:view&&view->rows.size()<=16?150ms:350ms);
                         }
+                        if(!nativeSelected_.load(std::memory_order_acquire)){unavailableNative();}
+                        else if(!pendingCount_.load(std::memory_order_acquire)&&(nativeSerial_||Clock::now()>=nativeAt)){
+                            if(!refreshNativePart(c)){ok=false;break;}
+                            if(!nativeSerial_)nativeAt=Clock::now()+150ms;
+                        }
                         std::this_thread::sleep_for(5ms);
                     }
                 }
             }
         }catch(...){}
-        try{unavailable();}catch(...){}
+        try{unavailable();unavailableNative();}catch(...){}
         phase_.store(ok||stop_.load()?HelperPhase::ended:HelperPhase::failed,std::memory_order_release);
         done_.store(true,std::memory_order_release);
     }
@@ -549,6 +595,9 @@ private:
     std::atomic<std::shared_ptr<const HelperAuxView>> deviceView_;
     armix::rt::SpscQueue<HelperDetailAck,32> deviceAcks_;
     std::optional<std::uint64_t> activeDevice_;bool finishDevice_=false;std::uint64_t deviceSerial_=0;
+    std::atomic<bool> nativeSelected_{false};
+    std::atomic<std::shared_ptr<const HelperAuxView>> nativeView_;
+    std::string nativeBytes_;std::uint64_t nativeSerial_=0,nativePage_=0,nativeCount_=0,nativeViewSerial_=0;
     std::uint64_t serial_=0,viewSerial_=0; // respective single owners
 };
 } // namespace armix::remote

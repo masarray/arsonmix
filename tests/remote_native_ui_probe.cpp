@@ -2,6 +2,7 @@
 #include "NativeMixerPilotWindow.h"
 #include "NativeRemoteHelpCoordinator.h"
 #include "NativeRemoteInviteQr.h"
+#include "NativeRemoteMixerDeck.h"
 #include "../src/EmbeddedInterLookAndFeel.h"
 #include <iostream>
 #include <cstdlib>
@@ -180,10 +181,33 @@ int main(int argc,char** argv){
         coordinator.service(false);coordinator.service(true);juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
     }
     require(bool(incoming->readback()),"approved owner supplies canonical readback");
+    // Exercise the new actual native mixer surface over the already authenticated
+    // helper, including independent artwork and a retained read-only disconnect.
+    incoming->selectNativeSnapshot(true);
+    for(int i=0;i<200&&(!incoming->nativeSnapshot()||!incoming->nativeSnapshot()->live);++i){
+        coordinator.service(false);coordinator.service(true);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    }
+    auto remoteView=incoming->nativeSnapshot();
+    require(remoteView&&remoteView->live,"actual authenticated canonical NVIEW");
+    NativeRemoteFullMixerWindow full(incoming,"TEST-HOST");
+    full.setSessionActive(true);full.observe(remoteView);full.present();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
+    require(full.nativeSurface().visibleStrips()>0&&full.nativeSurface().artwork().remoteSilver()&&!art.remoteSilver(),
+            "full real native bank and isolated silver artwork");
+    png(*full.getContentComponent(),out.getChildFile("arsonlink-native-full-1280.png"));
+    full.setSize(1078,890);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
+    png(*full.getContentComponent(),out.getChildFile("arsonlink-native-full-1078.png"));
+    full.closeButtonPressed();require(incoming->phase()==armix::remote::HelperPhase::active,
+        "closing helper native window never revokes authorized host");
+    full.present();
+
     auto* ownerStop=buttonId("arsonlink.stop");require(ownerStop&&ownerStop->isShowing()&&ownerStop->isEnabled(),"active owner Stop");
     ownerStop->onClick();
     for(int i=0;i<150&&!incoming->done();++i){coordinator.service(false);coordinator.service(true);juce::MessageManager::getInstance()->runDispatchLoopUntil(20);}
     require(incoming->done(),"actual owner Stop revokes incoming helper");
+    full.setSessionActive(false);require(!full.nativeSurface().isEnabled(),"disconnect disables actual native mixer control");full.closeButtonPressed();
     for(int i=0;i<30;++i){coordinator.service(false);juce::MessageManager::getInstance()->runDispatchLoopUntil(20);}
     auto* helpModeButton=buttonId("arsonlink.mode.help");require(helpModeButton,"help workspace action");helpModeButton->onClick();
     for(int i=0;i<150&&(!copy->isEnabled()||ownPassword->getText().isEmpty());++i){

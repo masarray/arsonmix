@@ -691,7 +691,7 @@ public:
             textField(g,route.removeFromTop(26),"OUT",outName);
             textField(g,route.removeFromTop(26),channel.role=="MAIN"?"MON":"EXT",
                       channel.role=="MAIN"?monitorName:extName);
-        }else g.drawText("I/O",route,juce::Justification::centredLeft);
+        }else {if(art.remoteSilver())g.setColour(juce::Colour(0xff24343c));g.drawText("I/O",route,juce::Justification::centredLeft);}
         auto fx=row(Row::effects).reduced(4,3);
         auto fxHeader=fx.removeFromTop(fold.effects?27:20);
         art.drawRackPlate(g,fxHeader);
@@ -782,9 +782,9 @@ public:
         }
         static const auto panLabel=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.5f);
         static const auto panValue=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.5f);
-        g.setFont(panLabel);g.setColour(juce::Colour(0xffc7d4d9));
+        g.setFont(panLabel);g.setColour(juce::Colour(art.remoteSilver()?0xff24343c:0xffc7d4d9));
         g.drawText("PAN",pan.removeFromLeft(29),juce::Justification::centred);
-        g.setFont(panValue);g.setColour(juce::Colour(0xffa6cfda));
+        g.setFont(panValue);g.setColour(juce::Colour(art.remoteSilver()?0xff24343c:0xffa6cfda));
         const auto percent=juce::roundToInt(value*100.f);
         g.drawFittedText(percent==0?juce::String("CEN"):(percent<0?"L ":"R ")+juce::String(std::abs(percent)),
             pan.removeFromRight(30).withTrimmedRight(4),juce::Justification::centredRight,1,.8f);
@@ -1618,6 +1618,14 @@ public:
         return {};
     }
     const HardwareArtwork& routingArtwork()const noexcept{return art;}
+    // Set before binding the first remote snapshot; no global theme change
+    // and no mutation of local mixer controls or engine.
+    void setRemoteSessionMode(bool enabled){
+        remoteSessionMode=enabled;art.setRemoteSilver(enabled);
+        midiRibbon.setEnabled(!enabled);padRibbon.setEnabled(!enabled);
+        if(enabled){midiRibbon.setTooltip("Local MIDI only");padRibbon.setTooltip("Local SoundPad only");}
+        syncGlobalFx();repaint();
+    }
     bool routingReady()const{return projection.admitted&&routingIdle();}
     bool wireReady()const{
         return (projection.admitted||(projection.logicalOnly&&projection.logicalToken.isNotEmpty()))&&routingIdle();
@@ -2173,7 +2181,7 @@ public:
         motion.retarget(targetLayout(),now(),false);stopTimer();rebind();
     }
     void paint(juce::Graphics& g)override{
-        g.fillAll(juce::Colour(0xff171e22));
+        if(remoteSessionMode)art.drawRemoteBody(g,getLocalBounds());else g.fillAll(juce::Colour(0xff171e22));
         auto bar=getLocalBounds().removeFromTop(commandHeight);
         const bool ownsRibbon=ribbonViewport.getParentComponent()==this;
         if(ownsRibbon)armix::ribbon_glass::drawDesktopRibbon(g,bar);
@@ -2198,9 +2206,9 @@ public:
         if(strips.empty()){
             auto message=workspaceMessageBounds();
             auto title=message.removeFromTop(28);
-            g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(16.f,juce::Font::bold));
+            g.setColour(juce::Colour(remoteSessionMode?0xff22343d:0xffc5d5df));g.setFont(juce::FontOptions(16.f,juce::Font::bold));
             g.drawFittedText("Waiting for mixer workspace",title,juce::Justification::centredLeft,1);
-            g.setFont(juce::FontOptions(12.f));g.setColour(juce::Colour(0xffa5b9c3));
+            g.setFont(juce::FontOptions(12.f));g.setColour(juce::Colour(remoteSessionMode?0xff334851:0xffa5b9c3));
             if(onOpenAudioIo){
                 g.drawFittedText("Open Audio I/O to check the device.",message.removeFromTop(25),juce::Justification::centredLeft,1);
                 g.drawFittedText("To restore a saved mixer, use Open mixer in the menu.",message.removeFromTop(25),juce::Justification::centredLeft,2);
@@ -2293,6 +2301,7 @@ private:
     juce::Rectangle<int> workspaceMessageBounds()const{
         return getLocalBounds().withTrimmedTop(commandHeight+44).withTrimmedLeft(28).reduced(20,0);
     }
+    bool remoteSessionMode=false;
     HardwareArtwork art;MixerProjection projection;juce::var physicalSnapshot;PhysicalPatchIntent physical;PhysicalBusIntent busPatch;GlobalFxIntent globalFxIntent;LogicalIoIntent logicalIo;MixerIntentGate gate,rackGate,pflGate;FxRackFileIntent fileGate;FxEditorIntent editor;bool copiedFxReady=false;
     juce::Component::SafePointer<juce::CallOutBox> fxPicker;
     std::unique_ptr<NativeAuxiliaryWindow<NativeFxManager>> fxManager;
@@ -2495,7 +2504,7 @@ private:
         if(request.isObject()){syncGlobalFx();auto callback=onIntent;callback(request);}
     }
     void syncGlobalFx(){
-        const bool enabled=bool(onIntent)&&GlobalFxIntent::supports(projection)&&!globalFxIntent.pending;
+        const bool enabled=!remoteSessionMode&&bool(onIntent)&&GlobalFxIntent::supports(projection)&&!globalFxIntent.pending;
         const auto sync=[&](juce::Button& face){
             face.setEnabled(enabled);
             if(!globalFxIntent.pending)

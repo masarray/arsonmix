@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "NativeMixerPilotWindow.h"
+#include "../remote/NativeRemoteSurfaceBridge.h"
+
+namespace armix::native_mixer {
+// A second *view* of the host mixer, never a second local audio engine.
+// It owns the exact native bank/surface, independent artwork and bridge.
+// All network/engine authority still belongs to the original authenticated host.
+class NativeRemoteFullMixerWindow final:public juce::DocumentWindow {
+    using View=armix::remote::HelperAuxView;
+    using Helper=armix::remote::NativeRemoteHelper;
+    using Bridge=armix::remote::NativeRemoteSurfaceBridge;
+    class Content final:public juce::Component{
+    public:
+        Content(std::shared_ptr<Helper> helper,juce::String id):
+            client(std::move(helper)),identity(std::move(id)),
+            surface([this](juce::var request){if(bridge)bridge->dispatch(request);}) {
+            setOpaque(true);
+            surface.setRemoteSessionMode(true);
+            surface.setHostStatus("Remote mixer - menunggu data host");
+            bridge=std::make_unique<Bridge>(*client,[this](const juce::var& ack){surface.ack(ack);});
+            bridge->onOpenFx=[this](auto ch,auto instance,auto catalog){
+                return onOpenFx&&onOpenFx(ch,std::move(instance),std::move(catalog));
+            };
+            surface.setFxCatalogReader([this](bool){
+                return latest&&latest->live?latest->data.getProperty("remoteFxCatalog",{}):juce::var{};
+            });
+            surface.setOpenAudioIo([this]{if(active&&onDevice)onDevice();});
+            for(auto* button:{&io,&routes,&channels,&end}){
+                addAndMakeVisible(*button);button->setLookAndFeel(&look);panelRibbonGlass(*button);
+                button->getProperties().set("armixGlassPill",true);
+                button->getProperties().set("armixDesktopV6",true);
+            }
+            panelDanger(end);
+            io.setComponentID("arsonlink.full.io");routes.setComponentID("arsonlink.full.routing");
+            channels.setComponentID("arsonlink.full.channels");end.setComponentID("arsonlink.full.end");
+            io.onClick=[this]{if(active&&onDevice)onDevice();};
+            routes.onClick=[this]{if(active)surface.openRouting();};
+            channels.onClick=[this]{if(active&&onRoster)onRoster();};
+            end.onClick=[this]{if(active&&onStop)onStop();};
+            addAndMakeVisible(surface);setSize(1280,990);
+        }
+        ~Content()override{if(bridge)bridge->reset();for(auto* b:{&io,&routes,&channels,&end})b->setLookAndFeel(nullptr);}
+        std::function<void()> onDevice,onRoster,onStop;
+        std::function<bool(std::uint64_t,juce::String,juce::String)> onOpenFx;
+        NativeMixerSurface& mixer()noexcept{return surface;}
+        void setActive(bool value,bool canDevice=false,bool canRoster=false){
+            if(active&&!value){
+                // Last accepted visual state is read only; no stale metering
+                // or authorization survives a disconnect.
+                bridge->reset();surface.closeRouting();surface.setHostStatus("Koneksi remote berakhir");
+                if(latest&&latest->data.isObject()){
+                    auto frozen=juce::JSON::parse(juce::JSON::toString(latest->data,true));
+                    if(auto* root=frozen.getDynamicObject()){
+                        root->setProperty("telemetry",juce::var(new juce::DynamicObject()));
+                        auto graph=frozen.getProperty("graph",{}),caps=graph.getProperty("capabilities",{});
+                        if(auto* c=caps.getDynamicObject()){
+                            c->setProperty("callbackOwnsChannelIds",false);c->setProperty("supportedOps",juce::var(juce::Array<juce::var>{}));
+                        }
+                        root->setProperty("remoteViewScope",juce::var(new juce::DynamicObject()));
+                    }
+                    if(isShowing())surface.snapshot(frozen);
+                }
+            }
+            const bool changed=active!=value;active=value;surface.setEnabled(active);
+            io.setEnabled(active&&canDevice);channels.setEnabled(active&&canRoster);
+            routes.setEnabled(active);end.setEnabled(active);
+            if(changed)repaint(getLocalBounds().withHeight(headerHeight));
+        }
+        void observe(std::shared_ptr<const View> view){
+            if(!active||!view||!view->live)return;
+            if(latest&&view->revision==latest->revision){bridge->pump();return;}
+            latest=std::move(view);
+            bridge->observeNativeSnapshot(latest);
+            if(isShowing()){surface.snapshot(latest->data);surface.setHostStatus("Remote mixer - terhubung");}
+        }
+        void visibleRefresh(){if(active&&latest&&latest->live)surface.snapshot(latest->data);}
+        void scalarAck(const armix::remote::HelperAck& ack){bridge->acceptScalarAck(ack);}
+        void detailAck(const armix::remote::HelperDetailAck& ack){bridge->acceptDetailAck(ack);}
+        void rosterAck(const armix::remote::HelperDetailAck& ack){bridge->acceptRosterAck(ack);}
+        void service(){if(active)bridge->pump();}
+        void resized()override{
+            auto r=getLocalBounds();auto h=r.removeFromTop(headerHeight).reduced(10,7);
+            end.setBounds(h.removeFromRight(106));h.removeFromRight(7);
+            channels.setBounds(h.removeFromRight(100));h.removeFromRight(7);
+            routes.setBounds(h.removeFromRight(94));h.removeFromRight(7);
+            io.setBounds(h.removeFromRight(92));
+            surface.setBounds(r);
+        }
+        void paint(juce::Graphics& g)override{
+            surface.artwork().drawRemoteBody(g,getLocalBounds());
+            auto header=getLocalBounds().withHeight(headerHeight);
+            g.setColour(juce::Colour(0xff53636d));g.drawHorizontalLine(header.getBottom()-1,0,float(header.getRight()));
+            g.setColour(juce::Colour(0xff20313a));g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(16.f,true));
+            auto caption=header.reduced(13,0).withTrimmedRight(450);
+            auto status=caption.removeFromRight(std::min(91,caption.getWidth()/3));
+            g.drawFittedText("ArSonMix Remote  |  "+identity,caption,juce::Justification::centredLeft,1,.78f);
+            g.setColour(juce::Colour(active?0xff18604c:0xff9c3239));
+            g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f,true));
+            // Only actual connection state, no fabricated local audio status.
+            g.drawFittedText(active?"Terhubung":"Terputus",status,juce::Justification::centredRight,1,.8f);
+        }
+    private:
+        static constexpr int headerHeight=44;
+        std::shared_ptr<Helper> client;
+        juce::String identity;
+        NativeMixerSurface surface;
+        std::unique_ptr<Bridge> bridge;
+        NativePanelLook look;
+        juce::TextButton io{"Audio I/O"},routes{"Routing"},channels{"Channels"},end{"Akhiri"};
+        std::shared_ptr<const View> latest;
+        bool active=false;
+    };
+public:
+    NativeRemoteFullMixerWindow(std::shared_ptr<Helper> helper,const juce::String& identity):
+        juce::DocumentWindow("ArSonMix Remote - "+identity,juce::Colour(0xffc2c9cb),juce::DocumentWindow::allButtons,true),
+        content(std::move(helper),identity){
+        setUsingNativeTitleBar(true);setResizable(true,false);
+        setContentNonOwned(&content,false);setResizeLimits(760,620,3840,2160);
+        centreWithSize(1280,1032);
+    }
+    ~NativeRemoteFullMixerWindow()override{clearContentComponent();}
+    void closeButtonPressed()override{setVisible(false);} // hide, never revoke implicitly
+    void present(){if(!isVisible())setVisible(true);toFront(true);content.visibleRefresh();}
+    void setSessionActive(bool active,bool device=false,bool roster=false){content.setActive(active,device,roster);}
+    void observe(std::shared_ptr<const View> view){content.observe(std::move(view));}
+    void acceptScalarAck(const armix::remote::HelperAck& a){content.scalarAck(a);}
+    void acceptDetailAck(const armix::remote::HelperDetailAck& a){content.detailAck(a);}
+    void acceptRosterAck(const armix::remote::HelperDetailAck& a){content.rosterAck(a);}
+    void service(){content.service();}
+    NativeMixerSurface& nativeSurface(){return content.mixer();}
+    std::function<void()>& onStop(){return content.onStop;}
+    std::function<void()>& onOpenDevice(){return content.onDevice;}
+    std::function<void()>& onOpenRoster(){return content.onRoster;}
+    std::function<bool(std::uint64_t,juce::String,juce::String)>& onOpenFx(){return content.onOpenFx;}
+private:
+    Content content;
+};
+} // namespace armix::native_mixer

@@ -5,6 +5,7 @@
 #include "NativeRemoteParamGateway.h"
 #include "NativeRemoteRosterGateway.h"
 #include "NativeRemoteDeviceGateway.h"
+#include "NativeRemoteCanonicalView.h"
 #include "../../engine/remote/RemoteWireCodec.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <chrono>
@@ -43,7 +44,7 @@ public:
                          NativeRemoteDeviceGateway::Apply deviceApply={},NativeRemoteDeviceGateway::Cancel deviceCancel={},
                          NativeRemoteDeviceGateway::LocalOwns deviceOwns={}):
         snapshot_(std::move(snapshot)),dispatch_(std::move(dispatch)),localOwns_(std::move(owns)),
-        edits_(std::move(catalog),std::move(detailOwns)),params_(std::move(paramRead),std::move(paramWrite)),roster_(rosterOwns),device_(deviceInventory,std::move(deviceBuild),std::move(deviceApply),std::move(deviceCancel),std::move(deviceOwns)){
+        viewCatalog_(catalog),viewDetailOwns_(detailOwns),viewRosterOwns_(rosterOwns),edits_(std::move(catalog),std::move(detailOwns)),params_(std::move(paramRead),std::move(paramWrite)),roster_(rosterOwns),device_(deviceInventory,std::move(deviceBuild),std::move(deviceApply),std::move(deviceCancel),std::move(deviceOwns)){
         rosterEnabled_=bool(rosterOwns);deviceEnabled_=bool(deviceInventory);
         edits_.paramAvailable=[this](auto channel,const auto& instance,const auto& catalog){ParamSelection s;s.channel=channel;
             return s.instance.assign(instance.toStdString())&&s.catalog.assign(catalog.toStdString())&&params_.available(s);};
@@ -63,8 +64,8 @@ public:
         if(!candidate)return false;
         phone_=auth==LanAuth::phonePinned;
         session_=std::move(candidate);++generation_;
-        pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();scopeBootstrap_=false;granted_=false;scope_.clear();fences_.clear();
-        nextFence_=0;lastSequence_=0;expiresAt_=0;workspace_=0;lastStateAt_=0;lastDeviceTicket_=0;
+        pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();nativeView_.clear();scopeBootstrap_=false;granted_=false;scope_.clear();fences_.clear();
+        nextFence_=0;lastSequence_=0;expiresAt_=0;workspace_=0;lastStateAt_=0;lastDeviceTicket_=0;lastNativeViewAt_=0;
         return true;
     }
     std::uint64_t generation()const noexcept{return generation_;}
@@ -90,12 +91,12 @@ public:
         granted_=false;scope_.clear();return false;
     }
     void decline()noexcept{
-        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();scopeBootstrap_=false;if(session_)session_->decline();
+        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->decline();
     }
     bool stopIfUnused()noexcept{return !granted_&&session_&&session_->stopIfUnused();}
     void stop()noexcept{
         // CONTROL lease dies immediately. No blocking network join or audio change.
-        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();scopeBootstrap_=false;if(session_)session_->stop();
+        granted_=false;pending_.reset();edits_.reset();params_.reset();roster_.reset();device_.reset();nativeView_.clear();scopeBootstrap_=false;if(session_)session_->stop();
     }
     bool ownsDeviceRequest(const juce::String& id)const{return device_.ownsRequest(id);}
     void localDeviceIntent(const juce::String& id){if(granted_&&!device_.ownsRequest(id))device_.localChanged();}
@@ -207,6 +208,7 @@ public:
             if(cmd.kind!=WireKind::invalid&&phoneOperation(cmd.intent.operation)){dispatchScalar(cmd.intent);return;}
             reply("ERROR\tPHONE_ROLE_REJECTED");return;
         }
+        if(frame.view().starts_with("NVIEW\t")){publishNativeView(frame.view());return;}
         if(frame.view()=="IOSTATE"){
             const auto w=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
             if(!deviceEnabled_||!w||*w!=workspace_){reply("IO_UNAVAILABLE");return;}
@@ -487,6 +489,44 @@ private:
         }
     }
     static juce::String idText(std::uint64_t n){return armix::native_mixer::decimalText(n);}
+    void publishNativeView(std::string_view command){
+        const auto q=NativeRemoteCanonicalView::decodeRequest(command);
+        if(!q||phone_||!granted_||!session_||!session_->active()){reply("NVIEW_UNAVAILABLE");return;}
+        const auto tick=now();
+        if(!q->serial&&lastNativeViewAt_&&tick-lastNativeViewAt_<50){reply("WAIT_NVIEW");return;}
+        const auto raw=snapshot_?snapshot_():juce::var{};
+        const auto workspace=armix::native_mixer::decimalId(raw.getProperty("workspaceGeneration",{}),true);
+        if(!workspace||*workspace!=workspace_){nativeView_.clear();stop();return;}
+        if(q->serial){
+            // Remaining pages are frozen. Check current CONTROL authority
+            // without reparsing/churning the entire projected graph per page.
+            const auto graph=raw.getProperty("graph",{}),s=raw.getProperty("mixerSession",{});
+            const auto device=raw.getProperty("device",{});
+            const bool live=graph.getProperty("capabilities",{}).getProperty("callbackOwnsChannelIds",{})==juce::var(true)&&
+                raw.getProperty("retainedOfflineFxPending",false)!=juce::var(true)&&raw.getProperty("nativeShowBusy",false)!=juce::var(true)&&
+                s.getProperty("authority",{})==juce::var("CHANNEL_ID")&&s.getProperty("deviceEpoch",{})==device.getProperty("epoch",{})&&
+                s.getProperty("routeRevision",{})==graph.getProperty("revision",{})&&s.getProperty("rosterRevision",{})==graph.getProperty("rosterRevision",{});
+            auto out=nativeView_.page(*q,generation_,workspace_,tick,live);
+            reply(out?std::string_view(*out):std::string_view("NVIEW_UNAVAILABLE"));return;
+        }
+        lastNativeViewAt_=tick;
+        const auto p=Projection::read(raw);
+        if(!p){nativeView_.clear();reply("NVIEW_UNAVAILABLE");return;}
+        const auto permitted=[this,&p](const armix::native_mixer::ChannelView& c,const juce::String& op){
+            for(const auto k:{Operation::faderDb,Operation::pan,Operation::mute,Operation::solo}){
+                if(op!=juce::String(std::string(wireOperation(k))))continue;
+                const auto* f=observeFence(*p,{k,ChannelId{c.id},0});return f&&!f->localEditing;
+            }
+            if(op=="DELETE_CHANNEL"||op=="REMOVE_BUS"||op=="SET_PROCESSING_FORMAT"||op=="SET_INPUT_GAIN"||op=="SET_INPUT_POLARITY"){
+                return rosterEnabled_&&!roster_.busy()&&(!viewRosterOwns_||(!viewRosterOwns_(0)&&!viewRosterOwns_(c.id)));
+            }
+            return !edits_.busy()&&(!viewDetailOwns_||!viewDetailOwns_(c.id));
+        };
+        const bool roster=rosterEnabled_&&!roster_.busy()&&(!viewRosterOwns_||!viewRosterOwns_(0));
+        auto out=nativeView_.request(*q,*p,raw,generation_,workspace_,tick,[this](auto id){return inScope(id);},
+            permitted,roster,true,viewCatalog_?viewCatalog_():juce::var{});
+        reply(out?std::string_view(*out):std::string_view("NVIEW_UNAVAILABLE"));
+    }
     void publishState(std::uint64_t page){
         const auto tick=now();
         if(lastStateAt_&&tick-lastStateAt_<50){reply("WAIT_STATE");return;}
@@ -549,12 +589,14 @@ private:
         if(encoded.size()>LanFrame::limit){reply("ERROR\tSTATE_TOO_LARGE");return;}
         reply(encoded);
     }
-    Snapshot snapshot_;Dispatch dispatch_;LocalOwns localOwns_;NativeRemoteEditGateway edits_;NativeRemoteParamGateway params_;NativeRemoteRosterGateway roster_;NativeRemoteDeviceGateway device_;
+    Snapshot snapshot_;Dispatch dispatch_;LocalOwns localOwns_;
+    NativeRemoteEditGateway::Catalog viewCatalog_;NativeRemoteEditGateway::LocalOwns viewDetailOwns_;NativeRemoteRosterGateway::LocalOwns viewRosterOwns_;
+    NativeRemoteCanonicalView nativeView_;NativeRemoteEditGateway edits_;NativeRemoteParamGateway params_;NativeRemoteRosterGateway roster_;NativeRemoteDeviceGateway device_;
     std::shared_ptr<LanSession> session_;
     std::vector<ChannelId> scope_;
     std::map<TargetKey,Fence> fences_;
     std::optional<Pending> pending_;
-    std::uint64_t generation_=0,nextFence_=0,lastSequence_=0,expiresAt_=0,workspace_=0,lastStateAt_=0,lastDeviceTicket_=0;
+    std::uint64_t generation_=0,nextFence_=0,lastSequence_=0,expiresAt_=0,workspace_=0,lastStateAt_=0,lastDeviceTicket_=0,lastNativeViewAt_=0;
     bool granted_=false,remoteDispatching_=false,deviceEnabled_=false,rosterEnabled_=false,scopeBootstrap_=false,phone_=false;
 };
 } // namespace armix::remote
