@@ -2,6 +2,7 @@
 #pragma once
 #include "LanTransport.h"
 #include "NativeRemoteHelperDetail.h"
+#include "NativeRemotePluginCatalog.h"
 #include "NativeRemoteParamGateway.h"
 #include "NativeRemoteRosterGateway.h"
 #include "NativeRemoteDeviceGateway.h"
@@ -119,6 +120,37 @@ public:
         if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1,std::memory_order_release);paramBusy_.store(false,std::memory_order_release);return 0;}
         return q.sequence;
     }
+    enum class PluginScanStatus : std::uint8_t {idle,requested,started,rejected};
+    PluginScanStatus pluginScanStatus()const noexcept{return pluginScanStatus_.load(std::memory_order_acquire);}
+    juce::var pluginCatalogView()const{
+        if(phase()!=HelperPhase::active)return {};
+        const auto view=nativeSnapshot();if(!view)return {};
+        auto catalog=view->data.getProperty("remoteFxCatalog",{});
+        if(!catalog.isObject())return {};
+        const auto status=pluginScanStatus();
+        if(status==PluginScanStatus::idle)return catalog;
+        catalog=catalog.clone();auto& d=*catalog.getDynamicObject();
+        if(status==PluginScanStatus::requested||status==PluginScanStatus::started){
+            d.setProperty("remoteCanScan",false);
+            d.setProperty("message",status==PluginScanStatus::requested?"Waiting for host scan":"Host scan started; waiting for status");
+        }else if(status==PluginScanStatus::rejected)
+            d.setProperty("message","Host could not start scan. Retry when ready.");
+        return catalog;
+    }
+    std::uint64_t requestPluginScan(){
+        const auto view=nativeSnapshot();
+        if(stop_.load()||phase()!=HelperPhase::active||!view||serial_==UINT64_MAX||
+           view->data.getProperty("remoteFxCatalog",{}).getProperty("remoteCanScan",{})!=juce::var(true))return 0;
+        const auto workspace=armix::native_mixer::decimalId(view->data.getProperty("workspaceGeneration",{}),true);
+        if(!workspace)return 0;
+        auto status=pluginScanStatus_.load(std::memory_order_acquire);
+        if(status==PluginScanStatus::requested||status==PluginScanStatus::started)return 0;
+        if(!pluginScanStatus_.compare_exchange_strong(status,PluginScanStatus::requested,std::memory_order_acq_rel))return 0;
+        Command cmd;cmd.pluginScan=true;cmd.pluginWorkspace=*workspace;cmd.pluginSequence=++serial_;
+        pendingCount_.fetch_add(1,std::memory_order_release);
+        if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1,std::memory_order_release);pluginScanStatus_.store(PluginScanStatus::rejected);return 0;}
+        return cmd.pluginSequence;
+    }
     void selectRoster(bool selected)noexcept{rosterSelected_.store(selected,std::memory_order_release);}
     std::shared_ptr<const HelperAuxView> rosterView()const noexcept{return rosterView_.load(std::memory_order_acquire);}
     bool takeRosterAck(HelperDetailAck& ack)noexcept{return rosterAcks_.tryPop(ack);}
@@ -151,7 +183,8 @@ public:
     }
 private:
     struct Command {bool edit=false;Intent scalar{};DetailIntent detail{};bool parameter=false;ParamIntent param{};bool roster=false;RosterIntent rosterIntent{};bool device=false;NativeRemoteDeviceGateway::Choice deviceChoice{};
-        std::uint64_t deviceWorkspace=0,deviceRevision=0,deviceSequence=0;};
+        std::uint64_t deviceWorkspace=0,deviceRevision=0,deviceSequence=0;
+        bool pluginScan=false;std::uint64_t pluginWorkspace=0,pluginSequence=0;};
     using Clock=std::chrono::steady_clock;
     static constexpr std::array<Operation,4> operations{Operation::faderDb,Operation::pan,Operation::mute,Operation::solo};
     static std::optional<std::size_t> index(Operation op){
@@ -430,6 +463,15 @@ private:
     // One bounded chunk per worker iteration; no network I/O on CONTROL.
     bool refreshNativePart(LanClient& c){
         LanFrame a;auto request="NVIEW\t"+std::to_string(nativeSerial_)+"\t"+std::to_string(nativePage_);
+        // Avoid retransmitting the stable installed plug-in list with every
+        // meter/strip update. Cache only the last complete accepted snapshot.
+        if(!nativeSerial_&&!nativePage_){
+            const auto prior=nativeSnapshot();
+            if(prior&&prior->data.getProperty("remoteFxCatalog",{}).isObject()){
+                const auto revision=prior->data.getProperty("remoteFxCatalogRevision",{}).toString().toStdString();
+                if(NativeRemotePluginCatalog::validRevision(revision))request+="\t"+revision;
+            }
+        }
         if(!exchange(c,request,a))return false;
         const auto raw=a.view();
         // A bounded host rate limit is not an authority loss. Retain the
@@ -457,6 +499,17 @@ private:
         const auto projection=armix::native_mixer::MixerProjection::read(data);
         if(result.failed()||!data.isObject()||!data.getProperty("remoteViewScope",{}).isObject()||
            !projection||!projection->remoteView){unavailableNative();return true;}
+        const auto revision=data.getProperty("remoteFxCatalogRevision",{}).toString().toStdString();
+        if(NativeRemotePluginCatalog::validRevision(revision)&&!data.getProperty("remoteFxCatalog",{}).isObject()){
+            const auto prior=nativeSnapshot();
+            if(!prior||prior->data.getProperty("remoteFxCatalogRevision",{}).toString().toStdString()!=revision||
+               !prior->data.getProperty("remoteFxCatalog",{}).isObject()){unavailableNative();return true;}
+            data.getDynamicObject()->setProperty("remoteFxCatalog",prior->data.getProperty("remoteFxCatalog",{}));
+        }
+        // A start ACK is not completion. On the next full accepted inventory
+        // the host's actual worker state takes ownership of the Scan button.
+        if(pluginScanStatus_.load(std::memory_order_acquire)==PluginScanStatus::started)
+            pluginScanStatus_.store(PluginScanStatus::idle,std::memory_order_release);
         auto next=std::make_shared<HelperAuxView>();next->data=std::move(data);
         next->live=projection->admitted&&projection->liveRosterVerified&&!projection->logicalOnly;next->revision=++nativeViewSerial_;
         nativeView_.store(next,std::memory_order_release);return true;
@@ -512,6 +565,16 @@ private:
                                 if(!exchange(c,encodeDetailEdit(q.detail),answer)||
                                    !editResponse(answer.view(),q.detail.sequence,"EDIT_ACK",forceDetail,forceReceipt)){ok=false;break;}
                                 resultAt=Clock::now()+150ms;
+                            }else if(q.pluginScan){
+                                LanFrame answer;const auto prefix="PLUGIN_SCAN_ACK\t"+std::to_string(q.pluginSequence)+"\t";
+                                if(!exchange(c,"PLUGIN_SCAN\t"+std::to_string(q.pluginSequence)+"\t"+std::to_string(q.pluginWorkspace),answer)||
+                                   !answer.view().starts_with(prefix)){ok=false;break;}
+                                const auto result=answer.view().substr(prefix.size());
+                                if(result!="STARTED"&&result!="REJECTED"){ok=false;break;}
+                                pluginScanStatus_.store(result=="STARTED"?PluginScanStatus::started:PluginScanStatus::rejected,std::memory_order_release);
+                                // Discard any in-flight frozen old catalogue so
+                                // the next complete receipt reflects scan state.
+                                clearNativeDraft();nativeAt=Clock::now();
                             }else{
                                 if(!acknowledge(c,q.scalar)){ok=false;break;}
                                 forceReceipt=true;refreshAt=Clock::now();
@@ -602,6 +665,7 @@ private:
     armix::rt::SpscQueue<HelperDetailAck,32> deviceAcks_;
     std::optional<std::uint64_t> activeDevice_;bool finishDevice_=false;std::uint64_t deviceSerial_=0;
     std::atomic<bool> nativeSelected_{false};
+    std::atomic<PluginScanStatus> pluginScanStatus_{PluginScanStatus::idle};
     std::atomic<std::shared_ptr<const HelperAuxView>> nativeView_;
     std::string nativeBytes_;std::uint64_t nativeSerial_=0,nativePage_=0,nativeCount_=0,nativeViewSerial_=0;
     std::uint64_t serial_=0,viewSerial_=0; // respective single owners

@@ -18,6 +18,12 @@ public:
     void reset(){view_.reset();finishScalars(false);if(pending_)finish(false);finishEditor(false);helper_.selectDetail(0);helper_.selectRoster(false);}
     std::size_t scalarInFlight()const noexcept{return scalars_.size();}
     bool dispatch(const juce::var& req){
+        // Native Plugin Manager issues this single closed action without a
+        // graph request ID. It remains independent of audio device/PCM state.
+        if(req.getProperty("action",{})==juce::var("scanVst3")){
+            if constexpr(requires(Helper& h){h.requestPluginScan();})return helper_.requestPluginScan()!=0;
+            return false;
+        }
         const auto id=req.getProperty("requestId",{});if(!id.isString()||id.toString().isEmpty()||id.toString().length()>96)return false;
         if(!view_||!view_->live||helper_.phase()!=HelperPhase::active)return reject(req);
         auto p=Projection::read(view_->data);if(!p||!p->admitted||!p->liveRosterVerified||p->logicalOnly)return reject(req);
@@ -156,7 +162,9 @@ private:
         auto id=decimal(req.getProperty("channelId",{}));auto slot=slotIndex(req.getProperty("slot",{}));
         if(!id||!slot)return reject(req);
         const auto* row=p.find(*id);if(!row||*slot>=row->effects.size()||row->effects[*slot].instance!=req.getProperty("instanceId",{}).toString())return reject(req);
-        const auto& fx=row->effects[*slot];ParamSelection sel;sel.channel=*id;
+        const auto& fx=row->effects[*slot];
+        if(fx.catalog.startsWith("host-vst3:"))return reject(req); // no fabricated vendor editor
+        ParamSelection sel;sel.channel=*id;
         if(!sel.instance.assign(fx.instance.toStdString())||!sel.catalog.assign(fx.catalog.toStdString())||!sel.valid())return reject(req);
         if(!onOpenFx(*id,fx.instance,fx.catalog))return reject(req);
         editor_=EditorPending{req,sel,now()};return true;

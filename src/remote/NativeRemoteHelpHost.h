@@ -49,6 +49,7 @@ public:
         edits_.paramAvailable=[this](auto channel,const auto& instance,const auto& catalog){ParamSelection s;s.channel=channel;
             return s.instance.assign(instance.toStdString())&&s.catalog.assign(catalog.toStdString())&&params_.available(s);};
     }
+    void setPluginScan(std::function<bool()> start){pluginScan_=std::move(start);}
     ~NativeRemoteHelpHost(){stop();}
     NativeRemoteHelpHost(const NativeRemoteHelpHost&)=delete;
     NativeRemoteHelpHost& operator=(const NativeRemoteHelpHost&)=delete;
@@ -279,6 +280,20 @@ public:
             if(q->sequence>lastSequence_){lastSequence_=q->sequence;const auto p=read();
                 if(p&&p->workspace==workspace_)result=params_.begin(*p,*q,[this](auto id){return inScope(id);},double(now()));}
             reply("PARAM_ACK\t"+std::to_string(q->sequence)+"\t"+std::string(NativeRemoteParamGateway::name(result)));return;
+        }
+        if(frame.view().starts_with("PLUGIN_SCAN\t")){
+            std::array<std::string_view,3> f{};std::uint64_t w=0;
+            if(!paramFields(frame.view(),f)||!decimal(f[1],sequence)||!sequence||!decimal(f[2],w)){
+                reply("ERROR\tINVALID_PLUGIN_SCAN");return;
+            }
+            bool started=false;
+            const auto current=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
+            if(pluginScan_&&current&&*current==workspace_&&w==workspace_&&sequence>lastSequence_){
+                lastSequence_=sequence;
+                if(viewCatalog_&&viewCatalog_().getProperty("scanning",false)!=juce::var(true))
+                    started=pluginScan_(); // actual host worker starts; never accept a folder/path
+            }
+            reply("PLUGIN_SCAN_ACK\t"+std::to_string(sequence)+"\t"+(started?"STARTED":"REJECTED"));return;
         }
         if(decodeDetailPage(frame.view(),channel,page)){
             const auto p=read();if(!p||p->workspace!=workspace_){reply("DETAIL_UNAVAILABLE");return;}
@@ -529,7 +544,7 @@ private:
         };
         const bool roster=rosterEnabled_&&(!viewRosterOwns_||!viewRosterOwns_(0));
         auto out=nativeView_.request(*q,*p,raw,generation_,workspace_,tick,[this](auto id){return inScope(id);},
-            permitted,roster,true,viewCatalog_?viewCatalog_():juce::var{});
+            permitted,roster,true,viewCatalog_?viewCatalog_():juce::var{},bool(pluginScan_));
         reply(out?std::string_view(*out):std::string_view("NVIEW_UNAVAILABLE"));
     }
     void publishState(std::uint64_t page){
@@ -595,6 +610,7 @@ private:
         reply(encoded);
     }
     Snapshot snapshot_;Dispatch dispatch_;LocalOwns localOwns_;
+    std::function<bool()> pluginScan_;
     NativeRemoteEditGateway::Catalog viewCatalog_;NativeRemoteEditGateway::LocalOwns viewDetailOwns_;NativeRemoteRosterGateway::LocalOwns viewRosterOwns_;
     NativeRemoteCanonicalView nativeView_;NativeRemoteEditGateway edits_;NativeRemoteParamGateway params_;NativeRemoteRosterGateway roster_;NativeRemoteDeviceGateway device_;
     std::shared_ptr<LanSession> session_;

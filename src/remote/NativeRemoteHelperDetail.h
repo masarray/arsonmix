@@ -92,7 +92,7 @@ inline bool appendDetailPage(HelperDetailReadback& out,const juce::var& j,std::u
         out.targets.push_back(std::move(target));
     }
     for(const auto& v:*catalog.getArray()){
-        HelperCatalogEntry entry;if(out.catalog.size()>=128||!detailText(v,"id",entry.id,128,true)||entry.id.isEmpty()||
+        HelperCatalogEntry entry;if(out.catalog.size()>=512||!detailText(v,"id",entry.id,128,true)||entry.id.isEmpty()||
             !detailText(v,"name",entry.name,48)||std::any_of(out.catalog.begin(),out.catalog.end(),[&](const auto& e){return e.id==entry.id;}))return false;
         out.catalog.push_back(std::move(entry));
     }

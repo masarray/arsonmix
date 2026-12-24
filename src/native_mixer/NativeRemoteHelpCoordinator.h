@@ -78,6 +78,7 @@ public:
         ui_.setAvailable(true);
     }
     ~NativeRemoteHelpCoordinator(){host_.stop();if(client_)client_->stop();deviceWindow_.reset();rosterWindow_.reset();paramWindow_.reset();detailWindow_.reset();deck_.reset();}
+    void setPluginScan(std::function<bool()> start){host_.setPluginScan(std::move(start));}
     auto& toolbar()noexcept{return ui_.toolbar();}
     juce::Component& workspace()noexcept{return ui_;}
     std::function<void()> onCloseWorkspace;

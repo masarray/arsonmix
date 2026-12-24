@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../../engine/remote/RemoteDetailContract.h"
+#include "NativeRemotePluginCatalog.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
 #include <functional>
 #include <optional>
@@ -54,7 +55,8 @@ public:
         if(!admitted(p,c,scope)||page>32)return {};
         const auto fence=observeFence(p,*c);
         if(!fence)return {};
-        const auto catalog=readCatalog();
+        const auto inventory=NativeRemotePluginCatalog::read(catalog_?catalog_():juce::var{});
+        const auto catalog=readCatalog(inventory);
         juce::var packet(new juce::DynamicObject());auto& d=*packet.getDynamicObject();
         d.setProperty("schema","arsonlink.detail.v1");d.setProperty("channel",id(channel));
         d.setProperty("page",id(page));d.setProperty("name",label(c->name,48));d.setProperty("role",c->role);
@@ -74,8 +76,13 @@ public:
                 const auto& f=c->effects[i];DetailToken<128> token;const bool valid=token.assign(f.instance.toStdString())&&!token.view().empty();
                 juce::var row(new juce::DynamicObject());auto& x=*row.getDynamicObject();
                 x.setProperty("slot",int(i));x.setProperty("instance",valid?f.instance:juce::String{});
-                x.setProperty("name",label(f.name,48));x.setProperty("catalog",catalogHas(catalog,f.catalog)?f.catalog:juce::String{});
-                x.setProperty("canParams",valid&&catalogHas(catalog,f.catalog)&&paramAvailable&&paramAvailable(channel,f.instance,f.catalog));
+                const auto wireCatalog=NativeRemotePluginCatalog::wireId(f.catalog);
+                x.setProperty("name",NativeRemotePluginCatalog::label(f.name,"FX",48));
+                x.setProperty("catalog",wireCatalog);
+                // External inserts can be loaded/reordered/bypassed/removed,
+                // but only an actual admitted native parameter adapter may
+                // advertise their editor. Never pass an opaque ID as a path.
+                x.setProperty("canParams",valid&&!wireCatalog.startsWith("host-vst3:")&&paramAvailable&&paramAvailable(channel,f.instance,f.catalog));
                 if(f.bypassed)x.setProperty("bypassed",*f.bypassed);
                 x.setProperty("canPower",valid&&f.bypassed.has_value()&&p.allows(*c,"FX_SLOT_POWER")&&!local);
                 x.setProperty("canRemove",valid&&p.allows(*c,"REMOVE_INSERT")&&!local);
@@ -131,9 +138,13 @@ public:
             case DetailKind::slotPower:
                 if(!validSlot())return {};
                 op="FX_SLOT_POWER";target=q.slot;value=juce::var(!q.enabled);break;
-            case DetailKind::addFx:
-                if(q.slot!=c->effects.size()||!catalogHas(readCatalog(),catalogId))return {};
-                op="LOAD_INSERT";target=q.slot;value=juce::var(catalogId);break;
+            case DetailKind::addFx:{
+                const auto hostId=NativeRemotePluginCatalog::resolve(NativeRemotePluginCatalog::read(catalog_?catalog_():juce::var{}),catalogId);
+                if(q.slot!=c->effects.size()||hostId.isEmpty())return {};
+                // This request remains CONTROL-local. The actual mixer gate
+                // sees the canonical host key and settles on host readback.
+                op="LOAD_INSERT";target=q.slot;value=juce::var(hostId);break;
+            }
             case DetailKind::removeFx:
                 if(!validSlot())return {};
                 op="REMOVE_INSERT";target=q.slot;value=juce::var(token);break;
@@ -169,21 +180,11 @@ private:
     static bool admitted(const Projection& p,const armix::native_mixer::ChannelView* c,const Scope& scope){
         return p.admitted&&p.liveRosterVerified&&!p.logicalOnly&&c&&c->known&&scope&&scope(ChannelId{c->id});
     }
-    CatalogRows readCatalog()const{
-        CatalogRows rows;if(!catalog_)return rows;
-        const auto result=catalog_(),builtIns=result.getProperty("builtIns",{});
-        if(!builtIns.isArray()||builtIns.size()>128)return rows;
-        for(const auto& item:*builtIns.getArray()){
-            if(item.getProperty("showInPicker",{})!=juce::var(true)||item.getProperty("hidden",{})==juce::var(true))continue;
-            const auto id=item.getProperty("id",{}).toString();DetailToken<128> token;
-            if(id.isEmpty()||!token.assign(id.toStdString()))continue;
-            if(catalogHas(rows,id))continue;
-            rows.emplace_back(id,label(item.getProperty("name",{}).toString(),48));
-        }
+    static CatalogRows readCatalog(const NativeRemotePluginCatalog::Inventory& inventory){
+        CatalogRows rows;
+        for(const auto& row:inventory.rows)if(row.builtin||!inventory.scanning)
+            rows.emplace_back(row.wire,row.name.substring(0,48));
         return rows;
-    }
-    static bool catalogHas(const CatalogRows& rows,const juce::String& id){
-        return std::any_of(rows.begin(),rows.end(),[&](const auto& r){return r.first==id;});
     }
     std::uint64_t observeFence(const Projection& p,const armix::native_mixer::ChannelView& c){
         juce::Array<juce::var> values{juce::var(id(c.id)),juce::var(id(p.workspace)),juce::var(id(p.epoch)),

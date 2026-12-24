@@ -1666,6 +1666,12 @@ public:
                     return (deviceApply_.busy()&&!remoteDeviceDispatchActive_)||
                         (pendingDeviceApply_&&(!remoteHelp_||!remoteHelp_->ownsDeviceRequest(pendingDeviceApply_->args.getProperty("requestId",{}).toString())));
                 });
+            remoteHelp_->setPluginScan([this]{
+                if(catalog_.busy()||sessionLifecycleShuttingDown_)return false;
+                diagnostics_.record("PLUGIN_SCAN","Scan registered VST3 folders (ArSonLink)");
+                catalog_.scanDefaults(); // same existing isolated non-audio worker
+                return catalog_.busy(); // receipt represents actual start, not completion
+            });
             nativeMixerHost_->setRemoteHelpWorkspace(&remoteHelp_->workspace(),&remoteHelp_->toolbar());
             nativeMixerHost_->onRemoteWorkspaceOpen=[this]{if(remoteHelp_)remoteHelp_->open();};
             nativeMixerHost_->onRemoteWorkspaceClose=[this]{if(remoteHelp_)remoteHelp_->close();};
