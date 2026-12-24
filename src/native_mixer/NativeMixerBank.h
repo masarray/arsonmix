@@ -2181,7 +2181,7 @@ public:
         motion.retarget(targetLayout(),now(),false);stopTimer();rebind();
     }
     void paint(juce::Graphics& g)override{
-        if(remoteSessionMode)art.drawRemoteBody(g,getLocalBounds());else g.fillAll(juce::Colour(0xff171e22));
+        if(remoteSessionMode)art.drawRemoteBody(g,getLocalBounds());else art.drawLocalBody(g,getLocalBounds());
         auto bar=getLocalBounds().removeFromTop(commandHeight);
         const bool ownsRibbon=ribbonViewport.getParentComponent()==this;
         if(ownsRibbon)armix::ribbon_glass::drawDesktopRibbon(g,bar);

@@ -41,6 +41,7 @@ public:
           wire_in_dot(svg(NativeMixerArtworkBinary::wire_in_dot_svg,NativeMixerArtworkBinary::wire_in_dot_svgSize)),
           wireLevelMask(svg(NativeMixerArtworkBinary::wire_level_webview_svg,NativeMixerArtworkBinary::wire_level_webview_svgSize)->getOutlineAsPath()) {
         (void)sharedFaderShadow();
+        (void)sharedSatinBrushedGrain();
         if (keys.getWidth()!=228 || keys.getHeight()!=90 || pfl.getWidth()!=114 || pfl.getHeight()!=30)
             throw std::runtime_error("Invalid hardware atlas dimensions");
         for (int row=0;row<3;++row)
@@ -71,11 +72,14 @@ public:
     const juce::Image& gainKnob() const noexcept {return gain;}
     // Per-view material identity. Local artwork remains the exact approved
     // dark hardware; a remote control surface owns a different cache.
-    void setRemoteSilver(bool enabled) { if(enabled&&!remoteSilver_)(void)sharedRemoteBrushedGrain();remoteSilver_=enabled; }
+    void setRemoteSilver(bool enabled) noexcept { remoteSilver_=enabled; }
     bool remoteSilver()const noexcept{return remoteSilver_;}
     void drawRemoteBody(juce::Graphics& g,juce::Rectangle<int> b)const{
         if(b.isEmpty())return;
-        paintRemoteMetal(g,b.toFloat(),RemoteMetalFace::chassis);
+        paintSatinMetal(g,b.toFloat(),MetalFace::chassis,true);
+    }
+    void drawLocalBody(juce::Graphics& g,juce::Rectangle<int> b)const{
+        if(!b.isEmpty())paintSatinMetal(g,b.toFloat(),MetalFace::chassis,false);
     }
     // Shipped WebView --armix-chassis: one unbroken grain/tint on each
     // strip. Individual controls seat into the plate; they do not repaint
@@ -83,7 +87,7 @@ public:
     void drawConsoleChassis(juce::Graphics& g,juce::Rectangle<int> b)const{
         if(b.isEmpty())return;
         if(remoteSilver_)drawRemoteBody(g,b);
-        else paintRackMaterial(g,b,0xff303336,0xc735383b,0xd9282b2e,juce::Colour(0xcf2e3134));
+        else drawLocalBody(g,b);
         g.setColour(juce::Colour(remoteSilver_?0xff65727a:0xff1d2023));
         g.drawVerticalLine(b.getRight()-1,float(b.getY()),float(b.getBottom()));
     }
@@ -107,7 +111,7 @@ public:
     // Painted into the cached deck; no blur or repaint work on meter ticks.
     void drawFaderDeck(juce::Graphics& g,juce::Rectangle<int> b)const{
         if(b.isEmpty())return;
-        if(remoteSilver_)paintRemoteMetal(g,b.toFloat(),RemoteMetalFace::seat);else drawFaderMetal(g,b);
+        paintSatinMetal(g,b.toFloat(),MetalFace::seat,remoteSilver_);
         g.setColour(juce::Colour(0xff101214));
         g.fillRect(b.removeFromTop(1));
         if(b.isEmpty())return;
@@ -254,16 +258,7 @@ public:
         juce::Graphics::ScopedSaveState saved(g);
         juce::Path mask;mask.addRoundedRectangle(bounds,3.0f);
         g.reduceClipRegion(mask);
-        if(remoteSilver_)paintRemoteMetal(g,bounds,RemoteMetalFace::pocket);
-        else{
-            g.setColour(juce::Colour(0xff282b2d));g.fillRect(bounds);
-            g.setTiledImageFill(grain,int(bounds.getX()),int(bounds.getY()),1.0f);g.fillRect(bounds);
-            juce::ColourGradient tint(juce::Colour(0xdb232629),bounds.getX(),0,
-                                      juce::Colour(0xdb202326),bounds.getRight(),0,false);
-            tint.addColour(0.34,juce::Colour(0xb8303336));
-            tint.addColour(0.78,juce::Colour(0xca292c2f));
-            g.setGradientFill(tint);g.fillRect(bounds);
-        }
+        paintSatinMetal(g,bounds,MetalFace::pocket,remoteSilver_);
         // Directional inset contact shadows and a grazing reflection on the
         // opposing lip. This is baked into the existing static fader deck;
         // no blur image, extra allocation or work on meter/drag updates.
@@ -338,11 +333,11 @@ private:
         if(glyph)glyph->drawWithin(g,juce::Rectangle<float>(size,size).withCentre(c),
                                   juce::RectanglePlacement::centred,1.f);
     }
-    enum class RemoteMetalFace {chassis,seat,pocket};
+    enum class MetalFace {chassis,seat,pocket};
     // Original, deterministic anisotropic scratch texture. Long horizontal
     // strokes, no isotropic speckle, no copied reference pixels. Construct
-    // once when a remote view opts in; all subsequent paints share the tile.
-    static const juce::Image& sharedRemoteBrushedGrain(){
+    // once on artwork construction; both mixer material views share the tile.
+    static const juce::Image& sharedSatinBrushedGrain(){
         static const auto tile=[]{
             constexpr int w=256,h=320;
             juce::Image image(juce::Image::ARGB,w,h,true);
@@ -372,24 +367,27 @@ private:
         }();
         return tile;
     }
-    static void paintRemoteMetal(juce::Graphics& g,juce::Rectangle<float> b,RemoteMetalFace face){
+    static void paintSatinMetal(juce::Graphics& g,juce::Rectangle<float> b,MetalFace face,bool remote){
         if(b.isEmpty())return;
         juce::Graphics::ScopedSaveState state(g);
-        // Broad vertical satin reflection gives a chrome plate depth;
-        // recesses use the identical horizontal grain at darker luminance.
-        const std::array<std::uint32_t,5> colours=
-            face==RemoteMetalFace::chassis?std::array<std::uint32_t,5>{0xffaeb9bf,0xff929fa6,0xffb8c2c7,0xff9aa7ad,0xff859298}:
-            face==RemoteMetalFace::seat?std::array<std::uint32_t,5>{0xff8e9ca4,0xff75838b,0xff95a1a8,0xff7e8c94,0xff6d7b83}:
-            std::array<std::uint32_t,5>{0xff65737b,0xff4a575f,0xff64717a,0xff505d65,0xff424f57};
+        // Neutral chrome or graphite reflection; the local and remote
+        // consoles share a horizontal finish but retain distinct luminance.
+        const std::array<std::uint32_t,5> colours=remote?
+            (face==MetalFace::chassis?std::array<std::uint32_t,5>{0xffb5b7b8,0xff9b9d9e,0xffbec0c1,0xffa3a5a6,0xff8e9192}:
+             face==MetalFace::seat?std::array<std::uint32_t,5>{0xff989a9b,0xff808283,0xff9fa1a2,0xff898b8c,0xff767879}:
+             std::array<std::uint32_t,5>{0xff6e7071,0xff555758,0xff6c6e6f,0xff5b5d5e,0xff4d4f50}):
+            (face==MetalFace::chassis?std::array<std::uint32_t,5>{0xff323334,0xff262728,0xff373839,0xff2d2e2f,0xff242526}:
+             face==MetalFace::seat?std::array<std::uint32_t,5>{0xff2a2b2c,0xff202122,0xff2f3031,0xff242526,0xff1d1e1f}:
+             std::array<std::uint32_t,5>{0xff191a1b,0xff121314,0xff1d1e1f,0xff161718,0xff111213});
         juce::ColourGradient chrome(juce::Colour(colours[0]),0,b.getY(),
                                    juce::Colour(colours[4]),0,b.getBottom(),false);
         chrome.addColour(.22,juce::Colour(colours[1]));
         chrome.addColour(.46,juce::Colour(colours[2]));
         chrome.addColour(.76,juce::Colour(colours[3]));
         g.setGradientFill(chrome);g.fillRect(b);
-        // Same aligned fine grain across all remote plates; no per-frame
-        // image generation, blur, scaling or metering work.
-        g.setTiledImageFill(sharedRemoteBrushedGrain(),0,0,1.f);g.fillRect(b);
+        // White strands have more contrast on dark graphite; lower opacity
+        // maintains fine satin grain instead of noisy/dirty scratches.
+        g.setTiledImageFill(sharedSatinBrushedGrain(),0,0,remote?1.f:.32f);g.fillRect(b);
     }
     void paintRackMaterial(juce::Graphics& g,juce::Rectangle<int> b,std::uint32_t base,
                            std::uint32_t top,std::uint32_t bottom,

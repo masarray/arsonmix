@@ -49,7 +49,7 @@ int main(int argc,char** argv){
     const auto localMaterialBefore=material(art,0);
     HardwareArtwork remoteMaterial;remoteMaterial.setRemoteSilver(true);
     const auto bodyMetal=material(remoteMaterial,0),seatMetal=material(remoteMaterial,1),pocketMetal=material(remoteMaterial,2);
-    const auto localMaterialAfter=material(art,0);
+    const auto localMaterialAfter=material(art,0),localSeat=material(art,1),localPocket=material(art,2);
     const auto tone=[](const juce::Image& image,int x,int y){
         const auto c=image.getPixelAt(x,y);return (int(c.getRed())+int(c.getGreen())+int(c.getBlue()))/3.;
     };
@@ -58,11 +58,13 @@ int main(int argc,char** argv){
         for(int y=16;y<240;++y)for(int x=16;x<112;++x){total+=tone(image,x,y);++n;}
         return total/n;
     };
-    bool localUnchanged=true;double horizontal=0.,vertical=0.;int samples=0;
+    bool localUnchanged=true;double horizontal=0.,vertical=0.,localHorizontal=0.,localVertical=0.;int samples=0;
     for(int y=16;y<239;++y)for(int x=16;x<111;++x){
         localUnchanged=localUnchanged&&localMaterialBefore.getPixelAt(x,y)==localMaterialAfter.getPixelAt(x,y);
         const auto l=tone(bodyMetal,x,y);
-        horizontal+=std::abs(l-tone(bodyMetal,x+1,y));vertical+=std::abs(l-tone(bodyMetal,x,y+1));++samples;
+        horizontal+=std::abs(l-tone(bodyMetal,x+1,y));vertical+=std::abs(l-tone(bodyMetal,x,y+1));
+        const auto local=tone(localMaterialBefore,x,y);
+        localHorizontal+=std::abs(local-tone(localMaterialBefore,x+1,y));localVertical+=std::abs(local-tone(localMaterialBefore,x,y+1));++samples;
     }
     require(localUnchanged&&!art.remoteSilver(),"remote material leaves local graphite pixels unchanged");
     const auto bodyLevel=mean(bodyMetal),seatLevel=mean(seatMetal),pocketLevel=mean(pocketMetal);
@@ -72,6 +74,13 @@ int main(int argc,char** argv){
             "remote satin chrome hierarchy, recessed deck and pocket");
     require(vertical/samples>2.5&&vertical>horizontal*3.0,
             "visible anisotropic horizontal brushed metal grain");
+    const auto graphiteLevel=mean(localMaterialBefore),graphiteSeat=mean(localSeat),graphitePocket=mean(localPocket);
+    std::cout<<"ARMIX_LOCAL_MATERIAL_LEVELS "<<graphiteLevel<<" "<<graphiteSeat<<" "<<graphitePocket
+             <<" GRAIN_XY "<<localHorizontal/samples<<" "<<localVertical/samples<<"\n";
+    require(graphiteLevel>30.&&graphiteLevel<70.&&graphiteLevel-graphiteSeat>6.&&graphiteSeat-graphitePocket>8.,
+            "local graphite satin hierarchy and darker milled deck/pocket");
+    require(localVertical/samples>.7&&localVertical>localHorizontal*3.,
+            "local fine directional brushed grain, no isotropic noise");
 
     const auto liveSnapshot=juce::JSON::parse(R"({"schemaVersion":6,"workspaceGeneration":"0","device":{"epoch":"2"},"mixerSession":{"authority":"CHANNEL_ID","deviceEpoch":"2","routeRevision":"3","rosterRevision":"4","main":{"db":0,"mute":false}},"legacyM4":{"routingRevision":"8"},"channelAppearance":{"schema":"arsonmix.native.channel-appearance.v1","revision":"0","readOnly":false,"entries":[]},"graph":{"revision":"3","rosterRevision":"4","mainChannelId":"5","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["CREATE_CHANNEL","CREATE_GROUP","DELETE_CHANNEL","REMOVE_BUS","SET_INPUT_GAIN","SET_INPUT_POLARITY","SET_PROCESSING_FORMAT","SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"]},"channels":[{"id":"1","name":"MIC","role":"INPUT","processingFormat":"MONO","primaryOutId":"5","fxRackBypassed":false,"controls":{"faderDb":-10,"pan":0,"mute":false,"solo":false,"inputGainDb":0,"polarityInverted":false},"inserts":[]},{"id":"5","name":"MAIN","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"inserts":[]}],"edges":[{"edgeId":"8","from":"1","to":"5","gainLinear":1,"primaryOutput":true,"enabled":true,"sendEnabled":true,"tap":"POST_FADER"}]}})");
     // Representative *test-only* accepted host graph. It exercises the same
@@ -101,6 +110,18 @@ int main(int argc,char** argv){
     liveSnapshot.getProperty("device",{}).getDynamicObject()->setProperty("playbackDevice","Test interface");
     auto mic=(*hostRows.getArray())[0];mic.getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"IN 1"})"));
     mic.getDynamicObject()->setProperty("inserts",juce::JSON::parse(R"([{"id":"fixture-eq","catalogId":"armix.fixture.eq","name":"Parametric EQ","bypassed":false},{"id":"fixture-comp","catalogId":"armix.fixture.comp","name":"Compressor","bypassed":false}])"));
+    // Actual local host surface before opening Remote. The same accepted
+    // representative roster supplies both material views. No mock or pixels
+    // copied from references; actual native bank, keys, rack, meters and layout.
+    parent.setSize(1280,1032);mixer.setSize(1280,1032);
+    mixer.nativeSurface().snapshot(liveSnapshot);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
+    require(mixer.nativeSurface().visibleStrips()>=5&&!art.remoteSilver(),"actual local graphite mixer strip bank");
+    png(mixer,out.getChildFile("arsonlink-local-graphite-1280.png"));
+    parent.setSize(1078,890);mixer.setSize(1078,890);
+    mixer.nativeSurface().snapshot(liveSnapshot);
+    juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
+    png(mixer,out.getChildFile("arsonlink-local-graphite-1078.png"));
     NativeRemoteHelpCoordinator* ownerCoordinator=nullptr;
     int nativeHelperWrites=0;
     NativeRemoteHelpCoordinator coordinator(mixer,art,[&]{return liveSnapshot;},[&](const juce::var& q){
