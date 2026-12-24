@@ -65,6 +65,23 @@ int main(int argc,char** argv){
     const auto low=ramp.getPixelAt(4,275),mid=ramp.getPixelAt(4,100),high=ramp.getPixelAt(4,8);
     check(low.getGreen()>low.getRed()&&mid.getRed()>low.getRed()&&high.getRed()>high.getGreen(),"mixer absolute gradient is green to yellow to red");
     auto* smart=control<juce::TextButton>(*view,"smart");
+    const auto smartFace=[&](bool hover,bool down){
+        juce::Image img(juce::Image::ARGB,smart->getWidth(),smart->getHeight(),true,juce::SoftwareImageType{});
+        juce::Graphics g(img);smart->getLookAndFeel().drawButtonBackground(g,*smart,juce::Colours::transparentBlack,hover,down);
+        return img;
+    };
+    const auto rest=smartFace(false,false),hover=smartFace(true,false),press=smartFace(true,true);
+    int amberRest=0,amberHover=0,amberPress=0,changed=0;
+    const auto amber=[](juce::Colour c){return c.getRed()>190&&c.getGreen()>70&&c.getBlue()<100;};
+    for(int y=0;y<rest.getHeight();++y)for(int x=0;x<rest.getWidth();++x){
+        const auto a=rest.getPixelAt(x,y),b=hover.getPixelAt(x,y),c=press.getPixelAt(x,y);
+        if(amber(a))++amberRest;if(amber(b))++amberHover;if(amber(c))++amberPress;
+        if(a!=c)++changed;
+        if(y<3||y>=rest.getHeight()-3||x<3||x>=rest.getWidth()-3)
+            check(a==b&&a==c,"hardware shell does not move during hover or press");
+    }
+    check(amberRest>20&&amberHover>amberRest/2&&amberPress>amberRest/2&&changed>10,
+          "selected SMART remains luminous with visible press feedback");
     auto* powerKey=control<armix::ui::FxCaptionPowerControl>(*view,"enhancer.power");
     check(powerKey->isEnabled()&&powerKey->getToggleState()&&powerKey->getWantsKeyboardFocus(),"shared power has accepted active and keyboard face");
     powerKey->onClick();check(power==1&&powerKey->getToggleState(),"power routes to host only, no optimistic state");

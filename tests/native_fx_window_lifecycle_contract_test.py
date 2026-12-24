@@ -36,8 +36,16 @@ class NativeFxWindowLifecycle(unittest.TestCase):
     def test_vendor_editor_initial_size_is_content_owned(self):
         ctor=HOST.split("PluginEditorWindow (const juce::String& title",1)[1].split(
             "void present (bool centreOnMixer",1)[0]
-        self.assertLess(ctor.index("setResizable (!geq&&editor->isResizable(), false);"),
+        self.assertLess(ctor.index("setResizable (!enhancerFaceplate_&&!geq&&editor->isResizable(), false);"),
                         ctor.index("setContentNonOwned (editor, true);"))
+        self.assertIn("enhancerFaceplate_=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor)!=nullptr;",ctor)
+        self.assertLess(ctor.index("if(enhancerFaceplate_)setTransparentFaceplate();"),
+                        ctor.index("setContentNonOwned (editor, true);"))
+        face=(ROOT/"src/NativeFxFaceplateWindow.h").read_text(encoding="utf-8")
+        self.assertIn("setOpaque(false)",face)
+        self.assertIn("setBackgroundColour(juce::Colours::transparentBlack)",face)
+        self.assertIn("if(!transparentFaceplate_)juce::DocumentWindow::paint(g);",face)
+        self.assertIn("if(!transparentFaceplate_)juce::DocumentWindow::paintOverChildren(g);",face)
         self.assertIn("auto* geq=svgFaceSizing?dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor):nullptr;",ctor)
         self.assertIn("}else setContentNonOwned (editor, true);",ctor)
         self.assertLess(ctor.index("if(!editor->isResizable())"),

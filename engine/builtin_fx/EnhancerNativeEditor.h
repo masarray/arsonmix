@@ -197,6 +197,25 @@ private:
     static void title(juce::Graphics& g,const juce::String& t,juce::Rectangle<float> r,float size,juce::Colour ink=juce::Colour(0xfff2f3f5)){
         g.setColour(ink);g.setFont(juce::FontOptions(size,juce::Font::bold));g.drawText(t,r,juce::Justification::centred);
     }
+    // Fixed photographic shell, alternate state is confined to the inset
+    // lens. Asset variants have slightly different alpha edges; replacing
+    // the entire PNG caused the metal to jump and an active SMART/A-B lamp
+    // to extinguish as the pointer entered its hitbox.
+    static void buttonPhoto(juce::Graphics& g,juce::Rectangle<float> r,const char* shell,const char* lens,
+                            bool hover=false,bool down=false){
+        image(g,shell,r);
+        const float u=r.getHeight();
+        const auto inner=r.reduced(u*.115f);
+        juce::Graphics::ScopedSaveState clip(g);
+        juce::Path shape;shape.addRoundedRectangle(inner,u*.15f);g.reduceClipRegion(shape);
+        if(lens!=nullptr)image(g,lens,r);
+        if(hover||down){
+            const auto colour=juce::Colour(down?0x50000000u:0x33c9eeffu);
+            g.setGradientFill(juce::ColourGradient(colour,inner.getCentreX(),inner.getY(),
+                colour.withAlpha(0.f),inner.getCentreX(),inner.getBottom(),false));
+            g.fillRect(inner);
+        }
+    }
     static void approvedPowerFace(juce::Graphics& g,juce::Rectangle<float> r,armix::ui::FxCaptionPower state,bool enabled,bool over,bool down,bool focus){
         using Power=armix::ui::FxCaptionPower;
         const bool active=state==Power::active,bypassed=state==Power::bypassed||state==Power::inheritedBypass;
@@ -204,7 +223,7 @@ private:
         over=over&&interactive;down=down&&interactive;
         const auto asset=active?(down?"key_power_on_pressed_png":over?"key_power_on_hover_png":"key_power_on_png"):
             bypassed?(down?"key_pressed_png":over?"key_hover_png":"key_neutral_png"):"key_neutral_png";
-        image(g,asset,r);
+        buttonPhoto(g,r,"key_neutral_png",asset);
         const auto centre=r.getCentre();const float u=r.getHeight()/79.f;
         if(enabled&&focus&&!over&&!down){
             const auto edge=juce::Colour(0xffa2dce9);
@@ -220,7 +239,7 @@ private:
         g.strokePath(icon,juce::PathStrokeType(4.8f*u,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
     }
     static void approvedCloseFace(juce::Graphics& g,juce::Rectangle<float> r,bool enabled,bool over,bool down,bool focus){
-        image(g,enabled&&down?"key_close_pressed_png":enabled&&over?"key_close_hover_png":"key_neutral_png",r);
+        buttonPhoto(g,r,"key_neutral_png",enabled&&down?"key_close_pressed_png":enabled&&over?"key_close_hover_png":nullptr);
         const auto c=r.getCentre();const float u=r.getHeight()/79.f;
         const auto line=[&](float dir){g.drawLine(c.x-12*u,c.y-dir*12*u,c.x+12*u,c.y+dir*12*u,5.2f*u);};
         g.setColour(juce::Colour(focus?0xffb9f9ff:0xfff3f5f8));line(1);line(-1);
@@ -238,12 +257,22 @@ private:
         void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,bool over,bool down)override{
             const auto id=b.getComponentID();const char* name=nullptr;
             over=over&&b.isEnabled();down=(down||openMenu==id)&&b.isEnabled();
-            if(id=="smart")name=!lampsOn?"smart_wide_off_png":down?"smart_wide_pressed_png":over?"smart_wide_hover_png":b.getToggleState()?"smart_wide_on_png":"smart_wide_off_png";
-            else if(id=="ab")name=!lampsOn?"header_ab_normal_png":down?"header_ab_pressed_png":over?"header_ab_hover_png":b.getToggleState()?"header_ab_selected_png":"header_ab_normal_png";
-            else if(id=="preset")name=down?"header_preset_pressed_png":over?"header_preset_hover_png":"header_preset_normal_png";
-            else name=down?"key_pressed_png":over?"key_hover_png":"key_neutral_png";
             const auto face=b.getLocalBounds().toFloat();
-            image(g,name,face);
+            if(id=="smart"||id=="ab"){
+                const bool isSmart=id=="smart", selected=lampsOn&&b.getToggleState();
+                const char* shell=isSmart?"smart_wide_off_png":"header_ab_normal_png";
+                if(selected)name=isSmart?"smart_wide_on_png":"header_ab_selected_png";
+                else if(lampsOn)name=isSmart?(down?"smart_wide_pressed_png":over?"smart_wide_hover_png":nullptr)
+                    :(down?"header_ab_pressed_png":over?"header_ab_hover_png":nullptr);
+                // A selected lamp stays selected while hovered or pressed.
+                buttonPhoto(g,face,shell,name,selected&&over,selected&&down);
+            }else if(id=="preset"){
+                name=down?"header_preset_pressed_png":over?"header_preset_hover_png":nullptr;
+                buttonPhoto(g,face,"header_preset_normal_png",name);
+            }else{
+                name=down?"key_pressed_png":over?"key_hover_png":nullptr;
+                buttonPhoto(g,face,"key_neutral_png",name);
+            }
             // Keep the physical face and glyph stationary. Keyboard focus is a
             // local diffuse light, never a native rectangle or layout shift.
             if(b.isEnabled()&&b.hasKeyboardFocus(false)&&!over&&!down){
