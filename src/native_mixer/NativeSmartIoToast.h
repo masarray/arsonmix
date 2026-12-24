@@ -1405,20 +1405,26 @@ private:
         return true;
     }
     void timerCallback() override {
-        if(!isVisible()){stopTimer();return;}
+        // The owner's presentation intent is independent of the native
+        // peer's actual visible flag (Windows can change either one).
+        if(!overlayAvailable||dismissed){stopTimer();return;}
 #if JUCE_WINDOWS
         if(desktopOwnerMoving){startTimer(120);return;}
         if(desktopOwner&&isOnDesktop()){
-            // The OS may hide an owned HWND while the JUCE visible flag stays true.
-            // Reuse the existing animator, with one bounded, non-activating check.
             const auto tick=juce::Time::getMillisecondCounter();
-            if(tick-lastOwnedPopupCheck>=1000u){
+            if(!isVisible()||!isShowing()||tick-lastOwnedPopupCheck>=1000u){
                 lastOwnedPopupCheck=tick;
-                if(auto* popup=getPeer())
-                    (void)armix::ui::win32::ensureOwnedPopupVisible(popup->getNativeHandle(),desktopOwner);
+                if(auto* popup=getPeer()){
+                    if(!armix::ui::win32::ensureOwnedPopupVisible(popup->getNativeHandle(),desktopOwner)){
+                        // Minimized/hidden owner: wait without activating it.
+                        startTimer(500);return;
+                    }
+                    if(!isVisible())syncVisibility();
+                }
             }
         }
 #endif
+        if(!isVisible()){stopTimer();return;}
         if(!isShowing()){startTimer(500);return;} // parent can be hidden without flipping this child flag
         const auto now=juce::Time::getMillisecondCounter();
         const auto elapsed=now-started;
@@ -1451,7 +1457,7 @@ private:
             desktopDragValid=false;
             // An OS-hidden owned peer can still be logically visible.
             // Keep the existing bounded animator alive until its owner returns.
-            if(isVisible()&&overlayAvailable&&desktopOwner&&isOnDesktop())startTimer(500);
+            if(overlayAvailable&&!dismissed&&desktopOwner&&isOnDesktop())startTimer(500);
 #endif
         }else if(!isTimerRunning())scheduleNextFrame(0u);
     }

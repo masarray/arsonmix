@@ -13,7 +13,7 @@ namespace armix::native_mixer {
 struct NativeSmartIoToastRenderProbe {
     static void pulse(NativeSmartIoToast& t) {
 #if JUCE_WINDOWS
-        t.lastOwnedPopupCheck=0;
+        t.lastOwnedPopupCheck=juce::Time::getMillisecondCounter()-1000u;
 #endif
         t.timerCallback();
     }
@@ -68,8 +68,10 @@ int main() {
     ::ShowWindow(hwnd,SW_HIDE);
     pump();
     check(!::IsWindowVisible(hwnd),"native hidden state reproduced");
+    std::cout<<"Hidden peer flags: JUCE visible="<<toast.isVisible()<<" showing="<<toast.isShowing()<<" owner visible="<<::IsWindowVisible(owner)<<" owner iconic="<<::IsIconic(owner)<<"\\n";
     NativeSmartIoToastRenderProbe::pulse(toast);
     pump();
+    std::cout<<"Recovered peer flags: JUCE visible="<<toast.isVisible()<<" showing="<<toast.isShowing()<<" HWND visible="<<::IsWindowVisible(hwnd)<<"\\n";
     check(::IsWindowVisible(hwnd)&&toast.getPeer()==peer,
           "bounded animator restores OS-hidden peer without a new window");
     ::ShowWindow(owner,SW_MINIMIZE);pump();
