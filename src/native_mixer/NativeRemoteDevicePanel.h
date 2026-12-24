@@ -35,6 +35,7 @@ struct RemoteDeviceView {
 // accepted active device label until a fresh host receipt says so.
 class NativeRemoteDevicePanel final:public juce::Component {
 public:
+    static constexpr int auxiliaryMinimumWidth=470,auxiliaryMinimumHeight=356;
     explicit NativeRemoteDevicePanel(const HardwareArtwork& a):art(a){
         setOpaque(true);setLookAndFeel(&look);
         for(auto* c:{&driver,&input,&output}){

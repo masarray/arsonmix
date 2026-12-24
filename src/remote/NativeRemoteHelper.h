@@ -7,6 +7,7 @@
 #include "NativeRemoteRosterGateway.h"
 #include "NativeRemoteDeviceGateway.h"
 #include "NativeRemoteBrowserTransport.h"
+#include "../../engine/remote/RemotePhysicalInputContract.h"
 #include "../../engine/remote/RemoteWireCodec.h"
 #include "../../engine/remote/RemotePlayerTransport.h"
 #include "../native_mixer/CanonicalMixerProjection.h"
@@ -182,6 +183,19 @@ public:
         if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1,std::memory_order_release);browserBusy_.store(false);return 0;}
         return cmd.browserIntent.sequence;
     }
+    std::uint64_t submitPhysicalInput(PhysicalInputIntent q){
+        const auto v=nativeSnapshot();
+        if(stop_.load()||phase()!=HelperPhase::active||!rosterAvailable()||!v||!v->live||serial_==UINT64_MAX)return 0;
+        const auto p=armix::native_mixer::MixerProjection::read(v->data);
+        if(!p||!p->admitted||!p->liveRosterVerified||p->logicalOnly||q.observed!=Revision{p->workspace,p->epoch,p->revision,p->roster})return 0;
+        bool expected=false;if(!rosterBusy_.compare_exchange_strong(expected,true))return 0;
+        q.sequence=++serial_;
+        if(!q.valid()){rosterBusy_.store(false);return 0;}
+        Command cmd;cmd.roster=true;cmd.physicalInput=true;cmd.physical=q;
+        pendingCount_.fetch_add(1,std::memory_order_release);
+        if(!commands_.tryPush(cmd)){pendingCount_.fetch_sub(1);rosterBusy_.store(false);return 0;}
+        return q.sequence;
+    }
     bool playerTransportAvailable()const noexcept{return playerAvailable_.load(std::memory_order_acquire);}
     void selectPlayerTransport(bool selected)noexcept{
         if(playerSelected_.exchange(selected,std::memory_order_acq_rel)!=selected){
@@ -216,7 +230,7 @@ public:
         return cmd.deviceSequence;
     }
 private:
-    struct Command {bool edit=false;Intent scalar{};DetailIntent detail{};bool parameter=false;ParamIntent param{};bool roster=false;RosterIntent rosterIntent{};bool device=false;NativeRemoteDeviceGateway::Choice deviceChoice{};
+    struct Command {bool edit=false;Intent scalar{};DetailIntent detail{};bool parameter=false;ParamIntent param{};bool roster=false;RosterIntent rosterIntent{};bool physicalInput=false;PhysicalInputIntent physical{};bool device=false;NativeRemoteDeviceGateway::Choice deviceChoice{};
         bool browserToggle=false;BrowserTransportIntent browserIntent{};
         std::uint64_t deviceWorkspace=0,deviceRevision=0,deviceSequence=0;
         bool pluginScan=false;std::uint64_t pluginWorkspace=0,pluginSequence=0;
@@ -646,9 +660,9 @@ private:
                                 if(!exchange(c,wire,answer)||!deviceResponse(answer.view(),q.deviceSequence,"IO_ACK",forceDevice)){ok=false;break;}
                                 deviceResultAt=Clock::now();
                             }else if(q.roster){
-                                LanFrame answer;activeRoster_=q.rosterIntent.sequence;
-                                if(!exchange(c,encodeRosterEdit(q.rosterIntent),answer)||
-                                   !rosterResponse(answer.view(),q.rosterIntent.sequence,"ROSTER_ACK",forceRoster)){ok=false;break;}
+                                LanFrame answer;const auto sequence=q.physicalInput?q.physical.sequence:q.rosterIntent.sequence;activeRoster_=sequence;
+                                if(!exchange(c,q.physicalInput?encodePhysicalInput(q.physical):encodeRosterEdit(q.rosterIntent),answer)||
+                                   !rosterResponse(answer.view(),sequence,"ROSTER_ACK",forceRoster)){ok=false;break;}
                                 rosterResultAt=Clock::now()+150ms;
                             }else if(q.parameter){
                                 LanFrame answer;activeParam_=q.param.sequence;

@@ -130,9 +130,13 @@ public:
         }
         const auto rosterAction=request.getProperty("action",{}).toString();
         if(rosterAction=="routingNativeTrackCreate"||rosterAction=="routingNativeBusCreate"||
-           rosterAction=="routingNativeTrackDelete"||rosterAction=="routingNativeBusDelete"||rosterAction=="arsonlinkNativeIdentitySet")
+           rosterAction=="routingNativeTrackDelete"||rosterAction=="routingNativeBusDelete"||rosterAction=="arsonlinkNativeIdentitySet"||rosterAction=="routingNativeSourcePatch")
             roster_.localChanged(armix::native_mixer::decimalId(request.getProperty("channelId",{})).value_or(0));
         const auto fxAction=request.getProperty("action",{}).toString();
+        if(fxAction=="routingFxEditor"){
+            if(auto channel=armix::native_mixer::decimalId(request.getProperty("channelId",{})))params_.localChanged(*channel);
+            return; // revoke queued remote parameter writes before local editor opens
+        }
         if(fxAction=="routingNativeFxRackBypass"||fxAction=="routingNativeFxInsertBypass"){
             if(auto channel=armix::native_mixer::decimalId(request.getProperty("channelId",{}))){edits_.localChanged(*channel);params_.localChanged(*channel);}
             return;
@@ -308,6 +312,22 @@ public:
         if(decodeRosterResult(frame.view(),sequence)){
             if(auto created=roster_.created(sequence);created&&!inScope(ChannelId{created}))scope_.push_back(ChannelId{created});
             reply("ROSTER_RESULT\t"+std::to_string(sequence)+"\t"+std::string(NativeRemoteRosterGateway::name(roster_.result(sequence))));return;
+        }
+        if(frame.view().starts_with("PINPUT\t")){
+            const auto q=decodePhysicalInput(frame.view());if(!q){reply("ERROR\tINVALID_PHYSICAL_INPUT");return;}
+            auto result=NativeRemoteRosterGateway::Result::rejected;
+            if(rosterEnabled_&&!device_.busy()&&q->sequence>lastSequence_){
+                lastSequence_=q->sequence;const auto p=read();
+                if(p&&p->workspace==workspace_){
+                    auto started=roster_.beginPhysical(*p,snapshot_(),*q,[this](auto id){return inScope(id);},double(now()));
+                    if(started.request.isObject()){
+                        remoteDispatching_=true;
+                        struct Reset {bool& flag;~Reset(){flag=false;}} reset{remoteDispatching_};
+                        dispatch_(started.request);result=roster_.result(q->sequence);
+                    }
+                }
+            }
+            reply("ROSTER_ACK\t"+std::to_string(q->sequence)+"\t"+std::string(NativeRemoteRosterGateway::name(result)));return;
         }
         if(frame.view().starts_with("ROSTER_EDIT\t")){
             const auto q=decodeRosterEdit(frame.view());if(!q){reply("ERROR\tINVALID_ROSTER");return;}
@@ -597,6 +617,7 @@ private:
                 if(op!=juce::String(std::string(wireOperation(k))))continue;
                 const auto* f=observeFence(*p,{k,ChannelId{c.id},0});return f&&!f->localEditing;
             }
+            if(op=="REMOTE_INPUT_PATCH")return rosterEnabled_&&(!viewRosterOwns_||(!viewRosterOwns_(0)&&!viewRosterOwns_(c.id)));
             if(op=="DELETE_CHANNEL"||op=="REMOVE_BUS"||op=="SET_PROCESSING_FORMAT"||op=="SET_INPUT_GAIN"||op=="SET_INPUT_POLARITY"){
                 return rosterEnabled_&&(!viewRosterOwns_||(!viewRosterOwns_(0)&&!viewRosterOwns_(c.id)));
             }

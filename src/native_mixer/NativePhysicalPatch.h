@@ -24,6 +24,21 @@ inline bool physicalPatchAdmitted(const MixerProjection& p,const juce::var& s){
         g.getProperty("bindingState",{})!=juce::var("NEEDS_REMAP")&&
         d.getProperty("epoch",{})==decimalText(p.epoch)&&!p.remoteView;
 }
+// Remote input assignment is a separate scoped capability. Keep the
+// general physical/output admission fence unchanged: no helper owns a
+// hardware device, MAIN/MON/EXT or vendor panel.
+inline bool remoteInputPatchAdmitted(const MixerProjection& p,const juce::var& s,std::uint64_t id=0){
+    if(!p.remoteView||!p.admitted||!p.liveRosterVerified||p.logicalOnly||
+       s.getProperty("remoteInputPatch",{})!=juce::var(true))return false;
+    const auto d=s.getProperty("device",{});
+    if(!d.getProperty("inputEndpoints",{}).isArray()||!d.getProperty("enabledInputs",{}).isArray())return false;
+    if(!id)return true;
+    const auto* row=p.find(id);const auto it=p.remoteOps.find(id);
+    return row&&row->role=="INPUT"&&row->known&&it!=p.remoteOps.end()&&it->second.contains("REMOTE_INPUT_PATCH");
+}
+inline bool inputPatchAdmitted(const MixerProjection& p,const juce::var& s,std::uint64_t id=0){
+    return physicalPatchAdmitted(p,s)||remoteInputPatchAdmitted(p,s,id);
+}
 inline bool hasLogicalOutputReference(const juce::var& s,std::uint64_t id){
     const auto refs=s.getProperty("logicalOutputRegistry",{}).getProperty("references",{});
     if(auto* rows=refs.getArray())for(const auto& x:*rows)if(x.getProperty("channelId",{})==decimalText(id))return true;
@@ -47,7 +62,7 @@ inline juce::String logicalExternalPortId(const juce::var& s,std::uint64_t id){
 inline std::vector<PhysicalChoice> physicalChoices(const MixerProjection& p,const juce::var& s,
                                                     std::uint64_t id,bool ext){
     const auto* row=p.find(id);
-    if(!row||!row->known||!physicalPatchAdmitted(p,s)||
+    if(!row||!row->known||!(ext?physicalPatchAdmitted(p,s):inputPatchAdmitted(p,s,id))||
        (ext?(row->role!="INPUT"&&row->role!="GROUP"&&row->role!="FX_RETURN"):row->role!="INPUT"))return {};
     const auto d=s.getProperty("device",{});
     if(ext&&(d.getProperty("backend",{})!=juce::var("ASIO")||hasLogicalOutputReference(s,id)))return {};
@@ -86,8 +101,9 @@ inline std::vector<PhysicalChoice> physicalChoices(const MixerProjection& p,cons
 // Strip IN shares the desktop source picker, not the physical pin matrix.
 inline std::vector<PhysicalChoice> mixerInputChoices(const MixerProjection& p,const juce::var& s,std::uint64_t id){
     const auto* row=p.find(id);
-    if(!row||!row->known||row->role!="INPUT"||!physicalPatchAdmitted(p,s))return {};
+    if(!row||!row->known||row->role!="INPUT"||!inputPatchAdmitted(p,s,id))return {};
     auto choices=physicalChoices(p,s,id,false);
+    if(p.remoteView)return choices;
     if(choices.empty())choices.push_back({"None","NONE",-1,-1});
     choices.push_back({"Music Player","PLAYER",-1,-1,"1"});
     choices.push_back({"SoundPad","PLAYER",-1,-1,"2"});
@@ -237,7 +253,7 @@ inline std::vector<RoutingMatrixRow> routingMatrixRows(const MixerProjection& p,
                 admitted&&routed?physicalExtLabel(s,c.id):juce::String("Unavailable")};
         if(p.remoteView)row.external=c.role=="MAIN"?mixerMainOutLabel(p,s):
             c.role=="MONITOR"?mixerMainMonitorLabel(p,s):stripExtLabel(p,s,c.id);
-        row.canInput=ready&&admitted&&c.known&&c.role=="INPUT"&&device.getProperty("inputEndpoints",{}).isArray()&&device.getProperty("enabledInputs",{}).isArray();
+        row.canInput=ready&&inputPatchAdmitted(p,s,c.id)&&c.known&&c.role=="INPUT"&&device.getProperty("inputEndpoints",{}).isArray()&&device.getProperty("enabledInputs",{}).isArray();
         row.canOutput=ready&&p.allows(c,"APPLY_WIRE_TRANSACTION");
         const bool asio=device.getProperty("backend",{})==juce::var("ASIO");
         const bool logical=hasLogicalOutputReference(s,c.id);
@@ -305,7 +321,7 @@ inline std::uint64_t assistantInputSuggestion(const MixerProjection& p,const juc
 inline std::optional<PhysicalChoice> customStereoInputChoice(const MixerProjection& p,const juce::var& s,
                                                             std::uint64_t id,int left,int right){
     const auto* c=p.find(id);
-    if(!c||!c->known||c->role!="INPUT"||left==right||!physicalPatchAdmitted(p,s)||
+    if(!c||!c->known||c->role!="INPUT"||left==right||!inputPatchAdmitted(p,s,id)||
        s.getProperty("driverReadbackStale",false)!=juce::var(false))return {};
     const auto pins=verifiedPhysicalPins(s,false);
     const auto l=pins.find(left),r=pins.find(right);
@@ -461,7 +477,7 @@ public:
     }
     void observe(const MixerProjection& p,const juce::var& s,double now){
         if(!pending)return;
-        if(!physicalPatchAdmitted(p,s)||p.epoch!=pending->epoch||p.workspace!=pending->workspace||!p.find(pending->channel)){
+        if(!(pending->ext?physicalPatchAdmitted(p,s):inputPatchAdmitted(p,s,pending->channel))||p.epoch!=pending->epoch||p.workspace!=pending->workspace||!p.find(pending->channel)){
             status="Physical patch context changed";pending.reset();return;
         }
         if(pending->ack&&physicalChoiceMatches(s,pending->channel,pending->ext,pending->choice,pending->ticket)){

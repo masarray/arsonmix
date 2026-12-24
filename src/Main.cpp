@@ -1637,7 +1637,7 @@ public:
                         if(remoteHelp_)remoteHelp_->ack(ack);
                         if(error.isEmpty())emitApprovedNativeSnapshot();
                     }else if(action=="routingM4Control"||action=="routingNativeFxRackBypass"||action=="routingNativeFxInsertBypass"||
-                            action=="routingNativeTrackCreate"||action=="routingNativeBusCreate"||action=="routingNativeTrackDelete"||action=="routingNativeBusDelete")onAction(request);
+                            action=="routingNativeTrackCreate"||action=="routingNativeBusCreate"||action=="routingNativeTrackDelete"||action=="routingNativeBusDelete"||action=="routingNativeSourcePatch")onAction(request);
                     else handleApprovedNativeControl(request);
                 },
                 [this](const armix::remote::ControlTarget& target){
@@ -5861,8 +5861,8 @@ private:
         return target;
     }
 #if defined(ARMIX_ARSONLINK_LAN_DEV)
-    // Use the existing built-in parameter descriptors and audio mailbox, not
-    // arbitrary setStateInformation or a second DSP state/parameter owner.
+    // Use the existing built-in audio mailbox and isolated VST3 worker
+    // receipts, not arbitrary setStateInformation or a second DSP owner.
     armix::mixer::LiveChannelFxGraph::InstanceLease remoteBuiltinParamLease(
         const armix::remote::ParamSelection& s) {
         const auto instance=armix::remote::NativeRemoteParamGateway::jstr(s.instance);
@@ -5874,13 +5874,16 @@ private:
         if(!p||!p->admitted||!p->liveRosterVerified||p->logicalOnly||!row||!row->known)return {};
         for(std::size_t i=0;i<row->effects.size();++i){
             const auto& f=row->effects[i];
-            if(f.instance!=instance||f.catalog!=catalog)continue;
+            if(f.instance!=instance||armix::remote::NativeRemotePluginCatalog::wireId(f.catalog)!=catalog)continue;
             auto owner=engine_.leaseNativeVst3Editor(p->epoch,p->revision,
                 armix::mixer::ChannelId{s.channel},i,instance);
             if(!owner||!owner->processor||owner->processFaulted()||
-               owner->instanceId!=instance||owner->catalogId!=catalog)return {};
-            if(!dynamic_cast<armix::builtin_fx::NativeMidiScalarOwner*>(owner->processor.get()))return {};
-            return owner;
+               owner->instanceId!=instance||owner->catalogId!=f.catalog)return {};
+            if(dynamic_cast<armix::builtin_fx::NativeMidiScalarOwner*>(owner->processor.get()))return owner;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+            if(dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(owner->processor.get()))return owner;
+#endif
+            return {};
         }
         return {};
     }
@@ -5888,8 +5891,27 @@ private:
         const armix::remote::ParamSelection& s) {
         auto lease=remoteBuiltinParamLease(s);
         if(!lease)return {};
-        auto& scalar=*dynamic_cast<armix::builtin_fx::NativeMidiScalarOwner*>(lease->processor.get());
         armix::remote::NativeRemoteParamGateway::Rows rows;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(auto* runtime=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(lease->processor.get())){
+            // Canonical vendor parameter identities from the host worker.
+            // The remote UI is normalized controls, not the vendor editor.
+            const bool localOwner=runtime->remoteParameterLocalOwnerActive();
+            for(const auto& info:runtime->browseParameters()){
+                if(rows.size()>=128)break;
+                armix::remote::DetailToken<128> stable;
+                if(!stable.assign(info.id.toStdString())||stable.view().empty())continue;
+                const auto rd=runtime->midiParameterReadback(info.id,info.toggle);if(!rd)continue;
+                armix::midi::Accepted a{rd->value,1,rd->pendingTicket,rd->settledTicket,
+                    rd->pendingValue,rd->settledValue,rd->settledOk,rd->steps};
+                if(!armix::midi::valid(a)||std::any_of(rows.begin(),rows.end(),[&](const auto& r){return r.id==info.id;}))continue;
+                rows.push_back({info.id,armix::remote::NativeRemotePluginCatalog::label(info.name,"Parameter",48),a,
+                    !localOwner&&!rd->pendingTicket});
+            }
+            return rows;
+        }
+#endif
+        auto& scalar=*dynamic_cast<armix::builtin_fx::NativeMidiScalarOwner*>(lease->processor.get());
         if(scalar.midiCount()>128)return rows;
         for(std::size_t i=0;i<scalar.midiCount();++i){
             const auto spec=scalar.midiSpec(i);const auto accepted=scalar.midiRead(i);
@@ -5907,6 +5929,20 @@ private:
         const armix::remote::ParamSelection& s,const juce::String& id,double normalized,
         const std::shared_ptr<std::atomic<std::uint64_t>>& fence,std::uint64_t generation) {
         auto lease=remoteBuiltinParamLease(s);if(!lease)return {};
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(auto* runtime=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(lease->processor.get())){
+            if(runtime->remoteParameterLocalOwnerActive())return {};
+            for(const auto& info:runtime->browseParameters())if(info.id==id){
+                const auto before=runtime->midiParameterReadback(id,info.toggle);
+                if(!before||before->pendingTicket||
+                   !runtime->queueMidiParameterValue(id,info.toggle,float(normalized),fence,generation))return {};
+                const auto accepted=runtime->midiParameterReadback(id,info.toggle);if(!accepted)return {};
+                const auto ticket=accepted->pendingTicket?accepted->pendingTicket:accepted->settledTicket;
+                return {ticket!=0&&ticket!=before->settledTicket,ticket};
+            }
+            return {};
+        }
+#endif
         auto& scalar=*dynamic_cast<armix::builtin_fx::NativeMidiScalarOwner*>(lease->processor.get());
         if(scalar.midiPending()||!scalar.midiNativeQuiescent())return {};
         const auto token=id.toStdString();
@@ -18293,7 +18329,7 @@ private:
     {
         auto action = args.getProperty ("action", {}).toString();
 #if defined(ARMIX_ARSONLINK_LAN_DEV)
-        if(remoteHelp_&&(action=="routingNativeTrackCreate"||action=="routingNativeBusCreate"||action=="routingNativeTrackDelete"||action=="routingNativeBusDelete"))remoteHelp_->localIntent(args);
+        if(remoteHelp_&&(action=="routingNativeTrackCreate"||action=="routingNativeBusCreate"||action=="routingNativeTrackDelete"||action=="routingNativeBusDelete"||action=="routingFxEditor"||action=="routingNativeSourcePatch"))remoteHelp_->localIntent(args);
         if(remoteHelp_&&(action=="playerPlay"||action=="playerPause"||action=="playerStop"||action=="playerPrevious"||action=="playerNext"||
             action=="playerSelect"||action=="playerPlayNow"||action=="playerSeek"||action=="playerChooseOutput"||
             action=="playerSelectSetlist"||action=="playerDeleteSetlist"||action=="playerNewSetlist"||action=="playerMoveSong"||

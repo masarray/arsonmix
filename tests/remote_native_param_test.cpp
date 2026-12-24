@@ -78,5 +78,28 @@ int main(){
     assert(wait([&]{const auto v=client->paramView();return v&&v->live&&v->revision>=ack.minReadbackRevision&&std::abs(v->rows[0].normalized-.25f)<.001f;}));
     assert(std::abs(owner.raw+45.)<.001f);
     client->stop();host.stop();
+    // External identity is a host-owned opaque catalogue token. The same
+    // typed gateway requires exact live instance, then a real settled
+    // mailbox receipt; no arbitrary vendor path or second processor.
+    auto graph=snapshot.getProperty("graph",{}),row=graph.getProperty("channels",{})[0],fx=row.getProperty("inserts",{})[0];
+    const juce::String localKey("C:/HOST_PRIVATE/test.vst3|7|0");
+    fx.getDynamicObject()->setProperty("catalogId",localKey);
+    p=armix::native_mixer::MixerProjection::read(snapshot);assert(p);
+    NativeRemoteParamGateway ext(read,write);
+    q.selection.catalog.assign(NativeRemotePluginCatalog::wireId(localKey).toStdString());
+    assert(q.selection.catalog.view().starts_with("host-vst3:"));
+    state=ext.state(*p,q.selection,scope);assert(state);
+    assert(!juce::JSON::toString(*state,true).contains("HOST_PRIVATE"));
+    q.sequence=3;q.normalized=.6;q.fence=*armix::native_mixer::decimalId(state->getProperty("fence",{}));
+    assert(ext.begin(*p,q,scope,0)==NativeRemoteParamGateway::Result::pending);
+    ext.service(p,scope,1);assert(ext.busy());
+    owner.serviceMidiScalar();ext.service(p,scope,2);
+    assert(ext.result(q.sequence)==NativeRemoteParamGateway::Result::accepted&&std::abs(owner.raw+24.)<.001);
+    // Local editor ownership revokes a queued packet before application.
+    state=ext.state(*p,q.selection,scope);q.fence=*armix::native_mixer::decimalId(state->getProperty("fence",{}));
+    q.sequence=4;q.normalized=.8;
+    assert(ext.begin(*p,q,scope,3)==NativeRemoteParamGateway::Result::pending);
+    ext.localChanged(1);owner.serviceMidiScalar();ext.service(p,scope,4);
+    assert(ext.result(q.sequence)==NativeRemoteParamGateway::Result::rejected&&std::abs(owner.raw+24.)<.001);
     std::cout<<"ARSONLINK_NATIVE_PARAMETER_MAILBOX_RECEIPT_REVOKE_PASS\n";
 }
