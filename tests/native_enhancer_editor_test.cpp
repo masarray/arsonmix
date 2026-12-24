@@ -309,6 +309,62 @@ int main(int argc,char** argv){
         auto hostRaster=window.createComponentSnapshot(window.getLocalBounds(),true,1.f);
         check(hostRaster.getPixelAt(0,0).getAlpha()==0&&hostRaster.getPixelAt(hostRaster.getWidth()-1,0).getAlpha()==0,
               "host raster preserves transparent corners");
+#if defined(_WIN32)
+        // The previous test stopped before desktop creation: that missed the
+        // actual Windows layered-peer presentation regression. Use the real
+        // host mounting path with a genuinely visible mixer owner and verify
+        // the visible client and the native render context, not just JUCE
+        // component pixels.
+        juce::DocumentWindow mixer("Mixer owner",juce::Colour(0xff15191e),0);
+        mixer.centreWithSize(600,400);mixer.setVisible(true);
+        const auto expected=compareView->getLocalBounds();
+        check(expected.getWidth()==930&&expected.getHeight()==423,"authored V2 geometry");
+        window.centreWithSize(window.getWidth(),window.getHeight());
+        window.mountHardwareFaceplatePeer();
+        armix::ui::placeFloatingEditor(window,mixer,true);
+        check(armix::ui::attachOwnedFloatingWindow(window,mixer),"native mixer owner");
+        window.setVisible(true);
+        window.toFront(true);
+        const auto verify=[&](){
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(150);
+            check(armix::ui::verifyOwnedFloatingPresentation(window,mixer),"real owned window presented");
+            auto* peer=window.getPeer();
+            check(peer&&window.isOpaque()&&window.getLocalBounds()==expected&&compareView->getBounds()==expected,
+                  "actual opaque HWND retains authored V2 geometry and content");
+            const auto native=peer->getBounds();
+            check(std::abs(native.getWidth()-expected.getWidth())<=1&&std::abs(native.getHeight()-expected.getHeight())<=1,
+                  "native client is full-size, not a miniature");
+            check(armix::ui::win32::hardwareWindowRegionMatches(peer->getNativeHandle(),1860,70),
+                  "native region follows rounded V2 hardware silhouette");
+            window.repaint();
+            peer->performAnyPendingRepaintsNow();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(150);
+            auto nativeRaster=juce::createSnapshotOfNativeWindow(peer->getNativeHandle());
+            check(nativeRaster.isValid()&&nativeRaster.getWidth()>=expected.getWidth()/2&&
+                  nativeRaster.getHeight()>=expected.getHeight()/2,
+                  "native peer raster is full-size");
+            int bright=0;
+            for(int y=nativeRaster.getHeight()/20;y<nativeRaster.getHeight()*9/10;y+=5)
+                for(int x=nativeRaster.getWidth()/20;x<nativeRaster.getWidth()*19/20;x+=5)
+                    if(nativeRaster.getPixelAt(x,y).getBrightness()>.35f)++bright;
+            check(bright>100,"visible native peer contains the real luminous hardware face");
+            return nativeRaster;
+        };
+        (void)verify();
+        auto* firstPeer=window.getPeer();
+        window.setVisible(false);
+        check(!window.isVisible(),"close hides V2");
+        window.setVisible(true);window.toFront(true);
+        check(window.getPeer()==firstPeer,"reopen retains the ordinary native peer");
+        const auto reopenedRaster=verify();
+        if(argc==2){
+            const auto path=juce::File::getCurrentWorkingDirectory().getChildFile(argv[1]).getSiblingFile("enhancer-native-owned-peer.png");
+            check(!path.exists()||path.deleteFile(),"replace old peer screenshot");
+            juce::FileOutputStream out(path);
+            check(out.openedOk()&&juce::PNGImageFormat().writeImageToStream(reopenedRaster,out),"owned-window screenshot");
+        }
+        window.setVisible(false);mixer.setVisible(false);
+#endif
         window.clearContentComponent();
     }
 }
