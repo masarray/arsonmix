@@ -214,7 +214,8 @@ public:
            armix::ui::win32::attachOwnedPopup(attachedPeer->getNativeHandle(),handle)){
             // Native ownership, not a global topmost flag, controls stacking.
             // A hidden popup can be restored without activation when its mixer returns.
-            if(placementChanged)layoutDesktop();
+            if(placementChanged||(!desktopPosition&&!safeScreenArea.contains(getScreenBounds())))layoutDesktop();
+            if(isVisible()&&!verifyDefaultPlacement(safeScreenArea))return false;
             if(isVisible()){
                 (void)armix::ui::win32::ensureOwnedPopupVisible(attachedPeer->getNativeHandle(),handle);
                 if(!isTimerRunning())startTimer(500);
@@ -263,7 +264,7 @@ public:
             setVisible(wasVisible);
             return false;
         }
-        desktopOwner=handle;
+        desktopOwner=handle;desktopPresentationFailures=desktopPlacementFailures=0;
         desktopOwnerComponent=&owner;
         setVisible(wasVisible);
         if(wasVisible){
@@ -492,7 +493,14 @@ public:
     void showAssistant(bool recoverPosition=false){
         dismissed=false;
 #if JUCE_WINDOWS
-        if(recoverPosition)desktopPosition.reset();
+        if(recoverPosition){
+            desktopPosition.reset();
+            // Show is an explicit rescue command. A compositor can report
+            // a layered HWND visible while its pixels are absent; never
+            // require that same OS peer to recover the robot. Reattach the
+            // existing component to its mixer once, without restarting it.
+            if(isOnDesktop()&&fallbackParent)restoreEmbeddedAssistant();
+        }
 #else
         juce::ignoreUnused(recoverPosition);
 #endif
@@ -915,6 +923,40 @@ private:
         if(!display)return {};
         return displays.physicalToLogical(physical,display);
     }
+    bool verifyDefaultPlacement(juce::Rectangle<int> safe){
+        if(desktopPosition||desktopOwnerMoving||dragHeld||!fallbackParent||
+           safe.getWidth()<minimumWidth||
+           safe.getHeight()<desiredBubbleHeight(std::min(preferredWidth,safe.getWidth()))){
+            desktopPlacementFailures=0;return true;
+        }
+        if(safe.contains(getScreenBounds())){desktopPlacementFailures=0;return true;}
+        const auto owner=static_cast<HWND>(desktopOwner);
+        if(!::IsWindowVisible(owner)||::IsIconic(owner))return true;
+        // A native peer may refuse the re-anchor after a rare restore or
+        // DPI transition. Two distinct presentation observations suffice;
+        // preserve the live robot in the mixer instead of repeated moves.
+        if(++desktopPlacementFailures<2)return true;
+        restoreEmbeddedAssistant();syncVisibility();return false;
+    }
+    void restoreEmbeddedAssistant(){
+        const auto owner=desktopOwner;
+        const auto wasVisible=isVisible();
+        auto* parent=fallbackParent.getComponent();
+        if(!parent)return;
+        const auto globalSafe=desktopSafeInOwner.translated(desktopOwnerBounds.getX(),desktopOwnerBounds.getY());
+        setVisible(false);
+        armix::ui::win32::removePopupOwnerMoveObserver(owner,this);
+        desktopOwner=nullptr;desktopOwnerComponent=nullptr;desktopOwnerMoving=false;
+        desktopFailedOwner=owner; // fallback lasts for this owner, not all future sessions
+        if(isOnDesktop())removeFromDesktop();
+        parent->addChildComponent(*this);
+        setAlwaysOnTop(true); // only within that mixer, never system-wide
+        auto safe=parent->getLocalArea(nullptr,globalSafe).getIntersection(parent->getLocalBounds());
+        if(safe.getWidth()<minimumWidth||safe.getHeight()<preferredHeight)safe=parent->getLocalBounds().reduced(10);
+        placeIn(safe,std::min(preferredWidth,safe.getWidth()));
+        setVisible(wasVisible);
+        if(wasVisible)toFront(false);
+    }
     void ownerMoveChanged(bool moving){
         if(desktopOwnerMoving==moving)return;
         desktopOwnerMoving=moving;
@@ -927,13 +969,20 @@ private:
     }
     void layoutDesktop(){
         if(dragHeld||desktopOwnerMoving)return;
+        // Minimized owner coordinates are not a placement target.
+        if(desktopOwner){
+            const auto h=static_cast<HWND>(desktopOwner);
+            if(!::IsWindowVisible(h)||::IsIconic(h))return;
+        }
+        if(auto* owner=desktopOwnerComponent.getComponent())desktopOwnerBounds=owner->getScreenBounds();
         const auto& displays=juce::Desktop::getInstance().getDisplays();
         const auto* display=desktopPosition?displays.getDisplayForPoint(*desktopPosition):nullptr;
         // JUCE returns the *nearest* display for a removed monitor's position.
         // Restore the safe default on the current owner screen in that case.
         if(!display||!desktopPosition||!display->logicalBounds.contains(desktopPosition->toFloat())){
             desktopPosition.reset();
-            display=displays.getDisplayForRect(desktopOwnerBounds);
+            const auto safe=desktopSafeInOwner.translated(desktopOwnerBounds.getX(),desktopOwnerBounds.getY());
+            display=displays.getDisplayForRect(safe.isEmpty()?desktopOwnerBounds:safe);
         }
         if(!display)display=displays.getPrimaryDisplay();
         if(!display)return;
@@ -960,6 +1009,10 @@ private:
                      :armix::ui::popup::firstPlacement(work,desired);
         const juce::Rectangle<int> bounds{placed.x,placed.y,placed.w,placed.h};
         if(bounds!=getBounds())setBounds(bounds);
+        // After native hide/minimize/restore, JUCE's cached bounds can
+        // already equal the desired rectangle while the actual HWND drifted.
+        // Only correct a differing native peer, once, without activation.
+        if(auto* peer=getPeer();isOnDesktop()&&peer->getBounds()!=bounds)peer->setBounds(bounds,false);
     }
     juce::File desktopPositionFile;
     std::optional<juce::Point<int>> desktopPosition;
@@ -967,6 +1020,7 @@ private:
     void* desktopOwner=nullptr;
     bool desktopOwnerMoving=false,desktopDragValid=false;
     juce::uint32 lastOwnedPopupCheck=0;
+    unsigned desktopPresentationFailures=0,desktopPlacementFailures=0;
     armix::ui::win32::PopupDragAnchor desktopDragAnchor;
     juce::Component::SafePointer<juce::Component> desktopOwnerComponent;
     void* desktopFailedOwner=nullptr;
@@ -1405,20 +1459,39 @@ private:
         return true;
     }
     void timerCallback() override {
-        if(!isVisible()){stopTimer();return;}
+        // The owner's presentation intent is independent of the native
+        // peer's actual visible flag (Windows can change either one).
+        if(!overlayAvailable||dismissed){stopTimer();return;}
 #if JUCE_WINDOWS
         if(desktopOwnerMoving){startTimer(120);return;}
         if(desktopOwner&&isOnDesktop()){
-            // The OS may hide an owned HWND while the JUCE visible flag stays true.
-            // Reuse the existing animator, with one bounded, non-activating check.
             const auto tick=juce::Time::getMillisecondCounter();
-            if(tick-lastOwnedPopupCheck>=1000u){
+            if(!isVisible()||!isShowing()||tick-lastOwnedPopupCheck>=1000u){
                 lastOwnedPopupCheck=tick;
-                if(auto* popup=getPeer())
-                    (void)armix::ui::win32::ensureOwnedPopupVisible(popup->getNativeHandle(),desktopOwner);
+                if(auto* popup=getPeer()){
+                    const bool wasHidden=!isVisible()||!::IsWindowVisible(static_cast<HWND>(popup->getNativeHandle()));
+                    if(!armix::ui::win32::ensureOwnedPopupVisible(popup->getNativeHandle(),desktopOwner)){
+                        // Minimized/hidden owner is not a fault. If the
+                        // visible owner cannot present its popup twice,
+                        // degrade to the mixer child without retry churn.
+                        const auto owner=static_cast<HWND>(desktopOwner);
+                        if(::IsWindowVisible(owner)&&!::IsIconic(owner)){
+                            if(++desktopPresentationFailures>=2&&fallbackParent){
+                                restoreEmbeddedAssistant();syncVisibility();return;
+                            }
+                        }else desktopPresentationFailures=0;
+                        startTimer(500);return;
+                    }
+                    desktopPresentationFailures=0;
+                    if(!isVisible())syncVisibility();
+                    if(wasHidden&&!desktopPosition)layoutDesktop(); // recovered HWND follows its current owner
+                    if(!desktopPosition&&!verifyDefaultPlacement(desktopSafeInOwner.translated(
+                        desktopOwnerBounds.getX(),desktopOwnerBounds.getY())))return;
+                }
             }
         }
 #endif
+        if(!isVisible()){stopTimer();return;}
         if(!isShowing()){startTimer(500);return;} // parent can be hidden without flipping this child flag
         const auto now=juce::Time::getMillisecondCounter();
         const auto elapsed=now-started;
@@ -1451,7 +1524,7 @@ private:
             desktopDragValid=false;
             // An OS-hidden owned peer can still be logically visible.
             // Keep the existing bounded animator alive until its owner returns.
-            if(isVisible()&&overlayAvailable&&desktopOwner&&isOnDesktop())startTimer(500);
+            if(overlayAvailable&&!dismissed&&desktopOwner&&isOnDesktop())startTimer(500);
 #endif
         }else if(!isTimerRunning())scheduleNextFrame(0u);
     }
