@@ -9,6 +9,18 @@ WIN32_HEADER=(ROOT/"src/NativeFxWin32Owner.h").read_text(encoding="utf-8")
 WIN32=(ROOT/"src/NativeFxWin32Owner.cpp").read_text(encoding="utf-8")
 
 class NativeFxWindowLifecycle(unittest.TestCase):
+    def test_enhancer_v2_peer_created_after_authored_face_size(self):
+        ctor=HOST.split("PluginEditorWindow (const juce::String& title",1)[1].split(
+            "void present (bool centreOnMixer",1)[0]
+        self.assertIn("!isEnhancerV2Faceplate(editorOwner.get())",ctor)
+        self.assertLess(ctor.index("setContentNonOwned (editor, true);"),
+                        ctor.index("mountHardwareFaceplatePeer();"))
+        face=(ROOT/"src/NativeFxFaceplateWindow.h").read_text(encoding="utf-8")
+        mount=face.split("void mountHardwareFaceplatePeer()",1)[1].split("void refreshHardwareFaceplateRegion",1)[0]
+        self.assertLess(mount.index("setOpaque(true)"),mount.index("addToDesktop()"))
+        self.assertIn("enhancerPreferredSize_",HOST)
+        self.assertIn("juce::createSnapshotOfNativeWindow", (ROOT/"tests/native_enhancer_editor_test.cpp").read_text(encoding="utf-8"))
+
     def test_juce_active_editor_registration_released_before_deletion(self):
         self.assertIn("editor->processor.editorBeingDeleted(editor);",OWNER)
         self.assertLess(OWNER.index("editor->processor.editorBeingDeleted(editor);"),
@@ -39,7 +51,7 @@ class NativeFxWindowLifecycle(unittest.TestCase):
         self.assertLess(ctor.index("setResizable (!enhancerFaceplate_&&!geq&&editor->isResizable(), false);"),
                         ctor.index("setContentNonOwned (editor, true);"))
         self.assertIn("enhancerFaceplate_=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor)!=nullptr;",ctor)
-        self.assertLess(ctor.index("if(enhancerFaceplate_)setTransparentFaceplate();"),
+        self.assertLess(ctor.index("setTransparentFaceplate();"),
                         ctor.index("setContentNonOwned (editor, true);"))
         face=(ROOT/"src/NativeFxFaceplateWindow.h").read_text(encoding="utf-8")
         self.assertIn("setOpaque(false)",face)

@@ -449,10 +449,19 @@ public:
 
 class PluginEditorWindow final : public armix::ui::NativeFxFaceplateWindow, private juce::AsyncUpdater
 {
+    static bool isEnhancerV2Faceplate(juce::AudioProcessorEditor* editor) noexcept {
+#if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
+        return dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor)!=nullptr;
+#else
+        juce::ignoreUnused(editor);
+        return false;
+#endif
+    }
 public:
     PluginEditorWindow (const juce::String& title, armix::ui::HostedAudioEditor editorOwner,
                         juce::Component& mixer,bool svgFaceSizing=false)
-        : NativeFxFaceplateWindow (title, juce::Colour (0xff14212a), allButtons),
+        : NativeFxFaceplateWindow (title, juce::Colour (0xff14212a), allButtons,
+                                    !isEnhancerV2Faceplate(editorOwner.get())),
           mixer_ (mixer), ownedEditor_(std::move(editorOwner))
     {
         auto* editor=ownedEditor_.get();
@@ -540,7 +549,10 @@ public:
 #if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
         enhancerFaceplate_=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor)!=nullptr;
 #endif
-        if(enhancerFaceplate_)setTransparentFaceplate();
+        if(enhancerFaceplate_){
+            enhancerPreferredSize_={editor->getWidth(),editor->getHeight()};
+            setTransparentFaceplate();
+        }
         setContentOwnsChrome(enhancerFaceplate_||opticFaceplate||antiValsFaceplate||benderFaceplate_||alosisFaceplate||geq!=nullptr);
         if(alosisFaceplate){
             const auto prefs=machineSettingsDirectory().getChildFile("alosis-editor-scale-v1.txt");
@@ -591,7 +603,11 @@ public:
             });
         }else setContentNonOwned (editor, true);
         editor->addMouseListener(this,true); // descendant JUCE controls, not a new editor owner
+        if(enhancerFaceplate_)setSize(enhancerPreferredSize_.x,enhancerPreferredSize_.y);
         centreWithSize(getWidth(),getHeight());
+        // Enhancer V2's authored face is fitted before the first HWND.
+        // Avoid creating/reconfiguring a tiny empty layered peer.
+        if(enhancerFaceplate_)mountHardwareFaceplatePeer();
         // A Win32-owned floating editor stays above THIS mixer, not every app.
         // Attach after bounds are set (JUCE 8 native owned-popup coordinates).
         (void) armix::ui::attachOwnedFloatingWindow (*this, mixer);
@@ -688,7 +704,22 @@ public:
         ownedEditor_.reset(); // unregister active editor before the lease is released
     }
     bool presentationConfirmed() {
-        return armix::ui::verifyOwnedFloatingPresentation(*this,mixer_);
+        const bool shown=armix::ui::verifyOwnedFloatingPresentation(*this,mixer_);
+        if(!shown||!enhancerFaceplate_)return shown;
+        // A visible HWND alone can be a tiny stale client. Recover the
+        // authored V2 size once at the same position, never during painting.
+        const auto matches=[this]{
+            const auto* peer=getPeer();
+            const auto bounds=peer?peer->getBounds():juce::Rectangle<int>{};
+            return getWidth()==enhancerPreferredSize_.x&&getHeight()==enhancerPreferredSize_.y
+                &&std::abs(bounds.getWidth()-enhancerPreferredSize_.x)<=1
+                &&std::abs(bounds.getHeight()-enhancerPreferredSize_.y)<=1;
+        };
+        if(matches())return true;
+        setSize(enhancerPreferredSize_.x,enhancerPreferredSize_.y);
+        armix::ui::placeFloatingEditor(*this,mixer_,false);
+        refreshHardwareFaceplateRegion();
+        return matches();
     }
     void visibilityChanged() override {
         if(!isShowing())nativeCaptionDrag_.end();
@@ -788,8 +819,7 @@ private:
     }
     void handleAsyncUpdate() override {
 #if defined(_WIN32) && defined(ARMIX_NATIVE_ENHANCER_EDITOR)
-        if(enhancerFaceplate_&&isShowing())if(auto* peer=getPeer())
-            (void)armix::ui::win32::clipHardwareWindow(peer->getNativeHandle(),1860,70);
+        if(enhancerFaceplate_&&isShowing())refreshHardwareFaceplateRegion();
 #endif
         if(fixedFace_&&isShowing())
             (void)fixedFace_->applyHostCorner(*this,armix::builtin_fx::GraphicEq31Editor::chassisCornerRadius);
@@ -799,6 +829,7 @@ private:
 #endif
     }
     bool enhancerFaceplate_=false,benderFaceplate_=false;
+    juce::Point<int> enhancerPreferredSize_;
     std::unique_ptr<juce::NativeScaleFactorNotifier> benderScale_;
     juce::Component& mixer_; // ConsoleWindow outlives all editor windows.
     armix::ui::HostedAudioEditor ownedEditor_;
