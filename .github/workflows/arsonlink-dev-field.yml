@@ -13,7 +13,7 @@ jobs:
       ${{ github.repository == 'masarray/arsonmix' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.head_ref == 'feature/arsonlink-r0-policy' &&
-          github.event.before == '5454356d9b3a386b26258b938e2d46fdaefe25e9' }}
+          github.event.before == 'f5664a6d0fa38a42b0f6319d8015b27c743ef49a' }}
     runs-on: windows-2022
     timeout-minutes: 75
     env:
@@ -36,7 +36,7 @@ jobs:
           git diff --quiet $canonical HEAD -- assets/fx/enhancer-native/v2 cmake/NativeEnhancerArtwork.cmake engine/builtin_fx/EnhancerNativeEditor.h engine/builtin_fx/enhancer src/FxCaptionPowerControl.h tests/native_enhancer_editor_test.cpp src/native_mixer/NativeBrowserWorkspace.h cmake/AntiValsNative.cmake .github/workflows/native-mixer-hardware.yml
           if ($LASTEXITCODE -ne 0) { throw 'COMBINED_ENHANCER_BROWSER_OR_ANTIVALS_SOURCE_DRIFT' }
           Write-Host 'COMBINED_CANONICAL_ENHANCER_BROWSER_ANTIVALS_SOURCE_MATCH'
-          $scoped = '1ad4809b2118c74334fcf00c7db81151c76de39f'
+          $scoped = '6a966f2f8a0f384c48726573e4eae92349e6b2bf'
           git diff --quiet $scoped HEAD -- . ':(exclude).github/workflows/arsonlink-dev-field.yml'
           if ($LASTEXITCODE -ne 0) { throw 'R9_SCOPED_SOURCE_DRIFT' }
           Write-Host 'R9_SCOPED_SOURCE_EXACT_MATCH'
