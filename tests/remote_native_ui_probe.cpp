@@ -110,18 +110,7 @@ int main(int argc,char** argv){
     liveSnapshot.getProperty("device",{}).getDynamicObject()->setProperty("playbackDevice","Test interface");
     auto mic=(*hostRows.getArray())[0];mic.getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"IN 1"})"));
     mic.getDynamicObject()->setProperty("inserts",juce::JSON::parse(R"([{"id":"fixture-eq","catalogId":"armix.fixture.eq","name":"Parametric EQ","bypassed":false},{"id":"fixture-comp","catalogId":"armix.fixture.comp","name":"Compressor","bypassed":false}])"));
-    // Actual local host surface before opening Remote. The same accepted
-    // representative roster supplies both material views. No mock or pixels
-    // copied from references; actual native bank, keys, rack, meters and layout.
-    parent.setSize(1280,1032);mixer.setSize(1280,1032);
-    mixer.nativeSurface().snapshot(liveSnapshot);
-    juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
-    require(mixer.nativeSurface().visibleStrips()>=5&&!art.remoteSilver(),"actual local graphite mixer strip bank");
-    png(mixer,out.getChildFile("arsonlink-local-graphite-1280.png"));
-    parent.setSize(1078,890);mixer.setSize(1078,890);
-    mixer.nativeSurface().snapshot(liveSnapshot);
-    juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
-    png(mixer,out.getChildFile("arsonlink-local-graphite-1078.png"));
+    const auto localVisualSnapshot=juce::JSON::parse(juce::JSON::toString(liveSnapshot,true));
     NativeRemoteHelpCoordinator* ownerCoordinator=nullptr;
     int nativeHelperWrites=0;
     NativeRemoteHelpCoordinator coordinator(mixer,art,[&]{return liveSnapshot;},[&](const juce::var& q){
@@ -568,5 +557,24 @@ int main(int argc,char** argv){
     require(rosterCommands==1,"one actual roster request");roster.ack(1,true,2);rv.revision=2;rv.rows[0].name="Vocal";roster.observe(rv);
     mixer.setRemoteHelpWorkspace(nullptr,nullptr);
     parent.clearContentComponent();
+    // Isolated, genuine populated local mixer raster AFTER the existing
+    // support/password/phone interaction tests: no focus or asynchronous
+    // local assistant events can interfere with the credential test lane.
+    {
+        NativeMixerHostSurface localVisual([](juce::var){});
+        juce::DocumentWindow visualWindow("Local graphite test mixer",juce::Colours::black,0);
+        visualWindow.setContentNonOwned(&localVisual,false);visualWindow.centreWithSize(1280,1032);visualWindow.setVisible(true);
+        localVisual.setSize(1280,1032);
+        localVisual.nativeSurface().snapshot(localVisualSnapshot);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
+        require(localVisual.nativeSurface().visibleStrips()>=5&&!localVisual.nativeSurface().artwork().remoteSilver(),"actual local graphite mixer strip bank");
+        png(localVisual,out.getChildFile("arsonlink-local-graphite-1280.png"));
+        visualWindow.setSize(1078,890);localVisual.setSize(1078,890);
+        localVisual.nativeSurface().snapshot(localVisualSnapshot);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(40);
+        png(localVisual,out.getChildFile("arsonlink-local-graphite-1078.png"));
+        visualWindow.clearContentComponent();visualWindow.setVisible(false);
+    }
+
     std::cout<<"ARSONLINK_NATIVE_UI_RASTER_LOCAL_FADER_PASS\n";
 }
