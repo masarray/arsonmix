@@ -13,7 +13,7 @@ jobs:
       ${{ github.repository == 'masarray/arsonmix' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.head_ref == 'feature/arsonlink-r0-policy' &&
-          github.event.before == 'f5664a6d0fa38a42b0f6319d8015b27c743ef49a' }}
+          github.event.before == '59d1156dcbe7b6af101a440c98f94ddda20514af' }}
     runs-on: windows-2022
     timeout-minutes: 75
     env:
@@ -30,16 +30,21 @@ jobs:
         shell: pwsh
         run: |
           if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_SOURCE_SHA) { throw 'NATIVE_MIXER_FIELD_HEAD_MISMATCH' }
-          $canonical = '7a3527237ee1053cb6d97402b6ccc75fda7aaa44'
+          $canonical = 'db6aecb62fa91779bf35867ac322a359333f8bc2'
           git merge-base --is-ancestor $canonical HEAD
           if ($LASTEXITCODE -ne 0) { throw 'COMBINED_CANONICAL_MAIN_ANCESTRY_MISSING' }
-          git diff --quiet $canonical HEAD -- assets/fx/enhancer-native/v2 cmake/NativeEnhancerArtwork.cmake engine/builtin_fx/EnhancerNativeEditor.h engine/builtin_fx/enhancer src/FxCaptionPowerControl.h tests/native_enhancer_editor_test.cpp src/native_mixer/NativeBrowserWorkspace.h cmake/AntiValsNative.cmake .github/workflows/native-mixer-hardware.yml
+          git diff --quiet $canonical HEAD -- assets/fx/enhancer-native/v2 cmake/NativeEnhancerArtwork.cmake engine/builtin_fx/EnhancerNativeEditor.h engine/builtin_fx/enhancer src/FxCaptionPowerControl.h tests/native_enhancer_editor_test.cpp src/native_mixer/NativeBrowserWorkspace.h cmake/AntiValsNative.cmake .github/workflows/native-mixer-hardware.yml .github/workflows/enhancer-isolated.yml engine/builtin_fx/EnhancerEditorBinding.h engine/builtin_fx/EnhancerProcessor.h engine/builtin_fx/LegacyEnhancerNativeEditor.h src/ArSonFloatingCloseButton.h src/BuiltInFxAcceptedSnapshot.h src/BuiltInFxUserPresetStore.h src/NativeBuiltInFx.h src/NativeDetachedBuiltInFx.h tests/native_fx_registry_extension_test.cpp tools/enhancer/insert_test.cpp tests/test_pages_public_origin.py
           if ($LASTEXITCODE -ne 0) { throw 'COMBINED_ENHANCER_BROWSER_OR_ANTIVALS_SOURCE_DRIFT' }
           Write-Host 'COMBINED_CANONICAL_ENHANCER_BROWSER_ANTIVALS_SOURCE_MATCH'
-          $scoped = '6a966f2f8a0f384c48726573e4eae92349e6b2bf'
+          $scoped = 'ace0f88905f0750bb4c0e7edb1368ed632d3ddef'
           git diff --quiet $scoped HEAD -- . ':(exclude).github/workflows/arsonlink-dev-field.yml'
-          if ($LASTEXITCODE -ne 0) { throw 'R9_SCOPED_SOURCE_DRIFT' }
-          Write-Host 'R9_SCOPED_SOURCE_EXACT_MATCH'
+          if ($LASTEXITCODE -ne 0) { throw 'R11_RECONCILED_SOURCE_DRIFT' }
+          Write-Host 'R11_RECONCILED_SOURCE_EXACT_MATCH'
+          if ((git rev-parse HEAD:src/Main.cpp).Trim() -ne 'a144d757e35fbe1db45be926fe6e13edeff1bcab') { throw 'R11_MERGED_MAIN_BLOB_DRIFT' }
+          $material = '59d1156dcbe7b6af101a440c98f94ddda20514af'
+          git diff --quiet $material HEAD -- src/native_mixer/MixerHardwareArtwork.h src/native_mixer/NativeMixerBank.h src/native_mixer/NativeFaderPanel.h tests/remote_native_ui_probe.cpp
+          if ($LASTEXITCODE -ne 0) { throw 'R11_NATIVE_MATERIAL_SOURCE_DRIFT' }
+          Write-Host 'R11_NATIVE_MATERIAL_SOURCE_EXACT_MATCH'
           node scripts/check_console_puzzle.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p approved_native_gui_bundle_test.py -v
@@ -276,8 +281,8 @@ jobs:
           $prefix = $env:ARSONLINK_OPENSSL_ROOT
           @{
             sourceCommit = $manifest.sourceCommit
-            canonicalMainCommit = '7a3527237ee1053cb6d97402b6ccc75fda7aaa44'
-            enhancerV2 = 'Exact canonical main assets/editor/DSP verified'
+            canonicalMainCommit = 'db6aecb62fa91779bf35867ac322a359333f8bc2'
+            enhancerV2 = 'Exact canonical Enhancer V1 and V2 separated assets/editor/DSP verified'
             browserMojibake = 'Exact canonical NativeBrowserWorkspace source retained'
             antiValsSourceCommit = $manifest.antiValsSourceCommit
             executableSha256 = $manifest.exeSha256
