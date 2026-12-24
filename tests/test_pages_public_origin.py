@@ -132,16 +132,28 @@ class PagesPublicOriginTest(unittest.TestCase):
             self.assertEqual(entries, [candidate])
             self.assertNotIn(candidate, NATIVE_FX_GUIDES)
             identities.remove(candidate)
-        # Enhancer is available only in the private FIELD build pending
-        # physical acceptance and bilingual guide admission.
-        enhancer = "EnhancerProcessor::catalogIdentity"
+        # Both independently selectable Enhancer variants share the same
+        # private FIELD admission flag. Public guide parity is required for
+        # either once the flag's public default is no longer OFF.
+        enhancers = ["EnhancerProcessor::catalogIdentity", "EnhancerV2Processor::catalogIdentity"]
         enhancer_private = re.search(r'option\(ARMIX_NATIVE_ENHANCER_CANDIDATE\s+"[^"]+"\s+OFF\)', cmake)
-        if enhancer in identities and enhancer_private:
+        if enhancer_private:
+            self.assertTrue(set(enhancers).issubset(identities))
+            field_config = re.search(
+                r'if\("\$ENV\{FIELD_PREVIEW\}" STREQUAL "true"\)\s*\n'
+                r'\s*option\(ARMIX_NATIVE_ENHANCER_CANDIDATE\s+"[^"]+"\s+ON\)'
+                r'.*?else\(\)\s*\n'
+                r'\s*option\(ARMIX_NATIVE_ENHANCER_CANDIDATE\s+"[^"]+"\s+OFF\)\s*\nendif\(\)',
+                cmake, re.S)
+            self.assertIsNotNone(field_config, "Integrated FIELD must include both Enhancer variants")
+            self.assertIn("FIELD requires Enhancer candidate", field_config.group(0))
             guarded = re.findall(r"#if defined\(ARMIX_NATIVE_ENHANCER_CANDIDATE\)\s*\n(.*?)\n#endif", registry, re.S)
             entries = [identity for block in guarded for identity in re.findall(r"NativeBuiltInFx\{([\w:]+),", block)]
-            self.assertEqual(entries, [enhancer])
-            self.assertNotIn(enhancer, NATIVE_FX_GUIDES)
-            identities.remove(enhancer)
+            self.assertEqual(entries, enhancers)
+            for enhancer in enhancers:
+                self.assertEqual(len(re.findall(r"NativeBuiltInFx\{" + enhancer + r",", registry)), 1)
+                self.assertNotIn(enhancer, NATIVE_FX_GUIDES)
+                identities.remove(enhancer)
         # KeyControl is likewise PRIVATE FIELD only. Do not silently
         # weaken guide coverage for a publicly admitted native processor.
         keycontrol = "KeyControlProcessor::catalogIdentity"
