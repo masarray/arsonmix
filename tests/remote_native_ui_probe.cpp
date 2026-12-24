@@ -212,9 +212,18 @@ int main(int argc,char** argv){
         copiedId==ownId->getText()&&copiedPassword==ownPassword->getText(),"clipboard exact credential lines");
     juce::SystemClipboard::copyTextToClipboard({});
     checkText(checkText,coordinator.workspace());
+    // Exercise actual editing semantics: accepted snapshots intentionally
+    // preserve an unsaved password draft only while its editor owns focus.
+    // Programmatic text changes on an unfocused field may legitimately be
+    // restored to the accepted credential by a queued refresh.
+    parent.toFront(true);ownPassword->grabKeyboardFocus();
+    for(int i=0;i<25&&!ownPassword->hasKeyboardFocus(true);++i)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
+    require(ownPassword->hasKeyboardFocus(true),"actual owner password editor focused for user edit");
     const auto previousId=ownId->getText(),previousPassword=ownPassword->getText();
     const auto newPassword=previousPassword=="734821"?"834721":"734821";
     ownPassword->setText(newPassword,true);
+    require(ownPassword->getText()==newPassword,"actual focused password draft changed");
     copy->onClick();
     require(juce::SystemClipboard::getTextFromClipboard().isEmpty(),"dirty password copy handler rejects immediately before asynchronous UI callback");
     // TextEditor sends its change notification asynchronously on the JUCE
@@ -222,7 +231,7 @@ int main(int argc,char** argv){
     // rather than assuming CI dispatches inside one fixed 30 ms slice.
     for(int i=0;i<25&&copy->isEnabled();++i)
         juce::MessageManager::getInstance()->runDispatchLoopUntil(20);
-    require(!copy->isEnabled(),"dirty password cannot be copied");
+    require(!copy->isEnabled()&&ownPassword->getText()==newPassword,"dirty password cannot be copied");
     ownPassword->onReturnKey();
     juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
     require(ownId->isShowing()&&ownPassword->isShowing(),"rotation retains both credential controls without remount");
