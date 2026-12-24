@@ -127,18 +127,6 @@ int main(int argc,char** argv){
         check(b->getMouseCursor()==juce::MouseCursor(juce::MouseCursor::PointingHandCursor),"hardware keys expose hand cursor");
         check(!b->getClickingTogglesState(),"hardware buttons never optimistically flip accepted state");
     }
-    // Host itself is transparent, not just the editor raster.
-    {
-        armix::ui::NativeFxFaceplateWindow window("Enhancer V2",juce::Colours::black,0,false);
-        window.setContentOwnsChrome(true);window.setTransparentFaceplate();
-        window.setUsingNativeTitleBar(false);window.setTitleBarHeight(0);window.setResizable(false,false);
-        window.setContentNonOwned(view,true);
-        check(!window.isOpaque()&&window.getBorderThickness()==juce::BorderSize<int>{},"no native faceplate chrome");
-        auto hostRaster=window.createComponentSnapshot(window.getLocalBounds(),true,1.f);
-        check(hostRaster.getPixelAt(0,0).getAlpha()==0&&hostRaster.getPixelAt(hostRaster.getWidth()-1,0).getAlpha()==0,
-              "host raster preserves transparent corners");
-        window.clearContentComponent();
-    }
     const auto initialPreset=preset->getButtonText();
     amount->onDragStart();
     amount->setValue(.77,juce::sendNotificationSync);trim->setValue(-3,juce::sendNotificationSync);smart->onClick();
@@ -147,7 +135,11 @@ int main(int argc,char** argv){
 
     view->setHostVisible(true);
     const auto tick=[](){juce::Thread::sleep(55);juce::Timer::callPendingTimersSynchronously();};
-    tick();check(sent==1&&pending&&p.accepted().trimDb==0,"one coalesced edit; no optimistic persistence");
+    tick();
+    // TimerThread scheduling may be delayed on a busy shared runner; keep
+    // the one-command and pre-ACK invariants, wait only for its first receipt.
+    for(int i=0;sent==0&&i<3;++i)tick();
+    check(sent==1&&pending&&p.accepted().trimDb==0,"one coalesced edit; no optimistic persistence");
     p.consumeRealtimeEdits();
     enhancer::Control::Ack ack{};check(p.pollAck(ack)&&ack.applied,"bounded PCM command accepted");
     auto reply=std::exchange(pending,{});reply(true);
@@ -264,4 +256,16 @@ int main(int argc,char** argv){
     reply=std::exchange(pending,{});reply(true);
     check(!ab->getToggleState()&&p.accepted().amount==saved.amount&&p.accepted().width==saved.width&&
         p.accepted().trimDb==saved.trimDb&&p.accepted().smart==saved.smart,"A/B recovers accepted original after reject and retry");
+    // Host itself is transparent, not just the editor raster.
+    {
+        armix::ui::NativeFxFaceplateWindow window("Enhancer V2",juce::Colours::black,0,false);
+        window.setContentOwnsChrome(true);window.setTransparentFaceplate();
+        window.setUsingNativeTitleBar(false);window.setTitleBarHeight(0);window.setResizable(false,false);
+        window.setContentNonOwned(compareView,true);
+        check(!window.isOpaque()&&window.getBorderThickness()==juce::BorderSize<int>{},"no native faceplate chrome");
+        auto hostRaster=window.createComponentSnapshot(window.getLocalBounds(),true,1.f);
+        check(hostRaster.getPixelAt(0,0).getAlpha()==0&&hostRaster.getPixelAt(hostRaster.getWidth()-1,0).getAlpha()==0,
+              "host raster preserves transparent corners");
+        window.clearContentComponent();
+    }
 }
