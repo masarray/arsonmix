@@ -17,6 +17,13 @@ struct NativeSmartIoToastRenderProbe {
 #endif
         t.timerCallback();
     }
+    static void placementEvidence(NativeSmartIoToast& t) {
+#if JUCE_WINDOWS
+        std::cout<<"native placement: owner="<<t.desktopOwnerBounds.toString()<<" safeLocal="<<t.desktopSafeInOwner.toString()
+            <<" moving="<<t.desktopOwnerMoving<<" pinned="<<bool(t.desktopPosition)
+            <<" JUCE="<<t.getBounds().toString()<<" peer="<<(t.getPeer()?t.getPeer()->getBounds().toString():juce::String{})<<"\n";
+#endif
+    }
     static bool robotRenders(NativeSmartIoToast& t) {
         const auto image=t.createComponentSnapshot(t.getLocalBounds(),true,1.f);
         const auto area=t.robotRepaintBounds().getIntersection(image.getBounds());
@@ -84,6 +91,7 @@ int main() {
     check(toast.tryOwnedDesktop(mixer,mixer.localAreaToGlobal(safe)),"same owner after moving");
     pump();
     std::cout<<"Moved owner safe="<<mixer.localAreaToGlobal(safe).toString()<<" robot="<<toast.getScreenBounds().toString()<<"\n";
+    NativeSmartIoToastRenderProbe::placementEvidence(toast);
     check(mixer.localAreaToGlobal(safe).contains(toast.getScreenBounds()),"automatic position follows owner until user actually drags");
     toast.showAssistant(true);pump();
     check(!toast.isOnDesktop()&&toast.getParentComponent()==&mixer&&toast.isShowing()&&

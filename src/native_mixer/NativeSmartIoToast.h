@@ -214,7 +214,7 @@ public:
            armix::ui::win32::attachOwnedPopup(attachedPeer->getNativeHandle(),handle)){
             // Native ownership, not a global topmost flag, controls stacking.
             // A hidden popup can be restored without activation when its mixer returns.
-            if(placementChanged)layoutDesktop();
+            if(placementChanged||(!desktopPosition&&!safeScreenArea.contains(getScreenBounds())))layoutDesktop();
             if(isVisible()){
                 (void)armix::ui::win32::ensureOwnedPopupVisible(attachedPeer->getNativeHandle(),handle);
                 if(!isTimerRunning())startTimer(500);
@@ -953,13 +953,20 @@ private:
     }
     void layoutDesktop(){
         if(dragHeld||desktopOwnerMoving)return;
+        // Minimized owner coordinates are not a placement target.
+        if(desktopOwner){
+            const auto h=static_cast<HWND>(desktopOwner);
+            if(!::IsWindowVisible(h)||::IsIconic(h))return;
+        }
+        if(auto* owner=desktopOwnerComponent.getComponent())desktopOwnerBounds=owner->getScreenBounds();
         const auto& displays=juce::Desktop::getInstance().getDisplays();
         const auto* display=desktopPosition?displays.getDisplayForPoint(*desktopPosition):nullptr;
         // JUCE returns the *nearest* display for a removed monitor's position.
         // Restore the safe default on the current owner screen in that case.
         if(!display||!desktopPosition||!display->logicalBounds.contains(desktopPosition->toFloat())){
             desktopPosition.reset();
-            display=displays.getDisplayForRect(desktopOwnerBounds);
+            const auto safe=desktopSafeInOwner.translated(desktopOwnerBounds.getX(),desktopOwnerBounds.getY());
+            display=displays.getDisplayForRect(safe.isEmpty()?desktopOwnerBounds:safe);
         }
         if(!display)display=displays.getPrimaryDisplay();
         if(!display)return;
@@ -986,6 +993,10 @@ private:
                      :armix::ui::popup::firstPlacement(work,desired);
         const juce::Rectangle<int> bounds{placed.x,placed.y,placed.w,placed.h};
         if(bounds!=getBounds())setBounds(bounds);
+        // After native hide/minimize/restore, JUCE's cached bounds can
+        // already equal the desired rectangle while the actual HWND drifted.
+        // Only correct a differing native peer, once, without activation.
+        if(auto* peer=getPeer();isOnDesktop()&&peer->getBounds()!=bounds)peer->setBounds(bounds,false);
     }
     juce::File desktopPositionFile;
     std::optional<juce::Point<int>> desktopPosition;
@@ -1442,6 +1453,7 @@ private:
             if(!isVisible()||!isShowing()||tick-lastOwnedPopupCheck>=1000u){
                 lastOwnedPopupCheck=tick;
                 if(auto* popup=getPeer()){
+                    const bool wasHidden=!isVisible()||!::IsWindowVisible(static_cast<HWND>(popup->getNativeHandle()));
                     if(!armix::ui::win32::ensureOwnedPopupVisible(popup->getNativeHandle(),desktopOwner)){
                         // Minimized/hidden owner is not a fault. If the
                         // visible owner cannot present its popup twice,
@@ -1456,6 +1468,7 @@ private:
                     }
                     desktopPresentationFailures=0;
                     if(!isVisible())syncVisibility();
+                    if(wasHidden&&!desktopPosition)layoutDesktop(); // recovered HWND follows its current owner
                 }
             }
         }
