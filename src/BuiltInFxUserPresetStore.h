@@ -45,6 +45,7 @@ public:
         if(catalog=="armix.builtin.vocal-delay.v2")return "vocal-delay";
         if(catalog=="armix.builtin.de-ezzer.v1")return "de-ezzer";
         if(catalog=="armix.builtin.enhancer.v1")return "enhancer";
+        if(catalog=="armix.builtin.enhancer.v2")return "enhancer-v2";
         if(catalog=="armix.builtin.vocal-reverb.v1")return "reverb-sis";
         if(catalog=="armix.builtin.alosis-reverb.v2")return "alosis-reverb";
         return {};
@@ -145,7 +146,7 @@ public:
             }
             return true;
         }
-        if(catalog=="armix.builtin.enhancer.v1"){
+        if(catalog=="armix.builtin.enhancer.v1"||catalog=="armix.builtin.enhancer.v2"){
             return containsOnly(settings,{"amount","bass","body","detail","width","trimDb","smart"})&&
                 number(settings,"amount",0,1)&&number(settings,"bass",0,1)&&
                 number(settings,"body",0,1)&&number(settings,"detail",0,1)&&

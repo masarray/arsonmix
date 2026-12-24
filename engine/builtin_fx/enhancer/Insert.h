@@ -17,18 +17,18 @@ public:
         float bassPulse=0;
     };
     static_assert(std::atomic<bool>::is_always_lock_free);
-    bool prepare(double fs,unsigned channels,std::uint64_t epoch,Parameters p={}) noexcept {
+    bool prepare(double fs,unsigned channels,std::uint64_t epoch,Parameters p={},bool v2=true) noexcept {
         if(sealed_||control_||!epoch||!p.valid())return false;
         control_.emplace();
-        if(!control_->prepare(fs,channels,epoch,p)){control_.reset();return false;}
-        fs_=fs;channels_=channels;epoch_=epoch;
+        if(!control_->prepare(fs,channels,epoch,p,v2)){control_.reset();return false;}
+        fs_=fs;channels_=channels;epoch_=epoch;v2_=v2;
         observationBudget_=static_cast<std::size_t>(fs*.2);return true;
     }
     bool restore(const void* data,std::size_t size) noexcept {
         Parameters p;
         if(sealed_||!control_||!control_->quiescent()||!StateCodec::decode(data,size,p))return false;
         control_.reset();control_.emplace();
-        if(!control_->prepare(fs_,channels_,epoch_,p)){control_.reset();return false;}
+        if(!control_->prepare(fs_,channels_,epoch_,p,v2_)){control_.reset();return false;}
         return true;
     }
     bool ready() const noexcept {return control_.has_value();}
@@ -85,6 +85,6 @@ private:
     double fs_=0;unsigned channels_=0;std::uint64_t epoch_=0,frames_=0;
     std::size_t observationBudget_=0,observationRemaining_=0;
     float peakL_=0,peakR_=0;
-    bool sealed_=false,bypassed_=false,fullyBypassed_=false;
+    bool v2_=true,sealed_=false,bypassed_=false,fullyBypassed_=false;
 };
 }

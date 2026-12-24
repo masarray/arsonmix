@@ -7,13 +7,16 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <limits>
 namespace armix::builtin_fx {
-class EnhancerProcessor final : public juce::AudioProcessor,public armix::mixer::RealtimeNativeFxControl, public NativeMidiScalarOwner {
+class EnhancerProcessor : public juce::AudioProcessor,public armix::mixer::RealtimeNativeFxControl, public NativeMidiScalarOwner {
 public:
     static constexpr const char* catalogIdentity="armix.builtin.enhancer.v1";
-    EnhancerProcessor():juce::AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true)
+    static constexpr const char* v2CatalogIdentity="armix.builtin.enhancer.v2";
+    static bool matchesCatalog(const juce::String& id){return id==catalogIdentity||id==v2CatalogIdentity;}
+    explicit EnhancerProcessor(bool v2=false):juce::AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true)
         .withOutput("Output",juce::AudioChannelSet::stereo(),true)),
-        instance_(nextInstance_.fetch_add(1,std::memory_order_relaxed)){setLatencySamples(0);}
-    const juce::String getName() const override{return "Enhancer";}
+        v2_(v2),instance_(nextInstance_.fetch_add(1,std::memory_order_relaxed)){setLatencySamples(0);}
+    const juce::String getName() const override{return v2_?"Enhancer V2":"Enhancer";}
+    bool isV2()const noexcept{return v2_;}
     bool acceptsMidi() const override{return false;}
     bool producesMidi() const override{return false;}
     bool isMidiEffect() const override{return false;}
@@ -41,7 +44,7 @@ public:
            epoch_==std::numeric_limits<std::uint64_t>::max())return;
         const auto p=insert_?insert_->accepted():saved_;
         insert_.reset();insert_.emplace();
-        if(!insert_->prepare(fs,2,epoch_+1,p)){insert_.reset();return;}
+        if(!insert_->prepare(fs,2,epoch_+1,p,v2_)){insert_.reset();return;}
         ++epoch_;setRateAndBufferSizeDetails(fs,frames);
     }
     void releaseResources() override{
@@ -138,10 +141,16 @@ public:
     void setStateInformation(const void* data,int size) override{(void)restoreUnpublishedState(data,size);}
 private:
     inline static std::atomic<std::uint64_t> nextInstance_{1};
+    const bool v2_;
     const std::uint64_t instance_;
     std::optional<enhancer::Insert> insert_;
     enhancer::Parameters saved_{};
     std::uint64_t epoch_=0,midiRevision_=0,midiRequest_=0;bool sealed_=false;
+};
+class EnhancerV2Processor final : public EnhancerProcessor {
+public:
+    static constexpr const char* catalogIdentity=EnhancerProcessor::v2CatalogIdentity;
+    EnhancerV2Processor():EnhancerProcessor(true){}
 };
 }
 
