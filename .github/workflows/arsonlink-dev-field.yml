@@ -13,7 +13,7 @@ jobs:
       ${{ github.repository == 'masarray/arsonmix' &&
           github.event.pull_request.head.repo.full_name == github.repository &&
           github.head_ref == 'feature/arsonlink-r0-policy' &&
-          github.event.before == 'dbd111f8aa84141df381fd6eae363771da65cca3' }}
+          github.event.before == '5454356d9b3a386b26258b938e2d46fdaefe25e9' }}
     runs-on: windows-2022
     timeout-minutes: 75
     env:
@@ -30,12 +30,16 @@ jobs:
         shell: pwsh
         run: |
           if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_SOURCE_SHA) { throw 'NATIVE_MIXER_FIELD_HEAD_MISMATCH' }
-          $canonical = '85427a90346dec76fdba3b5bab513d4cf438e83c'
+          $canonical = '7a3527237ee1053cb6d97402b6ccc75fda7aaa44'
           git merge-base --is-ancestor $canonical HEAD
           if ($LASTEXITCODE -ne 0) { throw 'COMBINED_CANONICAL_MAIN_ANCESTRY_MISSING' }
           git diff --quiet $canonical HEAD -- assets/fx/enhancer-native/v2 cmake/NativeEnhancerArtwork.cmake engine/builtin_fx/EnhancerNativeEditor.h engine/builtin_fx/enhancer src/FxCaptionPowerControl.h tests/native_enhancer_editor_test.cpp src/native_mixer/NativeBrowserWorkspace.h cmake/AntiValsNative.cmake .github/workflows/native-mixer-hardware.yml
           if ($LASTEXITCODE -ne 0) { throw 'COMBINED_ENHANCER_BROWSER_OR_ANTIVALS_SOURCE_DRIFT' }
           Write-Host 'COMBINED_CANONICAL_ENHANCER_BROWSER_ANTIVALS_SOURCE_MATCH'
+          $scoped = '1ad4809b2118c74334fcf00c7db81151c76de39f'
+          git diff --quiet $scoped HEAD -- . ':(exclude).github/workflows/arsonlink-dev-field.yml'
+          if ($LASTEXITCODE -ne 0) { throw 'R9_SCOPED_SOURCE_DRIFT' }
+          Write-Host 'R9_SCOPED_SOURCE_EXACT_MATCH'
           node scripts/check_console_puzzle.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p approved_native_gui_bundle_test.py -v
@@ -53,7 +57,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: masarray/antivals
-          ref: 11cd0d1157533fb3b7226a7c35231380fcd9b11a
+          ref: 2161be08821a8364445c7cc20f65627f01765683
           path: av-source
           persist-credentials: false
       - name: Stage pinned AntiVals editor atlas
@@ -201,7 +205,7 @@ jobs:
           if ($manifest.sourceCommit -ne $env:EXPECTED_SOURCE_SHA) { throw 'FIELD_PREVIEW_SOURCE_SHA_MISMATCH' }
           if ($manifest.immersibAcousticProfile -cne 'P102_3_OWNER_APPROVED_REFERENCE') { throw 'NATIVE_FIELD_IMMERSIB_WRONG_PROFILE' }
           $avHead = (git -C av-source rev-parse HEAD).Trim()
-          if ($LASTEXITCODE -ne 0 -or $avHead -cne '11cd0d1157533fb3b7226a7c35231380fcd9b11a') { throw 'FIELD_ANTIVALS_PIN_MISMATCH' }
+          if ($LASTEXITCODE -ne 0 -or $avHead -cne '2161be08821a8364445c7cc20f65627f01765683') { throw 'FIELD_ANTIVALS_PIN_MISMATCH' }
           $manifest | Add-Member -NotePropertyName antiValsSourceCommit -NotePropertyValue $avHead
           $manifest | Add-Member -NotePropertyName antiValsLicenseSha256 -NotePropertyValue (Get-FileHash av-source/LICENSE -Algorithm SHA256).Hash.ToLowerInvariant()
           $rcFlags=@()
@@ -272,7 +276,7 @@ jobs:
           $prefix = $env:ARSONLINK_OPENSSL_ROOT
           @{
             sourceCommit = $manifest.sourceCommit
-            canonicalMainCommit = '85427a90346dec76fdba3b5bab513d4cf438e83c'
+            canonicalMainCommit = '7a3527237ee1053cb6d97402b6ccc75fda7aaa44'
             enhancerV2 = 'Exact canonical main assets/editor/DSP verified'
             browserMojibake = 'Exact canonical NativeBrowserWorkspace source retained'
             antiValsSourceCommit = $manifest.antiValsSourceCommit
