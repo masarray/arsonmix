@@ -12,7 +12,7 @@ $sha=(& git rev-parse HEAD).Trim()
 $manifest=Get-Content -LiteralPath (Join-Path $dist "BUILD_PROVENANCE.json") -Raw -Encoding UTF8 | ConvertFrom-Json
 $browserDelivery=$manifest.PSObject.Properties['browserRuntimeDelivery']
 $browserBundled=$null -ne $browserDelivery
-$standardCef=$NativeSvgInstallerPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta12'
+$standardCef=$NativeSvgInstallerPreview -and $env:GITHUB_HEAD_REF -cin @('qualification/native-windows-beta12','qualification/native-windows-beta13')
 if ($NativeSvgInstallerPreview -and ($BuildOnly -or $IncludePortableUpdater -or $PrivateM9Rc -or
     $env:ARMIX_RELEASE_TAG -or $env:GITHUB_ACTIONS -cne 'true' -or
     $env:GITHUB_REPOSITORY -cne 'masarray/arsonmix' -or $env:GITHUB_EVENT_NAME -cne 'pull_request' -or
@@ -63,7 +63,7 @@ if($cmake -notmatch '(?m)^project\(ARMixConsole VERSION ([0-9]+\.[0-9]+\.[0-9]+)
 }
 $appVersion=$Matches[1]
 if($env:ARMIX_NATIVE_BETA7_RC -ceq 'true'){
-    if(!$NativeSvgInstallerPreview -or $env:GITHUB_HEAD_REF -cnotmatch '^qualification/native-windows-beta([789]|10|11|12)$' -or
+    if(!$NativeSvgInstallerPreview -or $env:GITHUB_HEAD_REF -cnotmatch '^qualification/native-windows-beta([789]|10|11|12|13)$' -or
      $env:ARMIX_NATIVE_RC_VERSION -cne ('0.5.0-beta.' + ($env:GITHUB_HEAD_REF -creplace '^qualification/native-windows-beta','')) -or
        $env:GITHUB_BASE_REF -cne 'main' -or
        $manifest.PSObject.Properties['nativeRcAppVersion'].Value -cne $env:ARMIX_NATIVE_RC_VERSION){

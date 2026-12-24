@@ -312,6 +312,7 @@ inline bool isDeletableChannelRole(const juce::String& role){
 
 class NativeMixerStrip final:public juce::Component,private juce::ScrollBar::Listener {
 public:
+    void materialChanged(){fader.materialChanged();repaint();}
     using Submit=std::function<void(std::uint64_t,const juce::String&,juce::var,std::uint64_t,bool)>;
     static constexpr int fxRowHeight=30,fxRowGap=2,fxPitch=fxRowHeight+fxRowGap;
     static constexpr int routeCaptionWidth=27;
@@ -656,7 +657,7 @@ public:
         syncRackScroll();
     }
     void paint(juce::Graphics& g)override{
-        art.drawConsoleChassis(g,getLocalBounds());g.setFont(juce::FontOptions(11.f));
+        art.drawConsoleChassis(g,getLocalBounds(),{-getX(),-getY()});g.setFont(juce::FontOptions(11.f));
         // The original WebView has a continuous plate with a small contact
         // seam, not stacked nearly-black slabs around each control row.
         for(auto r:{Row::route,Row::wire,Row::pan,Row::keys}){
@@ -667,7 +668,7 @@ public:
             g.setColour(juce::Colour(0xff101214));
             g.drawHorizontalLine(b.getBottom()-1,float(b.getX()),float(b.getRight()));
         }
-        art.drawSwitchSocket(g,row(Row::keys).withTrimmedRight(1));
+        art.drawSwitchSocket(g,row(Row::keys).withTrimmedRight(1),{-getX(),-getY()});
         const auto face=identityFace();
         paintChannelIdentityHeader(g,row(Row::identity).withTrimmedRight(1),face);
         if(sofMaster){
@@ -682,7 +683,7 @@ public:
             textField(g,route.removeFromTop(26),"OUT",outName);
             textField(g,route.removeFromTop(26),channel.role=="MAIN"?"MON":"EXT",
                       channel.role=="MAIN"?monitorName:extName);
-        }else g.drawText("I/O",route,juce::Justification::centredLeft);
+        }else {if(art.silverSkin())g.setColour(juce::Colour(0xff24343c));g.drawText("I/O",route,juce::Justification::centredLeft);}
         auto fx=row(Row::effects).reduced(4,3);
         auto fxHeader=fx.removeFromTop(fold.effects?27:20);
         art.drawRackPlate(g,fxHeader);
@@ -772,9 +773,9 @@ public:
         }
         static const auto panLabel=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.5f);
         static const auto panValue=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.5f);
-        g.setFont(panLabel);g.setColour(juce::Colour(0xffc7d4d9));
+        g.setFont(panLabel);g.setColour(juce::Colour(art.silverSkin()?0xff24343c:0xffc7d4d9));
         g.drawText("PAN",pan.removeFromLeft(29),juce::Justification::centred);
-        g.setFont(panValue);g.setColour(juce::Colour(0xffa6cfda));
+        g.setFont(panValue);g.setColour(juce::Colour(art.silverSkin()?0xff24343c:0xffa6cfda));
         const auto percent=juce::roundToInt(value*100.f);
         g.drawFittedText(percent==0?juce::String("CEN"):(percent<0?"L ":"R ")+juce::String(std::abs(percent)),
             pan.removeFromRight(30).withTrimmedRight(4),juce::Justification::centredRight,1,.8f);
@@ -1075,7 +1076,7 @@ private:
         const auto rowBounds=row(Row::wire).withTrimmedRight(1);
         const auto tray=rowBounds.withHeight(std::min(36,rowBounds.getHeight())).toFloat();
         if(tray.isEmpty())return;
-        if(fold.wire)art.drawWireMount(g,rowBounds,tray.getSmallestIntegerContainer());
+        if(fold.wire)art.drawWireMount(g,rowBounds,tray.getSmallestIntegerContainer(),{-getX(),-getY()});
         const auto drawLabel=[&g](juce::Point<float> p,const char* text){
             g.setColour(juce::Colour(0xffc0d0d6));g.setFont(juce::FontOptions(8.f));
             g.drawText(text,juce::Rectangle<float>(p.x,p.y-6.f,21.f,12.f),juce::Justification::centredLeft,true);
@@ -1231,10 +1232,10 @@ private:
         g.setColour(accepted ? juce::Colour(0xffa5dae4) : juce::Colour(0xff6d8791));
         g.drawText(accepted ? juce::String(value, 1) + " dB" : "-- dB", gainLcd(), juce::Justification::centred);
     }
-    static void textField(juce::Graphics& g,juce::Rectangle<int> b,const juce::String& label,const juce::String& value,bool readOnly=false){
+    void textField(juce::Graphics& g,juce::Rectangle<int> b,const juce::String& label,const juce::String& value,bool readOnly=false) const{
         static const auto captionFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.5f);
         static const auto valueFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(12.5f);
-        g.setFont(captionFont);g.setColour(juce::Colour(0xffe0e3e5));
+        g.setFont(captionFont);g.setColour(juce::Colour(art.silverSkin()?0xff24343c:0xffe0e3e5));
         g.drawFittedText(label,b.removeFromLeft(routeCaptionWidth).withTrimmedRight(1),juce::Justification::centredLeft,1,.85f);
         b=b.reduced(0,readOnly?2:1);g.setColour(juce::Colour(readOnly?0xff1c2529:0xff171a1c));
         g.fillRoundedRectangle(b.toFloat(),2);
@@ -1247,11 +1248,11 @@ private:
 
 // Shared graphite base for interactive and passive cells on the section rail.
 inline void drawSectionRailFace(juce::Graphics& g,const HardwareArtwork& art,
-                                juce::Rectangle<int> bounds,juce::Colour shade=juce::Colours::transparentBlack) {
+                                juce::Rectangle<int> bounds,juce::Colour shade=juce::Colours::transparentBlack,juce::Point<int> grainOrigin={}) {
     if(bounds.isEmpty())return;
-    art.drawFaderMetal(g,bounds);
+    art.drawChassisMaterial(g,bounds,grainOrigin);
     if(!shade.isTransparent()){g.setColour(shade);g.fillRect(bounds);}
-    g.setColour(juce::Colour(0xff111518));
+    g.setColour(juce::Colour(art.silverSkin()?0x88000000:0xff171819));
     g.drawHorizontalLine(bounds.getBottom()-1,float(bounds.getX()),float(bounds.getRight()));
     g.drawVerticalLine(bounds.getRight()-1,float(bounds.getY()),float(bounds.getBottom()));
 }
@@ -1280,21 +1281,22 @@ private:
     void paintButton(juce::Graphics& g, bool hovered, bool pressed) override {
         const auto bounds = getLocalBounds();
         if(bounds.isEmpty())return;
-        drawSectionRailFace(g,art,bounds);
-        // The shipped WebView upper rail picks up a cool grazing light
-        // when open. Keep the original graphite grain visible underneath.
+        drawSectionRailFace(g,art,bounds,juce::Colours::transparentBlack,{-getX(),-getY()});
+        // Active rail keeps the same graphite/chrome base. Neutral optical
+        // highlight and contact edge distinguish a pressed/folded hardware
+        // section, rather than painting a blue stripe on its body.
         if(getToggleState()&&(row==Row::route||row==Row::effects)){
             const auto r=bounds.toFloat().reduced(1.f);
-            juce::ColourGradient wash(juce::Colour(0x1d759baa),r.getTopLeft(),
-                juce::Colour(0x78557f93),r.getTopRight(),false);
-            wash.addColour(.58,juce::Colour(0xab608594));
-            g.setGradientFill(wash);g.fillRoundedRectangle(r,1.5f);
+            juce::ColourGradient light(juce::Colour(0x20ffffff),r.getTopLeft(),
+                juce::Colour(0x00ffffff),r.getTopRight(),false);
+            light.addColour(.38,juce::Colour(0x14ffffff));
+            g.setGradientFill(light);g.fillRoundedRectangle(r,1.5f);
         }
         const auto face=bounds.toFloat().reduced(.5f);
-        juce::ColourGradient bevel(juce::Colour(0x5703080c),face.getTopLeft(),
-                                   juce::Colour(0x61020508),face.getTopRight(),false);
-        bevel.addColour(.24,juce::Colour(0x1f13181d));
-        bevel.addColour(.65,juce::Colour(0x0d0f161a));
+        juce::ColourGradient bevel(juce::Colour(0x27000000),face.getTopLeft(),
+                                   juce::Colour(0x38000000),face.getTopRight(),false);
+        bevel.addColour(.24,juce::Colour(0x08000000));
+        bevel.addColour(.65,juce::Colour(0x00000000));
         g.setGradientFill(bevel);g.fillRoundedRectangle(face,2.5f);
         if(hovered||pressed){
             g.setColour(juce::Colour(pressed?0x22000000:0x0dffffff));g.fillRoundedRectangle(face,2.5f);
@@ -1311,7 +1313,7 @@ private:
                 return f;
             }();
             g.setFont(font);
-            g.setColour(juce::Colour(0xffafd6df));
+            g.setColour(juce::Colour(art.silverSkin()?0xff293032:0xffc9cdd0));
             const auto label=juce::Rectangle<float>(float(bounds.getHeight()-2),15.f).withCentre(centre);
             g.drawFittedText("GAIN",label.getSmallestIntegerContainer(),juce::Justification::centred,1,.55f);
         }else art.drawSectionGlyph(g,row==Row::wire?2:row==Row::effects?1:0,centre);
@@ -1321,7 +1323,7 @@ private:
         chevron.startNewSubPath(x-2.f,y-dir);
         chevron.lineTo(x,y+dir);
         chevron.lineTo(x+2.f,y-dir);
-        g.setColour(juce::Colour(getToggleState()?0xbf778b94:0xbf91bac5));
+        g.setColour(juce::Colour(art.silverSkin()?0xbf293032:(getToggleState()?0xbfc9cdd0:0xbfafb8bd)));
         g.strokePath(chevron,juce::PathStrokeType(1.f));
         if (hasKeyboardFocus(false)) {
             drawMixerControlFocus(g,bounds.toFloat().reduced(2.f));
@@ -1565,6 +1567,13 @@ public:
         return {};
     }
     const HardwareArtwork& routingArtwork()const noexcept{return art;}
+    // Paint-only preference; never change role, gesture fences, projection or engine.
+    bool setSilverSkin(bool enabled){
+        if(art.silverSkin()==enabled)return false;
+        art.setSilverSkin(enabled);
+        for(auto& strip:strips)strip->materialChanged();
+        repaint();return true;
+    }
     bool routingReady()const{return projection.admitted&&routingIdle();}
     bool wireReady()const{
         return (projection.admitted||(projection.logicalOnly&&projection.logicalToken.isNotEmpty()))&&routingIdle();
@@ -2123,7 +2132,7 @@ public:
         motion.retarget(targetLayout(),now(),false);stopTimer();rebind();
     }
     void paint(juce::Graphics& g)override{
-        g.fillAll(juce::Colour(0xff171e22));
+        art.drawChassisMaterial(g,getLocalBounds());
         auto bar=getLocalBounds().removeFromTop(commandHeight);
         const bool ownsRibbon=ribbonViewport.getParentComponent()==this;
         if(ownsRibbon)armix::ribbon_glass::drawDesktopRibbon(g,bar);
@@ -2132,7 +2141,7 @@ public:
             const int y=commandHeight+int(std::round(l.top(r))),h=int(std::round(l.top(static_cast<Row>(std::size_t(r)+1))))-int(std::round(l.top(r)));
             juce::Rectangle<int> cell(0,y,27,h);if(cell.isEmpty())continue;
             drawSectionRailFace(g,art,cell);
-            g.setColour(juce::Colour(0xffc7d0d5));
+            g.setColour(juce::Colour(art.silverSkin()?0xff293032:0xffc7d0d5));
             // Shapes, not locale/encoding-dependent narrow string literals.
             const auto marker=cell.toFloat().withSizeKeepingCentre(6.f,6.f);
             if(r==Row::pan)g.drawEllipse(marker,1.2f);
@@ -2148,9 +2157,9 @@ public:
         if(strips.empty()){
             auto message=workspaceMessageBounds();
             auto title=message.removeFromTop(28);
-            g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(16.f,juce::Font::bold));
+            g.setColour(juce::Colour(art.silverSkin()?0xff22343d:0xffc5d5df));g.setFont(juce::FontOptions(16.f,juce::Font::bold));
             g.drawFittedText("Waiting for mixer workspace",title,juce::Justification::centredLeft,1);
-            g.setFont(juce::FontOptions(12.f));g.setColour(juce::Colour(0xffa5b9c3));
+            g.setFont(juce::FontOptions(12.f));g.setColour(juce::Colour(art.silverSkin()?0xff334851:0xffa5b9c3));
             if(onOpenAudioIo){
                 g.drawFittedText("Open Audio I/O to check the device.",message.removeFromTop(25),juce::Justification::centredLeft,1);
                 g.drawFittedText("To restore a saved mixer, use Open mixer in the menu.",message.removeFromTop(25),juce::Justification::centredLeft,2);

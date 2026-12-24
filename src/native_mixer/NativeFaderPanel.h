@@ -87,6 +87,7 @@ public:
         if(meters[0].held==meters[0].live&&meters[1].held==meters[1].live)return;
         if(updateMeters(juce::Time::getMillisecondCounterHiRes(),false))repaint(meterDirty());
     }
+    void materialChanged(){invalidateDeck();repaint();}
     void resized() override {
         clipReset.setBounds(getWidth()-32,12,25,21);
         cancelGesture();invalidateDeck();
@@ -288,10 +289,15 @@ private:
         if(w<100||h<130||w>512||h>2048)return;
         deck=juce::Image(juce::Image::RGB,w,h,true);
         juce::Graphics g(deck);
-        art.drawFaderDeck(g,getLocalBounds());
+        // This is a recessed, replaceable hardware module. Keep its sheen
+        // and brush phase local so the same cached deck renders identically
+        // in ordinary channels, SoundPad and independent mixer windows.
+        // The surrounding chassis retains its continuous bank-space grain.
+        const juce::Point<int> grainOrigin{};
+        art.drawFaderDeck(g,getLocalBounds(),grainOrigin);
         const auto b=travel();
         auto pocket=b.expanded(0,27);
-        art.drawFaderPocket(g,pocket);
+        art.drawFaderPocket(g,pocket,grainOrigin);
         const auto slot=b.withSizeKeepingCentre(5,b.getHeight());
         g.setColour(juce::Colour(0xff030a10));g.fillRect(slot);
         drawFaderSlotWalls(g,slot);
@@ -304,11 +310,11 @@ private:
             const float y=b.getY()+b.getHeight()*(1-faderPercent(db,state.edge!=0)/100);
             const auto rowY=juce::roundToInt(y);
             const bool major=db!=-6&&(db!=6||state.edge),unity=db==0;
-            g.setColour(juce::Colour(unity?0xffa6c0cc:major?0xffa6c0cc:0xff7494a3));
+            g.setColour(juce::Colour(art.silverSkin()?(unity?0xff10232d:major?0xff28353d:0xff41525c):(unity?0xffa6c0cc:major?0xffa6c0cc:0xff7494a3)));
             g.fillRect(scale.tickX,rowY,unity?scale.accentTick:major?scale.majorTick:2,1);
             if(major){
                 g.setFont(scaleFont());
-                g.setColour(juce::Colour(unity?0xfff0fbff:0xffd3e2e9));
+                g.setColour(juce::Colour(art.silverSkin()?(unity?0xff0b1820:0xff111a20):(unity?0xfff0fbff:0xffd3e2e9)));
                 const auto text=(db>0?juce::String("+"):juce::String())+juce::String(int(db));
                 drawScaleLabel(g,text,scale,rowY);
             }
