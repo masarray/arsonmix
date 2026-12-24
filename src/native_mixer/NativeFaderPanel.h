@@ -290,10 +290,14 @@ private:
         if(w<100||h<130||w>512||h>2048)return;
         deck=juce::Image(juce::Image::RGB,w,h,true);
         juce::Graphics g(deck);
-        art.drawFaderDeck(g,getLocalBounds());
+        // Align brushed grain to the containing strip/bank rather than
+        // restarting its phase at the boundary of this cached child deck.
+        const auto parentPosition=getParentComponent()?getParentComponent()->getPosition():juce::Point<int>{};
+        const juce::Point<int> grainOrigin{-getX()-parentPosition.x,-getY()-parentPosition.y};
+        art.drawFaderDeck(g,getLocalBounds(),grainOrigin);
         const auto b=travel();
         auto pocket=b.expanded(0,27);
-        art.drawFaderPocket(g,pocket);
+        art.drawFaderPocket(g,pocket,grainOrigin);
         const auto slot=b.withSizeKeepingCentre(5,b.getHeight());
         g.setColour(juce::Colour(0xff030a10));g.fillRect(slot);
         drawFaderSlotWalls(g,slot);

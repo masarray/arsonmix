@@ -81,6 +81,30 @@ int main(int argc,char** argv){
             "local graphite satin hierarchy and darker milled deck/pocket");
     require(localVertical/samples>.7&&localVertical>localHorizontal*3.,
             "local fine directional brushed grain, no isotropic noise");
+    // Continuous base/phase across separately painted body and rail
+    // regions, proving no gradient restart or cool overlay causes patchwork.
+    const auto continuous=[&](const HardwareArtwork& artwork,const juce::Image& body){
+        juce::Image full(juce::Image::RGB,128,256,true),child(juce::Image::RGB,128,128,true);
+        juce::Image rail(juce::Image::RGB,128,256,true),socket(juce::Image::RGB,128,256,true);
+        {juce::Graphics g(full);artwork.drawChassisMaterial(g,full.getBounds());}
+        {juce::Graphics g(child);artwork.drawChassisMaterial(g,child.getBounds(),{0,-128});}
+        {juce::Graphics g(rail);drawSectionRailFace(g,artwork,rail.getBounds());}
+        {juce::Graphics g(socket);artwork.drawSwitchSocket(g,socket.getBounds());}
+        bool aligned=true;double chroma=0.;int n=0;
+        for(int y=16;y<112;++y)for(int x=16;x<112;++x){
+            aligned=aligned&&child.getPixelAt(x,y)==full.getPixelAt(x,y+128);
+            const auto c=rail.getPixelAt(x,y);
+            chroma+=std::max({int(c.getRed()),int(c.getGreen()),int(c.getBlue())})-
+                    std::min({int(c.getRed()),int(c.getGreen()),int(c.getBlue())});++n;
+        }
+        require(aligned,"shared brushed-grain origin across child/body has no phase seam");
+        require(std::abs(mean(rail)-mean(body))<2.&&chroma/n<5.,
+                "section rail matches neutral chassis base, not separate tinted paint");
+        require(mean(body)-mean(socket)>=0.&&mean(body)-mean(socket)<14.,
+                "switch seat is a shallow neutral shadow of same body");
+    };
+    continuous(art,localMaterialBefore);continuous(remoteMaterial,bodyMetal);
+
 
     const auto liveSnapshot=juce::JSON::parse(R"({"schemaVersion":6,"workspaceGeneration":"0","device":{"epoch":"2"},"mixerSession":{"authority":"CHANNEL_ID","deviceEpoch":"2","routeRevision":"3","rosterRevision":"4","main":{"db":0,"mute":false}},"legacyM4":{"routingRevision":"8"},"channelAppearance":{"schema":"arsonmix.native.channel-appearance.v1","revision":"0","readOnly":false,"entries":[]},"graph":{"revision":"3","rosterRevision":"4","mainChannelId":"5","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["CREATE_CHANNEL","CREATE_GROUP","DELETE_CHANNEL","REMOVE_BUS","SET_INPUT_GAIN","SET_INPUT_POLARITY","SET_PROCESSING_FORMAT","SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"]},"channels":[{"id":"1","name":"MIC","role":"INPUT","processingFormat":"MONO","primaryOutId":"5","fxRackBypassed":false,"controls":{"faderDb":-10,"pan":0,"mute":false,"solo":false,"inputGainDb":0,"polarityInverted":false},"inserts":[]},{"id":"5","name":"MAIN","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"inserts":[]}],"edges":[{"edgeId":"8","from":"1","to":"5","gainLinear":1,"primaryOutput":true,"enabled":true,"sendEnabled":true,"tap":"POST_FADER"}]}})");
     // Representative *test-only* accepted host graph. It exercises the same
