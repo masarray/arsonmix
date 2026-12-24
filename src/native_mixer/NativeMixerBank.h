@@ -755,8 +755,7 @@ public:
                     g.drawText("+ Add FX",r.withTrimmedLeft(27).withTrimmedRight(2),juce::Justification::centredLeft,true);
                 }
             }else if(processingView()==ProcessingView::gain){
-                g.setColour(juce::Colour(0x150a1015));g.fillRect(fx);
-                g.setColour(juce::Colour(0x554f565c));g.drawRect(fx,1);
+                art.drawGainWell(g,fx);
                 paintGainDial(g);
             }
         }

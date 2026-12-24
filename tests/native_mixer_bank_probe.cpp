@@ -1299,6 +1299,63 @@ static void probeReceiverWireLevel(const char* evidence){
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
     const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
+    if(argc>2&&juce::String::fromUTF8(argv[1])=="--gain-well"){
+        // Both metal tones receive exactly the same neutral optical layer.
+        // A synthetic swatch is only a material contract; the actual strip
+        // below renders using the installed skin and full GAIN controls.
+        for(const auto tone:{juce::Colour(0xff303336),juce::Colour(0xff828487)}){
+            juce::Image plate(juce::Image::RGB,124,112,true);
+            juce::Graphics g(plate);g.fillAll(tone);
+            const juce::Rectangle<int> b{4,4,116,104};
+            HardwareArtwork::drawGainWell(g,b);
+            const auto c=plate.getPixelAt(30,40);
+            check(c.getRed()<tone.getRed()&&c.getGreen()<tone.getGreen()&&
+                  c.getBlue()<tone.getBlue(),"neutral inset floor is slightly darker than underlying material");
+            check(plate.getPixelAt(30,4).getRed()+12<c.getRed()&&
+                  plate.getPixelAt(4,40).getRed()+10<c.getRed()&&
+                  plate.getPixelAt(30,107).getRed()>c.getRed()&&
+                  plate.getPixelAt(119,40).getRed()>c.getRed(),
+                  "directional contact shadows oppose restrained grazing lip highlights");
+            check(plate.getPixelAt(3,40)==tone&&plate.getPixelAt(30,3)==tone,
+                  "GAIN relief does not touch adjacent hardware rows");
+        }
+        NativeMixerBank gainBank;
+        gainBank.setViewportSize(740,920,0,4);gainBank.setVisible(true);
+        gainBank.acceptSnapshot(snapshot);
+        gainBank.setFold({true,true,true,ProcessingView::gain},false);
+        const auto measure=[&](auto& view,bool silver){
+            // The skin-enabled ArSonLink integration can exercise both real
+            // materials through the same test, without a second painter.
+            if constexpr(requires { view.setSilverSkin(silver); }) {
+                (void)view.setSilverSkin(silver);
+            } else if(silver)return;
+            NativeMixerStrip* voice=nullptr;
+            for(auto* child:view.getChildren())
+                if(auto* strip=dynamic_cast<NativeMixerStrip*>(child);
+                   strip&&strip->identity()==9007199254740993ULL){voice=strip;break;}
+            check(voice,"actual native GAIN strip exists");
+            auto b=voice->row(Row::effects).reduced(4,3);
+            b.removeFromTop(27);
+            const auto image=voice->createComponentSnapshot(voice->getLocalBounds(),true,1.f);
+            const auto x=b.getX()+12,middle=b.getCentreY();
+            const auto red=[&](int u,int v){return int(image.getPixelAt(u,v).getRed());};
+            check(red(x,b.getY())+8<red(x,b.getY()+10)&&
+                  red(b.getX(),middle)+8<red(x,middle)&&
+                  red(x,b.getBottom()-1)>red(x,b.getBottom()-5)+2,
+                  "actual strip GAIN panel has directional depth without a bright border");
+            const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2]))
+                        .getChildFile(silver?"native-gain-recess-silver.png":"native-gain-recess-dark.png");
+            check(!file.exists()||file.deleteFile(),"replace existing GAIN raster");
+            const auto rendered=view.createComponentSnapshot(view.getLocalBounds(),true,1.f);
+            juce::FileOutputStream stream(file);
+            check(rendered.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(rendered,stream),
+                  "actual GAIN mixer raster saved");
+        };
+        measure(gainBank,false);
+        measure(gainBank,true);
+        std::cout<<"PASS: GAIN directional recessed metal, shared neutral optical layer, actual strip raster\n";
+        return 0;
+    }
     if(argc>1 && juce::String::fromUTF8(argv[1])=="--input-polarity"){
         NativeMixerBank bank;bank.setSize(1453,968);
         auto model=snapshot.clone();
