@@ -4,6 +4,8 @@
 #include "NativePanelLook.h"
 #include "NativeRemoteHeaderDrag.h"
 #include <algorithm>
+#include <bit>
+#include "../remote/NativeRemoteDeviceGateway.h"
 #include <cstdint>
 #include <functional>
 #include <set>
@@ -21,6 +23,11 @@ struct RemoteDeviceView {
     std::uint64_t session=0,revision=0,workspace=0,fence=0;
     bool live=false,busy=false,canSelect=false;
     juce::String backend,playback,capture,status;
+    bool hardwareKnown=false,canFormat=false,canPins=false;
+    double rate=0.;int buffer=0;
+    std::vector<double> rates;std::vector<int> buffers;
+    std::array<juce::StringArray,2> pinNames;
+    std::array<std::uint64_t,2> masks{};
     std::vector<DeviceBackend> backends;
 };
 
@@ -54,10 +61,18 @@ public:
             if(!ticket||ticket<=lastTicket)return;
             pending=ticket;lastTicket=ticket;minimum=0;message.clear();sync();
         };
-        setSize(470,356);sync();
+        for(auto* c:{&rateSelect,&bufferSelect})addAndMakeVisible(*c);
+        rateSelect.setTitle("Sample rate");bufferSelect.setTitle("Buffer size");
+        rateSelect.onChange=bufferSelect.onChange=[this]{sync();};
+        for(auto* b:{&applyFormat,&applyPins}){panelRibbonGlass(*b);panelPrimary(*b);addAndMakeVisible(*b);}
+        applyFormat.onClick=[this]{submitAdvanced(armix::remote::NativeRemoteDeviceGateway::ChoiceKind::format);};
+        applyPins.onClick=[this]{submitAdvanced(armix::remote::NativeRemoteDeviceGateway::ChoiceKind::pins);};
+        pinsViewport.setViewedComponent(&pinsBody,false);pinsViewport.setScrollBarsShown(true,false);addAndMakeVisible(pinsViewport);
+        setSize(520,650);sync();
     }
-    ~NativeRemoteDevicePanel()override{setLookAndFeel(nullptr);}
+    ~NativeRemoteDevicePanel()override{pinsViewport.setViewedComponent(nullptr,false);setLookAndFeel(nullptr);}
     std::function<std::uint64_t(std::uint64_t,std::uint64_t,std::uint64_t)> onApply;
+    std::function<std::uint64_t(armix::remote::NativeRemoteDeviceGateway::Choice)> onApplyAdvanced;
     void observe(RemoteDeviceView incoming){
         if(!incoming.session||!incoming.revision||incoming.session<view.session||
            (incoming.session==view.session&&incoming.revision<=view.revision))return;
@@ -74,7 +89,11 @@ public:
         const bool inventoryChanged=sessionChanged||workspaceChanged||incoming.fence!=view.fence||
             incoming.backends.size()!=view.backends.size();
         const bool settled=pending&&minimum&&incoming.revision>=minimum;
+        const bool advancedChanged=inventoryChanged||settled||incoming.hardwareKnown!=view.hardwareKnown||
+            incoming.rates!=view.rates||incoming.buffers!=view.buffers||incoming.pinNames!=view.pinNames||
+            incoming.masks!=view.masks||incoming.rate!=view.rate||incoming.buffer!=view.buffer;
         view=std::move(incoming);
+        if(advancedChanged)rebuildAdvanced();
         if(settled){pending=minimum=0;draftDirty=false;message.clear();}
         if(inventoryChanged||settled||!draftDirty){
             binding=true;driver.clear(juce::dontSendNotification);backendTokens.clear();
@@ -117,6 +136,14 @@ public:
         r=r.reduced(12,0);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(13.f,true));
         for(auto label:{"Driver","Input","Output"})g.drawText(label,r.removeFromTop(42).removeFromLeft(82),juce::Justification::centredLeft);
+        if(view.hardwareKnown&&getHeight()>475){
+            auto format=getLocalBounds().withY(300).withHeight(70).reduced(12,0);
+            g.setColour(juce::Colour(0xffdce5eb));g.drawText("Sample rate",format.removeFromTop(30).removeFromLeft(114),juce::Justification::centredLeft);
+            g.drawText("Buffer",format.removeFromTop(30).removeFromLeft(114),juce::Justification::centredLeft);
+            auto pins=getLocalBounds().withY(382).withHeight(24).reduced(12,0);
+            g.drawFittedText("Input pins",pins.removeFromLeft(pins.getWidth()/2),juce::Justification::centredLeft,1);
+            g.drawFittedText("Output pins",pins,juce::Justification::centredLeft,1);
+        }
         auto footer=getLocalBounds().removeFromBottom(43).reduced(12,1);
         g.setColour(juce::Colour(pending?0xfff3bd73:0xffb6c8d1));
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(12.f));
@@ -128,10 +155,74 @@ public:
         auto r=getLocalBounds().reduced(12,0);r.removeFromTop(124);
         for(auto* c:{&driver,&input,&output})c->setBounds(r.removeFromTop(42).withTrimmedLeft(82).reduced(0,4));
         apply.setBounds(r.removeFromTop(42).removeFromRight(112).reduced(0,3));
+        rateSelect.setBounds(126,300,std::max(0,getWidth()-258),27);
+        bufferSelect.setBounds(126,330,std::max(0,getWidth()-258),27);
+        applyFormat.setBounds(getWidth()-124,300,112,57);
+        pinsViewport.setBounds(12,408,std::max(0,getWidth()-24),std::max(0,getHeight()-498));
+        applyPins.setBounds(getWidth()-124,std::max(0,getHeight()-86),112,36);
+        layoutPins();
+        sync();
     }
 private:
+    using Gateway=armix::remote::NativeRemoteDeviceGateway;
+    bool sameActive()const{
+        const auto* b=selectedBackend();if(!b||b->name!=view.backend)return false;
+        const auto in=selectedToken(input,inputTokens),out=selectedToken(output,outputTokens);
+        return out&&out==uniqueEndpoint(b->outputs,view.playback)&&
+            in==uniqueEndpoint(b->inputs,view.capture);
+    }
+    void layoutPins(){
+        const int width=std::max(0,pinsViewport.getWidth()-14),height=std::max(pinsViewport.getHeight(),int(std::max(pinButtons[0].size(),pinButtons[1].size()))*25);
+        pinsBody.setSize(width,height);
+        for(std::size_t side=0;side<2;++side)for(std::size_t i=0;i<pinButtons[side].size();++i)
+            pinButtons[side][i]->setBounds(int(side)*width/2+2,int(i)*25,std::max(0,width/2-4),25);
+    }
+    void rebuildAdvanced(){
+        rateSelect.clear(juce::dontSendNotification);bufferSelect.clear(juce::dontSendNotification);
+        rateSelect.addItem(juce::String(view.rate,0)+" Hz (current)",1);
+        bufferSelect.addItem(juce::String(view.buffer)+" samples (current)",1);
+        for(std::size_t i=0;i<view.rates.size();++i)rateSelect.addItem(juce::String(view.rates[i],0)+" Hz",int(i)+2);
+        for(std::size_t i=0;i<view.buffers.size();++i)bufferSelect.addItem(juce::String(view.buffers[i])+" samples",int(i)+2);
+        rateSelect.setSelectedId(1,juce::dontSendNotification);bufferSelect.setSelectedId(1,juce::dontSendNotification);
+        stagedMasks=view.masks;
+        for(std::size_t side=0;side<2;++side){
+            pinButtons[side].clear();
+            for(int i=0;i<view.pinNames[side].size();++i){
+                auto b=std::make_unique<juce::ToggleButton>(juce::String(i+1)+" "+view.pinNames[side][i]);
+                b->setToggleState((stagedMasks[side]&(std::uint64_t(1)<<i))!=0,juce::dontSendNotification);
+                b->onClick=[this,side,i,key=b.get()]{
+                    const auto bit=std::uint64_t(1)<<i;
+                    if(key->getToggleState())stagedMasks[side]|=bit;else stagedMasks[side]&=~bit;
+                    sync();
+                };
+                pinsBody.addAndMakeVisible(*b);pinButtons[side].push_back(std::move(b));
+            }
+        }
+        layoutPins();
+    }
+    bool formatChanged()const{
+        const int r=rateSelect.getSelectedId()-2,b=bufferSelect.getSelectedId()-2;
+        return (r>=0&&std::size_t(r)<view.rates.size()&&view.rates[std::size_t(r)]!=view.rate)||
+               (b>=0&&std::size_t(b)<view.buffers.size()&&view.buffers[std::size_t(b)]!=view.buffer);
+    }
+    bool advancedReady()const{return ready()&&sameActive()&&view.hardwareKnown&&bool(onApplyAdvanced);}
+    void submitAdvanced(Gateway::ChoiceKind kind){
+        const auto* b=selectedBackend();if(!b||!advancedReady())return;
+        Gateway::Choice q{b->token,selectedToken(input,inputTokens),selectedToken(output,outputTokens)};
+        q.kind=kind;
+        if(kind==Gateway::ChoiceKind::format){
+            if(!view.canFormat||!formatChanged())return;
+            q.rateToken=std::uint64_t(std::max(0,rateSelect.getSelectedId()-1));
+            q.bufferToken=std::uint64_t(std::max(0,bufferSelect.getSelectedId()-1));
+        }else if(kind==Gateway::ChoiceKind::pins){
+            if(!view.canPins||stagedMasks==view.masks||std::popcount(stagedMasks[1])<2)return;
+            q.inputMask=stagedMasks[0];q.outputMask=stagedMasks[1];
+        }else return;
+        const auto ticket=onApplyAdvanced(q);
+        if(ticket&&ticket>lastTicket){pending=ticket;lastTicket=ticket;minimum=0;message.clear();sync();}
+    }
     static bool valid(const RemoteDeviceView& v){
-        if(v.backends.size()>256)return false;
+        if(v.backends.size()>256||v.pinNames[0].size()>64||v.pinNames[1].size()>64||v.rates.size()>64||v.buffers.size()>64)return false;
         std::set<std::uint64_t> backendIds;
         for(const auto& b:v.backends){
             if(!b.token||!backendIds.insert(b.token).second||b.inputs.size()>1024||b.outputs.size()>1024)return false;
@@ -192,13 +283,26 @@ private:
         driver.setEnabled(view.live&&!view.backends.empty());
         output.setEnabled(view.live&&b&&!b->outputs.empty());
         input.setEnabled(view.live&&b&&b->separate);
-        apply.setEnabled(ready()&&bool(onApply));repaint();
+        apply.setEnabled(ready()&&bool(onApply));
+        const bool shown=view.hardwareKnown&&getHeight()>475;
+        rateSelect.setVisible(shown);bufferSelect.setVisible(shown);applyFormat.setVisible(shown);
+        pinsViewport.setVisible(shown);applyPins.setVisible(shown);
+        const bool available=advancedReady();
+        rateSelect.setEnabled(available&&view.canFormat);bufferSelect.setEnabled(available&&view.canFormat);
+        applyFormat.setEnabled(available&&view.canFormat&&formatChanged());
+        for(auto& side:pinButtons)for(auto& b:side)b->setEnabled(available&&view.canPins);
+        applyPins.setEnabled(available&&view.canPins&&stagedMasks!=view.masks&&std::popcount(stagedMasks[1])>=2);
+        repaint();
     }
     const HardwareArtwork& art;
     NativePanelLook look;
     RemoteDeviceView view;
     juce::ComboBox driver,input,output;
-    juce::TextButton apply{"Apply"};
+    juce::TextButton apply{"Apply"},applyFormat{"Apply format"},applyPins{"Apply pins"};
+    juce::ComboBox rateSelect,bufferSelect;
+    juce::Component pinsBody;juce::Viewport pinsViewport;
+    std::array<std::vector<std::unique_ptr<juce::ToggleButton>>,2> pinButtons;
+    std::array<std::uint64_t,2> stagedMasks{};
     std::vector<std::uint64_t> backendTokens,inputTokens,outputTokens;
     std::uint64_t pending=0,minimum=0,lastTicket=0;
     juce::String message;

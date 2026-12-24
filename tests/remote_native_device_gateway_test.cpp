@@ -99,4 +99,39 @@ int main(){
     state=g.state(1,true);
     require(state.getProperty("canSelect",{})==juce::var(false)&&!g.begin(12,1,revision(state),maono,true,16),"stale driver readback cannot authorize a device change");
     std::cout<<"ARSONLINK_DEVICE_GATEWAY_OPAQUE_SELECTION_CANONICAL_ACK_PASS\n";
+    put(f.inv,"driverReadbackStale",false);
+    put(actual,"inputNames",juce::JSON::parse(R"(["Mic","Line","Line 2"])"));
+    put(actual,"outputNames",juce::JSON::parse(R"(["L","R","Alt L","Alt R"])"));
+    put(actual,"enabledInputs",juce::JSON::parse("[0]"));put(actual,"enabledOutputs",juce::JSON::parse("[0,1]"));
+    put(actual,"rates",juce::JSON::parse("[48000,96000]"));put(actual,"buffers",juce::JSON::parse("[128,480]"));
+    state=g.state(1,true);rev=revision(state);win=state.getProperty("choices",{})[0];winIn=win.getProperty("capture",{});winOut=win.getProperty("playback",{});
+    const auto hw=state.getProperty("hardware",{});
+    require(hw.getProperty("canFormat",{})==juce::var(true)&&hw.getProperty("canPins",{})==juce::var(true)&&
+        hw.getProperty("rates",{}).size()==2&&hw.getProperty("enabledInputs",{}).size()==1,"exact active hardware capabilities");
+    Gateway::Choice format{token(win),token(winIn[0]),token(winOut[1])};
+    format.kind=Gateway::ChoiceKind::format;format.rateToken=2;format.bufferToken=1;
+    auto invalid=format;invalid.rateToken=3;
+    require(!g.begin(20,1,rev,invalid,true,20),"unadvertised rate token rejected");
+    require(g.begin(21,1,rev,format,true,21),"explicit actual opened endpoint format");
+    g.service(1,true,22);config=f.submitted.getProperty("config",{});
+    require(f.submitted.getProperty("action",{})==juce::var("audioDeviceApply")&&double(config.getProperty("sampleRate",{}))==96000&&
+        int(config.getProperty("bufferSize",{}))==128&&config.getProperty("enableAllDevicePins",{})==juce::var(false)&&
+        config.getProperty("enabledInputs",{}).size()==1&&config.getProperty("enabledOutputs",{}).size()==2,
+        "format apply preserves exact existing hardware masks");
+    put(actual,"rate",96000);put(actual,"buffer",128);put(actual,"deviceGeneration",10);
+    require(g.acceptAck(f.ack("ACCEPTED_LIVE",true,false))&&g.result(21).result==Gateway::Result::acceptedLive,"negotiated format and exact mask accepted");
+    state=g.state(1,true);rev=revision(state);win=state.getProperty("choices",{})[0];winIn=win.getProperty("capture",{});winOut=win.getProperty("playback",{});
+    Gateway::Choice pins{token(win),token(winIn[0]),token(winOut[1])};
+    pins.kind=Gateway::ChoiceKind::pins;pins.inputMask=5;pins.outputMask=3;
+    invalid=pins;invalid.inputMask=8;require(!g.begin(22,1,rev,invalid,true,23),"invalid physical pin rejected");
+    invalid=pins;invalid.outputMask=1;require(!g.begin(23,1,rev,invalid,true,24),"cannot arm one output");
+    require(g.begin(24,1,rev,pins,true,25),"native pin mask admission");
+    g.service(1,true,26);config=f.submitted.getProperty("config",{});
+    require(f.submitted.getProperty("action",{})==juce::var("nativeAudioPinsApply")&&
+        config.getProperty("enabledInputs",{})[1]==juce::var(2)&&double(config.getProperty("sampleRate",{}))==96000,
+        "exact native pin owner with preserved format");
+    require(g.acceptAck(f.ack("ACCEPTED_LIVE",true,false))&&g.result(24).result==Gateway::Result::outcomeUnknown,
+        "accepted receipt with old pin mask never claims success");
+    std::cout<<"ARSONLINK_DEVICE_FORMAT_AND_PIN_MASK_CANONICAL_ACK_PASS\n";
+
 }

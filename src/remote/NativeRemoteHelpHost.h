@@ -223,12 +223,21 @@ public:
         if(frame.view().starts_with("IORESULT\t")&&decimal(frame.view().substr(9),sequence)&&sequence){
             reply("IO_RESULT\t"+std::to_string(sequence)+"\t"+NativeRemoteDeviceGateway::name(device_.result(sequence).result));return;
         }
-        if(frame.view().starts_with("IOSET\t")){
-            std::array<std::string_view,7> f{};std::uint64_t w=0,rev=0;NativeRemoteDeviceGateway::Choice choice;
-            if(!paramFields(frame.view(),f)||!decimal(f[1],sequence)||!decimal(f[2],w)||!decimal(f[3],rev)||
-               !decimal(f[4],choice.backend)||!decimal(f[5],choice.capture)||!decimal(f[6],choice.playback)||!sequence){
-                reply("ERROR\tINVALID_IO");return;
+        if(frame.view().starts_with("IOSET\t")||frame.view().starts_with("IOSET2\t")){
+            std::uint64_t w=0,rev=0;NativeRemoteDeviceGateway::Choice choice;
+            const auto base=[&](const auto& f){return decimal(f[1],sequence)&&decimal(f[2],w)&&decimal(f[3],rev)&&
+                decimal(f[4],choice.backend)&&decimal(f[5],choice.capture)&&decimal(f[6],choice.playback)&&sequence;};
+            bool decoded=false;
+            if(frame.view().starts_with("IOSET2\t")){
+                std::array<std::string_view,12> f{};std::uint64_t kind=0;
+                decoded=paramFields(frame.view(),f)&&base(f)&&decimal(f[7],kind)&&kind>=1&&kind<=2&&
+                    decimal(f[8],choice.rateToken)&&decimal(f[9],choice.bufferToken)&&
+                    decimal(f[10],choice.inputMask)&&decimal(f[11],choice.outputMask);
+                if(decoded)choice.kind=static_cast<NativeRemoteDeviceGateway::ChoiceKind>(kind);
+            }else{
+                std::array<std::string_view,7> f{};decoded=paramFields(frame.view(),f)&&base(f);
             }
+            if(!decoded){reply("ERROR\tINVALID_IO");return;}
             bool accepted=false;const auto current=armix::native_mixer::decimalId(snapshot_().getProperty("workspaceGeneration",{}),true);
             if(deviceEnabled_&&current&&*current==workspace_&&sequence>lastSequence_&&w==workspace_){
                 lastSequence_=sequence;accepted=device_.begin(sequence,w,rev,choice,granted_,double(now()));if(accepted)lastDeviceTicket_=sequence;

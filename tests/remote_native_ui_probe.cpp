@@ -666,13 +666,49 @@ int main(int argc,char** argv){
     device.observe(dv);png(device,out.getChildFile("arsonlink-device.png"));
     std::vector<juce::ComboBox*> combos;juce::Button* applyDevice=nullptr;
     for(int n=0;n<device.getNumChildComponents();++n){
-        if(auto* b=dynamic_cast<juce::ComboBox*>(device.getChildComponent(n)))combos.push_back(b);
+        if(auto* b=dynamic_cast<juce::ComboBox*>(device.getChildComponent(n));b&&b->isVisible())combos.push_back(b);
         if(auto* b=dynamic_cast<juce::Button*>(device.getChildComponent(n));b&&b->getButtonText()=="Apply")applyDevice=b;
     }
     int ioCommands=0;device.onApply=[&](auto b,auto in,auto out){require(b==1&&in==2&&out==4,"actual selected device tokens");return std::uint64_t(++ioCommands);};
     require(combos.size()==3&&applyDevice,"actual device selection UI");combos[2]->setSelectedId(2,juce::sendNotificationSync);
     require(applyDevice->isEnabled(),"admitted device Apply");applyDevice->onClick();require(ioCommands==1,"one actual device request");
     device.ack(1,true,2);dv.revision=2;dv.playback="USB";device.observe(dv);
+    device.setSize(520,650);
+    dv.revision=3;dv.fence=2;dv.hardwareKnown=dv.canFormat=dv.canPins=true;dv.rate=48000;dv.buffer=480;
+    dv.rates={48000,96000};dv.buffers={128,480};dv.pinNames[0].add("Mic");dv.pinNames[0].add("Line");
+    dv.pinNames[1].add("Left");dv.pinNames[1].add("Right");dv.masks={1,3};
+    int formatCommands=0,pinCommands=0;
+    device.onApplyAdvanced=[&](armix::remote::NativeRemoteDeviceGateway::Choice q){
+        using K=armix::remote::NativeRemoteDeviceGateway::ChoiceKind;
+        require(q.backend==1&&q.capture==2&&q.playback==4,"same exact remote endpoint");
+        if(q.kind==K::format){require(q.rateToken==2&&q.bufferToken==1,"exact host format tokens");++formatCommands;return std::uint64_t(2);}
+        require(q.kind==K::pins&&q.inputMask==3&&q.outputMask==3,"exact enabled hardware mask");++pinCommands;return std::uint64_t(3);
+    };
+    device.observe(dv);
+    juce::ComboBox *rateControl=nullptr,*bufferControl=nullptr;juce::Button *formatApply=nullptr,*pinsApply=nullptr;
+    juce::ToggleButton* linePin=nullptr;
+    const auto findControls=[&](auto&& self,juce::Component& c)->void{
+        if(auto* combo=dynamic_cast<juce::ComboBox*>(&c)){
+            if(combo->getTitle()=="Sample rate")rateControl=combo;
+            if(combo->getTitle()=="Buffer size")bufferControl=combo;
+        }
+        if(auto* button=dynamic_cast<juce::Button*>(&c)){
+            if(button->getButtonText()=="Apply format")formatApply=button;
+            if(button->getButtonText()=="Apply pins")pinsApply=button;
+        }
+        if(auto* key=dynamic_cast<juce::ToggleButton*>(&c);key&&key->getButtonText()=="2 Line")linePin=key;
+        for(auto* child:c.getChildren())self(self,*child);
+    };findControls(findControls,device);
+    require(rateControl&&bufferControl&&formatApply&&pinsApply&&linePin&&rateControl->isEnabled(),"actual opened-device controls");
+    rateControl->setSelectedId(3,juce::sendNotificationSync);bufferControl->setSelectedId(2,juce::sendNotificationSync);
+    require(formatApply->isEnabled(),"format button admission");formatApply->onClick();require(formatCommands==1&&!formatApply->isEnabled(),"one typed format request");
+    device.ack(2,true,4);dv.revision=4;dv.fence=3;dv.rate=96000;dv.buffer=128;device.observe(dv);
+    linePin=nullptr;findControls(findControls,device);require(linePin&&linePin->isEnabled(),"fresh physical pins after format");
+    linePin->setToggleState(true,juce::dontSendNotification);linePin->onClick();
+    require(pinsApply->isEnabled(),"pin mask button admission");pinsApply->onClick();require(pinCommands==1&&!pinsApply->isEnabled(),"one typed mask request");
+    device.ack(3,true,5);dv.revision=5;dv.fence=4;dv.masks={3,3};device.observe(dv);
+    png(device,out.getChildFile("arsonlink-device-hardware.png"));
+
     {
         juce::DocumentWindow ioWindow("Audio I/O movement",juce::Colours::black,juce::DocumentWindow::closeButton);
         ioWindow.setUsingNativeTitleBar(false);ioWindow.setContentNonOwned(&device,false);

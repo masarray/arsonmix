@@ -492,9 +492,14 @@ private:
                             pendingCount_.fetch_sub(1,std::memory_order_acq_rel);
                             if(q.device){
                                 LanFrame answer;activeDevice_=q.deviceSequence;
-                                auto wire="IOSET\t"+std::to_string(q.deviceSequence)+"\t"+std::to_string(q.deviceWorkspace)+"\t"+
-                                    std::to_string(q.deviceRevision)+"\t"+std::to_string(q.deviceChoice.backend)+"\t"+
-                                    std::to_string(q.deviceChoice.capture)+"\t"+std::to_string(q.deviceChoice.playback);
+                                const auto& choice=q.deviceChoice;
+                                const bool advanced=choice.kind!=NativeRemoteDeviceGateway::ChoiceKind::endpoint;
+                                auto wire=std::string(advanced?"IOSET2\t":"IOSET\t")+std::to_string(q.deviceSequence)+"\t"+std::to_string(q.deviceWorkspace)+"\t"+
+                                    std::to_string(q.deviceRevision)+"\t"+std::to_string(choice.backend)+"\t"+
+                                    std::to_string(choice.capture)+"\t"+std::to_string(choice.playback);
+                                if(advanced)wire+="\t"+std::to_string(static_cast<unsigned>(choice.kind))+"\t"+
+                                    std::to_string(choice.rateToken)+"\t"+std::to_string(choice.bufferToken)+"\t"+
+                                    std::to_string(choice.inputMask)+"\t"+std::to_string(choice.outputMask);
                                 if(!exchange(c,wire,answer)||!deviceResponse(answer.view(),q.deviceSequence,"IO_ACK",forceDevice)){ok=false;break;}
                                 deviceResultAt=Clock::now();
                             }else if(q.roster){
