@@ -127,7 +127,8 @@ public:
             return;
         }
         const auto help=lastStatus.isNotEmpty()?lastStatus:juce::String::fromUTF8(
-            "+ Select port    M / L / R Patched    — Unavailable    Amber Pending");
+            output?"+ Select port    L / R Patched    — Unavailable    Amber Pending":
+                   "+ Assign mono port    M / L / R Patched (click to remove)");
         g.drawFittedText(help,footer,juce::Justification::centredLeft,1,.88f);
     }
 private:
@@ -165,7 +166,7 @@ private:
         const auto& c=v.cells[i];panelLcd(*b);b->setButtonText(c.face.isEmpty()?(c.enabled?"+":juce::String::fromUTF8("—")):c.face);
         b->setColour(juce::TextButton::buttonColourId,juce::Colour(c.face.containsIgnoreCase("PENDING")?0xff503c20:c.face.isEmpty()?0xff111b25:output?0xff284d5c:0xff393256));b->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));
         b->setEnabled(c.enabled);b->setTitle(v.name+" / "+headers[int(i)]);
-        b->setTooltip(b->getTitle()+(c.face.isNotEmpty()?juce::String::fromUTF8(" · ")+c.face:c.enabled?" - Select this port":" - Unavailable"));
+        b->setTooltip(b->getTitle()+(c.face.isNotEmpty()?juce::String::fromUTF8(" · ")+c.face:c.enabled?(output?" - Select this port":" - Assign this mono input"):" - Unavailable"));
         b->onClick=[safe=juce::Component::SafePointer<NativePhysicalPinMatrix>(this),anchor=juce::Component::SafePointer<juce::Component>(b),id=v.id,bus=v.bus,out=output,pin=pins[i],ep=epoch,w=workspace,r=revision,rr=roster]{
             if(safe&&safe->isShowing()&&anchor)safe->bank.openPinCrosspoint(id,out,pin,bus,*anchor,ep,w,r,rr);
         };return b;
