@@ -2207,6 +2207,16 @@ int main() {
     assert(render(16)&&render(32)&&render(12));
     assert(near(l[11],(.4f+.4f)*center));
     assert(near(ml[11],(.4f*.2f+.4f*.25f)*center));
+    // Shared hardware input is intentionally legal. Both lanes receive the
+    // same capture buffer independently, including their independent MON sends.
+    const auto& shared=session.acceptedPhysicalRequest().sources;
+    assert(shared.size()==2&&shared[0].id==micA&&shared[1].id==micB&&
+           shared[0].inputL==1&&shared[1].inputL==1);
+    assert(session.setLiveMix(epoch,2,micA,.5f,0.f)&&render());
+    assert(near(l[63],(.4f*.5f+.4f)*center));
+    assert(session.setLiveMix(epoch,2,micA,1.f,0.f)&&render());
+    assert(near(l[63],(.4f+.4f)*center));
+    std::puts("SHARED_HARDWARE_INPUT_PCM_PASS stable ChannelIds, independent gains and monitor sends");
     // A last-target-wins reverse retains the same PCM and plugin graph.
     assert(session.setLivePhysicalSource(epoch,2,micA,0,-1,false));
     assert(render());

@@ -456,6 +456,9 @@ public:
         return op == "FX_RACK_POWER" || op == "FX_SLOT_POWER";
     }
     static bool rackEdit(const juce::String& op){return op=="MOVE_INSERT"||op=="REMOVE_INSERT"||op=="LOAD_INSERT";}
+    // ON and PRE/POST edit an existing EdgeId, not the roster or strip geometry.
+    // WIRE_TAP remains a serialized topology transaction for PCM/ACK purposes.
+    static bool sendFaceEdit(const juce::String& op){return op=="SET_SEND_ENABLED"||op=="WIRE_TAP";}
     static bool structural(const juce::String& op){return topology(op)||rackEdit(op)||op=="SET_PROCESSING_FORMAT"||op=="DELETE_CHANNEL"||op=="REMOVE_BUS";}
     static constexpr double monitorStartGain=0.12589254117941673; // -18 dB
     static bool topology(const juce::String& op){return op=="WIRE_CONNECT"||op=="WIRE_CONNECT_PRE"||op=="WIRE_CONNECT_SILENT"||op=="WIRE_REMOVE"||op=="WIRE_TAP"||op=="WIRE_ROUTE_ONLY"||op=="WIRE_CLEAR_PRIMARY";}

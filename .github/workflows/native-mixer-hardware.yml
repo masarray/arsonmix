@@ -47,7 +47,7 @@ jobs:
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'qualification/native-standard-cef-field') ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'qualification/browser-brave-standard-field') ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'feature/native-fx-emitter-parity') ||
-            (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'feature/audio-assistant-guided-vocal-workflow') }}
+            (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && (github.head_ref == 'feature/audio-assistant-guided-vocal-workflow' || github.head_ref == 'fix/native-sof-send-face-stability' || github.head_ref == 'fix/native-hardware-patch-direct-shared-input')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -106,7 +106,7 @@ jobs:
             printf '%s\n' native_rc=true "native_rc_version=0.5.0-beta.${beta}" requested=true browser=true installer=true menu=false >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [[ "$GITHUB_HEAD_REF" == feature/audio-assistant-guided-vocal-workflow ]]; then
+          if [[ "$GITHUB_HEAD_REF" == feature/audio-assistant-guided-vocal-workflow || "$GITHUB_HEAD_REF" == fix/native-sof-send-face-stability || "$GITHUB_HEAD_REF" == fix/native-hardware-patch-direct-shared-input ]]; then
             # Only the lightweight bank/Assistant raster. This branch cannot
             # opt in to Windows packaging, browser runtime or installer work.
             printf '%s\n' native_rc=false requested=false browser=false installer=false >> "$GITHUB_OUTPUT"
@@ -149,6 +149,7 @@ jobs:
       CCACHE_COMPILERCHECK: content
       CCACHE_MAXSIZE: 1G
       MENU_RASTER_ONLY: ${{ needs.cutover-request.outputs.menu == 'true' && needs.cutover-request.outputs.requested != 'true' }}
+      SOF_SEND_RASTER_ONLY: ${{ github.head_ref == 'fix/native-sof-send-face-stability' || github.head_ref == 'fix/native-hardware-patch-direct-shared-input' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -178,7 +179,12 @@ jobs:
       - name: Configure only native hardware probe
         run: cmake -G Ninja -S tools/native_mixer_hardware -B build-native-hardware -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -g1" -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DJUCE_ROOT="$PWD/third_party/JUCE"
       - name: Compile native hardware probe
-        run: cmake --build build-native-hardware --config Release --parallel 2
+        run: |
+          if [[ "$SOF_SEND_RASTER_ONLY" == "true" ]]; then
+            cmake --build build-native-hardware --config Release --parallel 2 --target ARMixNativeMixerHardwareProbe
+          else
+            cmake --build build-native-hardware --config Release --parallel 2
+          fi
       - name: Run actual JUCE graphics and accepted-state tests
         shell: bash
         run: |
@@ -193,7 +199,9 @@ jobs:
               if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"; then
                 result=0
                 selection=()
-                if [[ "$MENU_RASTER_ONLY" == "true" ]]; then
+                if [[ "$SOF_SEND_RASTER_ONLY" == "true" ]]; then
+                  selection=(-R "^(NativeMixerSofSendFaceStability|NativeMixerAudioIoMeasuredLayout)$")
+                elif [[ "$MENU_RASTER_ONLY" == "true" ]]; then
                   selection=(-R "^NativeMixerBankCanonicalProjection$")
                 fi
                 ctest --test-dir build-native-hardware --verbose --output-on-failure "${selection[@]}" || result=$?
