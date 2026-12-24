@@ -116,3 +116,37 @@ test('Beta.13 keeps standard CEF and verifies only exact scanned Beta.12 migrati
  assert.match(s,/Verify-InstalledBrowserRuntime \$baseline\.sha "\$previous baseline" -CurrentNativeSdk:\$nativeBeta13/);
  assert.match(s,/Verify-InstalledBrowserRuntime \$baseline\.sha "\$previous manual rollback" -CurrentNativeSdk:\$nativeBeta13/);
 });
+
+test('All versioned native RC gate consumers agree on Beta7–13, exact manifest and installer versions', () => {
+ const paths=[
+   'cmake/NativeWindowsPublicProfile.cmake',
+   'scripts/verify_native_mixer_primary_startup.ps1',
+   'scripts/build_verify_windows_installer.ps1',
+   'scripts/test_two_genuine_inno_releases_windows.ps1'
+ ];
+ for(const path of paths) {
+   const code=read(path);
+   const regex=code.match(/\^qualification\/native-windows-beta[^"'\r\n]+\$/);
+   assert.ok(regex, path+' must contain a finite native RC branch fence');
+   const admit=new RegExp(regex[0]);
+   for(let v=7;v<=13;v++) assert.ok(admit.test('qualification/native-windows-beta'+v),path+' missing Beta'+v);
+   for(const v of ['6','14','130','13x','013','13/extra','']) assert.ok(!admit.test('qualification/native-windows-beta'+v),path+' accepts invalid '+v);
+   assert.match(code,/ARMIX_NATIVE_RC_VERSION/,path+' must verify the exact expected version');
+ }
+ const cmake=read('CMakeLists.txt'),w=read('.github/workflows/native-mixer-hardware.yml');
+ const startup=read(paths[1]),installer=read(paths[2]),migration=read(paths[3]);
+ const packageScript=read('scripts/verify_windows_spatial_fx_packaging.py'),iss=read('installer/ArSonMix.iss');
+ assert.match(cmake,/set\(ARMIX_APP_VERSION "\$ENV\{ARMIX_NATIVE_RC_VERSION\}"\)/);
+ assert.match(cmake,/set\(ARMIX_NATIVE_WINDOWS_RC_APP_VERSION "\$\{ARMIX_APP_VERSION\}" CACHE INTERNAL/);
+ assert.match(w,/native_rc_version=0\.5\.0-beta\.\$\{beta\}/);
+ assert.match(w,/ARMIX_NATIVE_WINDOWS_RC_APP_VERSION:INTERNAL=\$env:ARMIX_NATIVE_RC_VERSION/);
+ assert.match(w,/-NotePropertyName nativeRcAppVersion -NotePropertyValue \$env:ARMIX_NATIVE_RC_VERSION/);
+ assert.match(startup,/\$manifest\.nativeRcAppVersion -cne \$env:ARMIX_NATIVE_RC_VERSION/);
+ assert.match(installer,/\$manifest\.PSObject\.Properties\['nativeRcAppVersion'\]\.Value -cne \$env:ARMIX_NATIVE_RC_VERSION/);
+ assert.match(migration,/\$candidateReceipt\.appVersion -cne \$env:ARMIX_NATIVE_RC_VERSION/);
+ assert.match(packageScript,/"0\.5\.0-beta\.13"/);
+ assert.match(packageScript,/require_native_rc_version\(cache, os\.environ\.get\("ARMIX_NATIVE_RC_VERSION", ""\)\)/);
+ assert.match(installer,/\$appVersion=\$env:ARMIX_NATIVE_RC_VERSION/);
+ assert.match(installer,/\/DSourceAppVersion=\$appVersion/);
+ assert.match(iss,/AppVersion=\{#SourceAppVersion\}/);
+});

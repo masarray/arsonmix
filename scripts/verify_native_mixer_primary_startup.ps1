@@ -15,7 +15,7 @@ if ($InstalledLayout -and !$NativeSvgField) { throw 'INSTALLED_NATIVE_SVG_PROBE_
 $nativeBeta7Rc = $env:ARMIX_NATIVE_BETA7_RC -ceq 'true'
 if ($nativeBeta7Rc -and (!$NativeSvgField -or $env:GITHUB_ACTIONS -cne 'true' -or
     $env:GITHUB_EVENT_NAME -cne 'pull_request' -or $env:GITHUB_REPOSITORY -cne 'masarray/arsonmix' -or
-    $env:GITHUB_HEAD_REF -cnotmatch '^qualification/native-windows-beta([789]|10|11|12)$' -or
+    $env:GITHUB_HEAD_REF -cnotmatch '^qualification/native-windows-beta([789]|10|11|12|13)$' -or
      $env:ARMIX_NATIVE_RC_VERSION -cne ('0.5.0-beta.' + ($env:GITHUB_HEAD_REF -creplace '^qualification/native-windows-beta','')) -or $env:GITHUB_BASE_REF -cne 'main' -or
     $env:EXPECTED_SOURCE_SHA -cne $ExpectedSha -or $manifest.nativeRcAppVersion -cne $env:ARMIX_NATIVE_RC_VERSION -or
     $manifest.nativeFxInventory.exeSha256 -cne $manifest.exeSha256 -or
