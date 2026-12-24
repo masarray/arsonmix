@@ -1245,7 +1245,7 @@ private:
         g.setColour(accepted ? juce::Colour(0xffa5dae4) : juce::Colour(0xff6d8791));
         g.drawText(accepted ? juce::String(value, 1) + " dB" : "-- dB", gainLcd(), juce::Justification::centred);
     }
-    static void textField(juce::Graphics& g,juce::Rectangle<int> b,const juce::String& label,const juce::String& value,bool readOnly=false){
+    void textField(juce::Graphics& g,juce::Rectangle<int> b,const juce::String& label,const juce::String& value,bool readOnly=false) const{
         static const auto captionFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(11.5f);
         static const auto valueFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(12.5f);
         g.setFont(captionFont);g.setColour(juce::Colour(art.remoteSilver()?0xff24343c:0xffe0e3e5));
