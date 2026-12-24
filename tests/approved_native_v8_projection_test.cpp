@@ -5,6 +5,7 @@
 #include "../integration/ApprovedNativeControlIntent.h"
 #include "../integration/ApprovedNativeRuntimeSnapshot.h"
 #include "../integration/FirstSoundSignalEvidence.h"
+#include "../src/native_mixer/CanonicalMixerProjection.h"
 #if defined(NDEBUG)
 #undef NDEBUG
 #endif
@@ -1130,7 +1131,45 @@ static void linkedSelectedScalarRegression(){
     assert(!executeApprovedLinkedScalar(probe,invalid,accepted,bus,error)&&probe.calls.empty());
 }
 
+static void largeNativeReadbackIndexRegression() {
+    using armix::native_mixer::MixerProjection;
+    auto snapshot=parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"3","device":{"epoch":"91"},
+        "graph":{"revision":"25","rosterRevision":"9","mainChannelId":"12","edges":[],
+        "capabilities":{"callbackOwnsChannelIds":true,"supportedOps":[]}}})JSON");
+    auto graph=snapshot.getProperty("graph",{});
+    juce::Array<juce::var> rows,styles;
+    for(int i=0;i<300;++i){
+        const auto id=juce::String(std::to_string(9007199254740993ULL+7*i));
+        auto row=parse(R"JSON({"name":"Input","role":"INPUT","processingFormat":"MONO","primaryOutId":"12",
+            "controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"inserts":[]})JSON");
+        row.getDynamicObject()->setProperty("id",id);
+        rows.add(row);
+        auto style=parse(R"JSON({"color":"#1699cd","instrumentIcon":"inst:mic"})JSON");
+        style.getDynamicObject()->setProperty("id",id);
+        style.getDynamicObject()->setProperty("name",juce::String("Vocal ")+juce::String(i));
+        styles.add(style);
+    }
+    rows.add(parse(R"JSON({"id":"12","name":"MAIN","role":"MAIN","processingFormat":"STEREO",
+        "controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"inserts":[]})JSON"));
+    graph.getDynamicObject()->setProperty("channels",juce::var(rows));
+    auto appearance=std::make_unique<juce::DynamicObject>();
+    appearance->setProperty("entries",juce::var(styles));
+    snapshot.getDynamicObject()->setProperty("channelAppearance",juce::var(appearance.release()));
+    auto projection=MixerProjection::read(snapshot);
+    assert(projection&&projection->channels.size()==301);
+    for(int i=0;i<300;++i){
+        const auto* row=projection->find(9007199254740993ULL+7*i);
+        assert(row&&row->name==juce::String("Vocal ")+juce::String(i)&&row->color=="#1699cd"&&row->out==12);
+    }
+    auto first=rows[0];first.getDynamicObject()->setProperty("primaryOutId","13");
+    assert(!MixerProjection::read(snapshot));
+    first.getDynamicObject()->setProperty("primaryOutId","12");
+    auto duplicate=rows[1];duplicate.getDynamicObject()->setProperty("id",first.getProperty("id",{}));
+    assert(!MixerProjection::read(snapshot));
+}
+
 int main() {
+    largeNativeReadbackIndexRegression();
     linkedSelectedScalarRegression();
     retainedDocumentDoesNotAdmitPcm();
     auto snap=canonicalSnapshot();

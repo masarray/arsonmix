@@ -175,6 +175,22 @@ int runFaderPanelProbe(int argc,char** argv){
         juce::Image result(juce::Image::RGB,149,293,true);
         juce::Graphics painter(result);main.paint(painter);return result;
     }();
+    // Partial paints must preserve the exact pixels of the complete raster.
+    // This exercises meter, lamp, text and fader-only dirty rectangles.
+    const auto verifyClipped=[&](NativeFaderPanel& panel,const juce::Image& full){
+        for(const auto dirty:std::array<juce::Rectangle<int>,4>{{
+            {0,0,149,40},{5,43,47,20},{5,75,47,195},{70,45,79,240}}}){
+            juce::Image clipped(juce::Image::RGB,149,293,true);
+            juce::Graphics painter(clipped);
+            painter.reduceClipRegion(dirty);
+            panel.paint(painter);
+            for(int py=dirty.getY();py<dirty.getBottom();++py)
+                for(int px=dirty.getX();px<dirty.getRight();++px)
+                    check(clipped.getPixelAt(px,py)==full.getPixelAt(px,py),
+                          "dirty-region fader raster equals full raster");
+        }
+    };
+    verifyClipped(ch,raster());verifyClipped(main,renderMain);
     const int upper=bottom-12*pitch-4;
     check(renderMain.getPixelAt(21,upper)!=renderMain.getPixelAt(34,upper),"independent stereo/MAIN live lanes");
     s.channel=1;s.main=false;s.stereo=false;
