@@ -422,9 +422,28 @@ int wmain(int argc,wchar_t** argv){
         if(!fault||!brokerAliveAfterInput||!graphOk)return finish(72);
         ingress.requestDetach();render();
         if(!micOnly||!graphOk)return finish(73);
-        const int result=finish(0);
-        if(!result)std::cout<<"RENDERER_HANG_RECOVERY_SIGNAL_MIC_CONTINUED\n";
-        return result;
+        Mail::store(m.closing,1);
+        // Same bounded grace period as the GUI owner, not a requirement that
+        // a known-hung renderer shuts down cooperatively.
+        const auto grace=GetTickCount64()+5000;
+        while(GetTickCount64()<grace&&(!job.empty()||WaitForSingleObject(pi.hProcess,0)!=WAIT_OBJECT_0)){
+            render();Sleep(10);
+        }
+        if(!job.empty()||WaitForSingleObject(pi.hProcess,0)!=WAIT_OBJECT_0){
+            if(!job.terminate())return finish(74);
+        }
+        const auto retired=GetTickCount64()+5000;
+        while(GetTickCount64()<retired){
+            render();
+            if(job.empty()&&WaitForSingleObject(pi.hProcess,0)==WAIT_OBJECT_0&&ingress.tryReap())break;
+            Sleep(10);
+        }
+        if(!job.empty()||WaitForSingleObject(pi.hProcess,0)!=WAIT_OBJECT_0||
+           !ingress.tryReap()||!graphOk||!micOnly)return finish(74);
+        CloseHandle(pi.hThread);CloseHandle(pi.hProcess);job.close();
+        std::error_code ignored;std::filesystem::remove_all(profile,ignored);
+        std::cout<<"RENDERER_HANG_RECOVERY_SIGNAL_MIC_CONTINUED\n";
+        return 0;
     }
     const bool hasAdFilter=(Mail::load(m.ready)&Mail::adFilterProtocol)!=0;
 #if defined(ARMIX_BROWSER_BRAVE_STANDARD)
