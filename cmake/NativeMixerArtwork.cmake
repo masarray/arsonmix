@@ -19,6 +19,7 @@ function(armix_stage_native_mixer_artwork REPO ART)
   set(GLASS_06 "${REPO}/design-references/native-svg-mixer/black-glass-06")
   juce_add_binary_data(NativeMixerArtwork NAMESPACE NativeMixerArtworkBinary HEADER_NAME NativeMixerArtworkBinary.h SOURCES
     "${ART}/keys.png" "${ART}/pfl.png" "${ART}/silver.png" "${ART}/rose.png"
+    "${REPO}/assets/icon/arsonmix-128.png"
     "${REPO}/design-references/native-svg-mixer/instrument_icons.png"
     "${REPO}/design-references/native-svg-mixer/smart_io_audio_interface.png"
     "${REPO}/design-references/native-svg-mixer/smart_io_robo_pet.png"
