@@ -49,6 +49,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -60,6 +61,9 @@ jobs:
         timeout-minutes: 20
         run: |
           if ((git rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw 'SOURCE_SHA_MISMATCH' }
+          $product = '3b1fee27f303b1cbb90a3de530dbd04999ede34a'
+          $delta = @(git diff --name-only $product HEAD)
+          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne 1 -or $delta[0] -cne '.github/workflows/browser-playback-soak-qualification.yml') { throw 'PRODUCT_SOURCE_MISMATCH' }
           $transport = Join-Path $env:RUNNER_TEMP 'official-cef-sdk'
           $cef = Join-Path $transport 'sdk'
           python tools/browser-source-probe/sdk_manifest.py verify $cef (Join-Path $transport 'transport.json')
@@ -78,7 +82,7 @@ jobs:
           New-Item -ItemType Directory -Force evidence | Out-Null
           @{
             sourceCommit = $env:GITHUB_SHA
-            parentProductCommit = (git rev-parse HEAD^).Trim()
+            parentProductCommit = $product
             cefSdkSha256 = $env:CEF_SDK_SHA256
             brokerSha256 = (Get-FileHash (Join-Path $dir 'ArSonBrowser.dll') -Algorithm SHA256).Hash.ToLowerInvariant()
             stockCef = $true
