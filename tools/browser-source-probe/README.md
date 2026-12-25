@@ -62,3 +62,32 @@ waits for its first PCM packet (it may be silence), and keeps that one capture
 stream across pauses. If no capture arrives within eight seconds or it fails,
 only the test browser closes. No synthetic keepalive sound, global mute or
 new mixer route is used. Stock/package configurations are unchanged by default.
+
+
+### Renderer-lifecycle failure regression (local fixture only)
+
+Run `browser_workspace_smoke.exe ArSonBrowser.exe --renderer-hang` against the
+exact stock CEF candidate. The fixture first transfers audio through the actual
+canonical MIC+Browser graph, then stalls its isolated page's JS thread and
+sends another input. Require the CEF renderer fault receipt while the broker
+heartbeat has advanced, and clean Browser retirement with MIC PCM continuing.
+This does not claim success for a network/media-decoder stall or for YouTube
+streaming. The normal smoke's suspended broker thread tests a different fault.
+
+For a reported multi-minute freeze, record app/runtime commit and CEF version,
+visible/hidden state, whether UI interaction works and whether MIC/Browser PCM
+continues. Exercise 30–60 minutes of local media (continuous PCM/video, pause,
+seek, hide/show, track transitions) and authorized streaming, noting media
+clock/buffering status, renderer/broker health, and PCM producer/consumer
+progress separately. Use the Chromium Media pipeline's actual indicators:
+https://github.com/chromium/chromium/blob/main/media/README.md and
+https://raw.githubusercontent.com/chromiumembedded/cef/8078/include/cef_request_handler.h.
+A silent or static page, pause, ended track, or temporary network buffering is
+not itself a renderer failure. Never refresh on missing video paint alone
+(OSR deliberately stops painting when hidden). If the media clock is stalled
+with a responsive renderer, investigate demux/decoder/network and PCM clocks
+before designing bounded media recovery. Preserve the user's page/playback
+intent; do not add blanket timer/energy-saver disabling, periodic reloads, or
+changes to the primary mixer/audio callback. Existing visible-session retry
+budget remains the sole broker restart owner; hidden-session recovery needs
+separate playback-intent evidence rather than guessing from silence.

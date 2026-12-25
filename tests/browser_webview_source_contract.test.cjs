@@ -686,3 +686,20 @@ test("Native Browser chrome keeps Unicode punctuation explicit and IPC text UTF-
  assert.match(work,/String::fromUTF8\(url\.data\(\),static_cast<int>\(url\.size\(\)\)\)/);
  assert.match(work,/memcpy\(e\.text,url\.toRawUTF8\(\),url\.getNumBytesAsUTF8\(\)\)/);
 });
+
+
+test("Browser renderer failure reaches existing bounded host recovery independently of Shields",()=>{
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const workspace=read("src/browser/NativeBrowserWorkspace.h");
+ const mailbox=read("engine/browser/BrowserViewportMailboxWin.h");
+ const fixture=read("tools/browser-source-probe/browser_workspace_smoke_win.cpp");
+ assert.match(broker,/public CefLoadHandler,public CefRequestHandler\s*#if defined\(ARMIX_BROWSER_AD_FILTER\)\s*,public CefResourceRequestHandler/);
+ assert.equal((broker.match(/GetRequestHandler\(\)override/g)||[]).length,1);
+ assert.match(broker,/OnRenderProcessUnresponsive[\s\S]*?Mail::rendererUnresponsiveStage/);
+ assert.match(broker,/OnRenderProcessTerminated[\s\S]*?Mail::rendererTerminatedStage/);
+ assert.match(broker,/Mail::rendererFailed\(Mail::load\(ui_\.startupStage\)\)[\s\S]*?host->CloseBrowser\(true\);return;/);
+ assert.match(mailbox,/rendererUnresponsiveStage=6,rendererTerminatedStage=7/);
+ assert.match(workspace,/if\(Mail::rendererFailed\(Mail::load\(m->startupStage\)\)\)[\s\S]*?recoverOrStop\(now,rendererFailureReason/);
+ assert.match(workspace,/stop\(\); \/\/ Browser PCM only/);
+ assert.match(fixture,/--renderer-hang[\s\S]*?RENDERER_HANG_RECOVERY_SIGNAL_MIC_CONTINUED/);
+});

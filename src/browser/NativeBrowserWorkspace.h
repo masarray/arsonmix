@@ -691,7 +691,7 @@ private:
         const auto now=GetTickCount64();
         pollMediaFeedback(juce::Time::getMillisecondCounter());
         if(WaitForSingleObject(process_,0)==WAIT_OBJECT_0){
-            if(!stopping_)recoverOrStop(now,"Browser closed - reopen to retry");
+            if(!stopping_)recoverOrStop(now,rendererFailureReason("Browser closed - reopen to retry"));
             detachAudio();
             if(!job_.empty()){
                 if(!terminationRequested_)terminationRequested_=job_.terminate();
@@ -713,7 +713,9 @@ private:
             const auto heartbeat=static_cast<ULONGLONG>(Mail::load(m->heartbeat));
             const auto ready=Mail::load(m->ready);
             if(!runtimeReadyAt_&&ready&&heartbeat)runtimeReadyAt_=now;
-            if(now-startedAt_>=25000&&(!ready||!heartbeat))
+            if(Mail::rendererFailed(Mail::load(m->startupStage)))
+                recoverOrStop(now,rendererFailureReason("Browser stopped - reopen to retry"));
+            else if(now-startedAt_>=25000&&(!ready||!heartbeat))
                 recoverOrStop(now,"Browser engine did not respond - reopen to retry");
             else if(now-startedAt_>=25000&&desiredVisible_&&!firstWebsiteAt_)
                 recoverOrStop(now,"Browser engine ready but no frame - reopen to retry");
@@ -792,6 +794,14 @@ private:
         return runtimeRoot_==juce::File{}
             ?juce::File::getSpecialLocation(juce::File::currentExecutableFile).getSiblingFile("BrowserRuntime")
             :runtimeRoot_;
+    }
+    const char* rendererFailureReason(const char* fallback)const noexcept{
+        if(auto* m=ui_.get()){
+            const auto stage=Mail::load(m->startupStage);
+            if(stage==Mail::rendererUnresponsiveStage)return "Website stopped responding - reopen to retry";
+            if(stage==Mail::rendererTerminatedStage)return "Website renderer closed - reopen to retry";
+        }
+        return fallback;
     }
     void recoverOrStop(ULONGLONG now,const char* reason,bool workerStuck=false){
         // Recheck only on a recovery transition, never on the PCM callback.

@@ -145,9 +145,9 @@ public: explicit Tick(CefRefPtr<WorkspaceClient> c);
     void Execute()override;
 private: CefRefPtr<WorkspaceClient> client_;IMPLEMENT_REFCOUNTING(Tick);
 };
-class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public CefRenderHandler,public CefAudioHandler,public CefDisplayHandler,public CefDevToolsMessageObserver,public CefLoadHandler
+class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public CefRenderHandler,public CefAudioHandler,public CefDisplayHandler,public CefDevToolsMessageObserver,public CefLoadHandler,public CefRequestHandler
 #if defined(ARMIX_BROWSER_AD_FILTER)
-    ,public CefRequestHandler,public CefResourceRequestHandler
+    ,public CefResourceRequestHandler
 #endif
 {
 public:
@@ -242,6 +242,17 @@ public:
     CefRefPtr<CefAudioHandler> GetAudioHandler()override{return this;}
     CefRefPtr<CefDisplayHandler> GetDisplayHandler()override{return this;}
     CefRefPtr<CefLoadHandler> GetLoadHandler()override{return this;}
+    // Renderer lifecycle is needed by stock CEF too, independently of Shields.
+    CefRefPtr<CefRequestHandler> GetRequestHandler()override{return this;}
+    bool OnRenderProcessUnresponsive(CefRefPtr<CefBrowser> b,CefRefPtr<CefUnresponsiveProcessCallback>)override{
+        if(browser_&&browser_->IsSame(b)&&!Mail::load(ui_.closing))
+            Mail::store(ui_.startupStage,Mail::rendererUnresponsiveStage);
+        return false; // Alloy default; the existing broker owner retires the failed session.
+    }
+    void OnRenderProcessTerminated(CefRefPtr<CefBrowser> b,TerminationStatus,int,const CefString&)override{
+        if(browser_&&browser_->IsSame(b)&&!Mail::load(ui_.closing))
+            Mail::store(ui_.startupStage,Mail::rendererTerminatedStage);
+    }
     void OnLoadingStateChange(CefRefPtr<CefBrowser>,bool loading,bool,bool)override{
 #if defined(ARMIX_BROWSER_AD_FILTER)
         pageLoading_=loading;
@@ -321,7 +332,6 @@ public:
         IMPLEMENT_REFCOUNTING(StandardResourceRequest);
     };
 #endif
-    CefRefPtr<CefRequestHandler> GetRequestHandler()override{return this;}
     // Exact-domain protection is independent of ad blocking and its site exceptions.
     // Called before each top-level navigation (including redirects) on CEF UI.
     bool OnBeforeBrowse(CefRefPtr<CefBrowser>,CefRefPtr<CefFrame> frame,CefRefPtr<CefRequest> request,bool,bool)override{
@@ -538,7 +548,10 @@ public:
         if(!browser_)return;
         Mail::store(ui_.heartbeat,static_cast<LONG64>(GetTickCount64()));
         auto host=browser_->GetHost();
-        if(Mail::load(ui_.closing)||WaitForSingleObject(parent_,0)!=WAIT_TIMEOUT){host->CloseBrowser(true);return;}
+        // A healthy broker heartbeat is not proof that its renderer is alive.
+        // Shut down only this isolated Browser; the host owns retry and URL.
+        if(Mail::load(ui_.closing)||Mail::rendererFailed(Mail::load(ui_.startupStage))||
+           WaitForSingleObject(parent_,0)!=WAIT_TIMEOUT){host->CloseBrowser(true);return;}
 #if defined(ARMIX_BROWSER_AD_FILTER)
         if(!filterStartupArmed_&&siteExceptions_.anyEnabled(filterAtStartup_)){
             filterStartupArmed_=true;
@@ -1172,6 +1185,11 @@ public:
         constexpr char fixture[]=R"HTML(<!doctype html><style>html,body{margin:0;width:100%;height:100%;background:#223344}input{position:absolute;left:10px;top:10px}</style><input id="typing" aria-label="Keyboard smoke"><script>
 let a;
 const field=document.querySelector('#typing');
+// Fixture-only bounded renderer stall; a subsequent input triggers CEF hang detection.
+addEventListener('keydown',e=>{if(e.key==='F8'){
+    const until=performance.now()+30000;
+    while(performance.now()<until){}
+}});
 field.addEventListener('keyup',e=>{
     if(e.key==='Escape')document.body.style.background=field.value==='ook!'?'#5f2070':'#d01010';
 });
