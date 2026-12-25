@@ -1,0 +1,76 @@
+name: Browser playback gap focused qualification (stock CEF)
+on:
+  push:
+    branches: ['qualification/browser-playback-gap']
+    paths: ['.github/workflows/browser-playback-gap-qualification.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: browser-playback-gap-qualification
+  cancel-in-progress: false
+jobs:
+  gap:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact product source
+        shell: pwsh
+        run: |
+          $product = 'e0e6e96f23ceff1059fe152b789ea75ec2b43df3'
+          if ((git rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw 'SOURCE_SHA_MISMATCH' }
+          $delta = @(git diff --name-only $product HEAD)
+          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne 1 -or $delta[0] -cne '.github/workflows/browser-playback-gap-qualification.yml') { throw 'PRODUCT_SOURCE_MISMATCH' }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: official-cef-sdk-transport
+          path: ${{ runner.temp }}/official-cef-sdk
+          run-id: 51751768356
+          github-token: ${{ github.token }}
+      - name: Reuse and verify prior pinned official stock CEF SDK
+        shell: pwsh
+        run: |
+          $transport = Join-Path $env:RUNNER_TEMP 'official-cef-sdk'
+          $cef = Join-Path $transport 'sdk'
+          python tools/browser-source-probe/sdk_manifest.py verify $cef (Join-Path $transport 'transport.json')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$cef" "-DARMIX_BROWSER_AD_FILTER_LIB=" -DARMIX_BROWSER_DOCUMENT_FILTER=OFF -DARMIX_BROWSER_BRAVE_STANDARD=OFF -DARMIX_CEF_PREARM_QUALIFICATION=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cache = Get-Content build-cef/CMakeCache.txt
+          foreach ($flag in @('ARMIX_BROWSER_AD_FILTER_LIB:FILEPATH=','ARMIX_BROWSER_DOCUMENT_FILTER:BOOL=OFF','ARMIX_BROWSER_BRAVE_STANDARD:BOOL=OFF','ARMIX_CEF_PREARM_QUALIFICATION:BOOL=OFF')) {
+            if ($flag -cnotin $cache) { throw "STOCK_CEF_MISMATCH: $flag" }
+          }
+          cmake --build build-cef --config Release --parallel 2 --target browser_workspace browser_workspace_smoke browser_viewport_resources_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ./build-cef/Release/browser_viewport_resources_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Short native actual PCM and visible-hidden frame gap check
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $dir = Join-Path $PWD 'build-cef/Release'
+          $out = Join-Path $PWD 'evidence'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $p = Start-Process -FilePath (Join-Path $dir 'browser_workspace_smoke.exe') -ArgumentList ('"' + (Join-Path $dir 'ArSonBrowser.exe') + '" --soak-60') -WorkingDirectory $out -PassThru
+          if (!$p.WaitForExit(120000)) { $p.Kill($true); throw 'GAP_TEST_TIMEOUT' }
+          foreach($file in @('browser-viewport-gap-receipt.json','browser-viewport-soak-receipt.json','browser-workspace-failure.json')) {
+            if(Test-Path "$out/$file"){Get-Content "$out/$file"}
+          }
+          if ($p.ExitCode -ne 0) { throw "GAP_TEST_EXIT $($p.ExitCode)" }
+          $receipt = Get-Content "$out/browser-viewport-gap-receipt.json" -Raw | ConvertFrom-Json
+          if (!$receipt.pass -or $receipt.verifiedWindows -ne 12 -or $receipt.maxProducerGapMs -ge 1000 -or $receipt.maxConsumerGapMs -ge 1000 -or $receipt.maxMainContributionGapMs -ge 1000 -or $receipt.maxVisibleFrameGapMs -ge 1500) { throw 'GAP_RECEIPT_MISMATCH' }
+          Write-Host 'BROWSER_NATIVE_PROGRESS_GAP_PASS'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() }}
+        with:
+          name: Browser-gap-evidence-${{ github.sha }}
+          path: |
+            evidence/**/*.json
+            evidence/**/*.log
+          if-no-files-found: warn
+          retention-days: 7
