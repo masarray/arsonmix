@@ -1,0 +1,54 @@
+name: About native window focused visual qualification
+on:
+  push:
+    branches: ['qualification/native-about-window']
+    paths: ['.github/workflows/native-about-window-qualification.yml']
+permissions:
+  contents: read
+concurrency:
+  group: native-about-window-qualification
+  cancel-in-progress: false
+jobs:
+  native-about:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact product source
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw 'SOURCE_SHA_MISMATCH' }
+          $delta = @(git diff --name-only 'd848264273db3910469446bf2fa279732b2cd448' HEAD)
+          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne 1 -or $delta[0] -cne '.github/workflows/native-about-window-qualification.yml') { throw 'PRODUCT_SOURCE_MISMATCH' }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Compile only About window and approved artwork
+        shell: pwsh
+        run: |
+          cmake -S tools/native_mixer_hardware -B build-about -G 'Visual Studio 17 2022' -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-about --config Release --parallel 2 --target ARMixNativeAboutProbe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Render native About and verify modeless close/reopen
+        shell: pwsh
+        run: |
+          ctest --test-dir build-about -C Release -R '^NativeAboutOwnedWindow$' --output-on-failure -V
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path build-about/native-about-arsonmix.png)) { throw 'NATIVE_ABOUT_RASTER_MISSING' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() }}
+        with:
+          name: About-native-visual-evidence-${{ github.sha }}
+          path: |
+            build-about/native-about-arsonmix.png
+            build-about/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+          retention-days: 7
