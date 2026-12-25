@@ -23,7 +23,31 @@ pertama diisi tanpa menimpa pad buatan user. Tidak pernah autoplay; klaim
 “siap” hanya setelah penerimaan PCM. Nanti menunda untuk sesi itu. Sumber
 dan batas redistribusi ada di `assets/sfx-field/SOURCE-NOTICE.txt`.
 
-### Panduan vokal: satu keputusan per tindakan
+### Karaoke: langkah mandiri berdasarkan resep pemilik
+Pilihan **Karaoke** adalah persetujuan satu kali untuk menyiapkan FX yang
+masih kosong. Rute dan sample rate berasal dari perangkat serta graph
+lokal, bukan file proyek referensi. Browser atau Music Player yang sudah
+terpasang dipertahankan; SoundPad tidak dipakai sebagai key musik.
+
+- MIC: Anti Noiz, Compressor, AntiVals, Alosis, Vocal Delay, Reverb-Sis,
+  de-Ezzer. Stereo line yang sudah ada tidak diubah menjadi mic mono,
+  atau dipaksa melalui noise/pitch correction.
+- Musik: Auto Ducker (key = ChannelId MIC aktual), 8D-SonKu.
+- MAIN: Dynamic EQ bila tersedia di build, de-Ezzer, Enhancer V2, Limiter.
+
+Setiap FX disiapkan dari state portable yang divalidasi oleh factory
+pada sample rate/quantum perangkat sekarang, lalu dipasang melalui intent
+dan readback graph biasa. AntiVals menerima ChannelId musik lokal bila
+jalurnya terverifikasi. Tidak pernah membuka proyek Default.smix,
+menyalin ID, pin, hotkey, device atau fader pemilik. FX lama tetap utuh;
+jika satu target penuh atau efek tidak kompatibel, lanjutkan efek lain.
+Bubble pendek adalah receipt setelah pemasangan sukses, bukan simulasi,
+bukan persetujuan tambahan, dan tidak memperlambat callback audio.
+Bila mic belum terhubung, siapkan FX yang tersedia tanpa mengaku sinyal masuk.
+
+Panduan manual (opsional setelah pemilihan eksplisit) tetap berbeda:
+
+
 
 1. Tawarkan input mono yang diketahui untuk CH 01. Setelah operator setuju dan rute diterima, beri nama **MIC** dan ikon mic. Jangan menimpa nama channel yang sudah disesuaikan.
 2. Minta operator bicara. Nyatakan sinyal berhasil hanya setelah pin yang tepat berubah bersama meter channel yang valid. Jika belum ada sinyal, tinggalkan rack apa adanya.

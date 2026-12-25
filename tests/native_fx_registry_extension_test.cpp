@@ -3,6 +3,7 @@
 #undef NDEBUG
 #endif
 #include "../src/NativeBuiltInFx.h"
+#include "../src/native_mixer/AssistantKaraokeRecipe.h"
 #include "../engine/builtin_fx/KeyControlProcessor.h"
 #include "../src/NativeFxControlRequest.h"
 #include "../src/DeEzzerNativeBridgeContract.h"
@@ -953,8 +954,55 @@ static void verifyPerformanceLease(){
     };
     for(int i=0;i<3;++i){if(i%2){run(true);run(false);}else{run(false);run(true);}}
 }
-int main() {
+// Native factory validation: the authored per-effect settings must decode
+// and prepare on the selected device rate, not just parse in the UI.
+static void verifyPortableAssistantRecipe(){
+    using namespace armix::native_mixer;
+    bool allPrepared=true;
+    for(double rate:{44100.,48000.}){
+        unsigned prepared=0;
+        for(unsigned i=0;i<static_cast<unsigned>(GuidedVocalFx::done);++i){
+            const auto step=static_cast<GuidedVocalFx>(i);
+            if(!guidedGoalVocalEffect(true,GuidedVocalSource::mono,step))continue;
+            const auto* factory=armix::builtin_fx::findNativeBuiltInFx(guidedVocalCatalog[i]);
+            if(!factory)continue; // optional/private FX are not in all test profiles
+            auto state=assistant_recipe::localState(step,101,207);
+            assert(!state.empty());
+            auto effect=factory->prepare(rate,128,state.data(),static_cast<int>(state.size()));
+            if(!effect){
+                const auto defaultEffect=factory->prepare(rate,128,nullptr,0);
+                std::fprintf(stderr,"RECIPE_PREPARE_FAIL %s %.0f bytes=%zu defaultReady=%d\n",factory->id,rate,state.size(),int(bool(defaultEffect)));
+                allPrepared=false;
+                continue;
+            }
+            std::printf("RECIPE_PREPARED %s %.0f\n",factory->id,rate);
+            ++prepared;
+        }
+        constexpr unsigned expected=9
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+            +1
+#endif
+#if defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+            +1
+#endif
+#if defined(ARMIX_NATIVE_ENHANCER_CANDIDATE)
+            +1
+#endif
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+            +1
+#endif
+            ;
+        if(prepared!=expected){std::fprintf(stderr,"RECIPE_COUNT_FAIL %.0f got=%u expected=%u\n",rate,prepared,expected);allPrepared=false;}
+        else std::printf("ASSISTANT_PORTABLE_RECIPE_PASS %.0f %u\n",rate,prepared);
+    }
+    assert(allPrepared);
+}
+int main(int argc,char** argv) {
     juce::ScopedJuceInitialiser_GUI init;
+    if(argc==2&&std::string_view(argv[1])=="--assistant-recipe"){
+        verifyPortableAssistantRecipe();return 0;
+    }
+    verifyPortableAssistantRecipe();
     verifyPerformanceLease();
     verifyKeyControlCandidateLease();
     verifyNativeMidiScalarLease<armix::builtin_fx::ChannelCompressorProcessor>("threshold","ratio");

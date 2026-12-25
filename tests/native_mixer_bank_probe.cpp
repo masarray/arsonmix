@@ -5045,6 +5045,13 @@ int runBankProbe(int argc,char** argv){
               "explicit setup can prepare CH 01 before any microphone is routed");
         check(!assistantAutomaticVocalPin(current,state),"a generic pin is never an autonomous mic");
         state.getDynamicObject()->setProperty("device",juce::JSON::parse(R"JSON({
+          "epoch":"7","backend":"Windows Audio","captureDevice":"Microphone (USB Audio)","playbackDevice":"Speakers",
+          "enabledInputs":[4],"inputEndpoints":[{"port":4,"label":"Input 5","active":true}]
+        })JSON"));
+        const auto usb=assistantAutomaticVocalPin(current,state);
+        check(usb&&usb->first==4,"single verified named non-ASIO mic uses its own active pin, not the reference pin");
+
+        state.getDynamicObject()->setProperty("device",juce::JSON::parse(R"JSON({
           "epoch":"7","backend":"ASIO","captureDevice":"Maono ASIO","playbackDevice":"Maono ASIO",
           "enabledInputs":[0,1,2,3,4,5,6,7],"inputEndpoints":[
           {"port":0,"label":"Maono MIC In 1","active":true},{"port":1,"label":"Maono MIC In 2","active":true},
@@ -5054,6 +5061,13 @@ int runBankProbe(int argc,char** argv){
         })JSON"));
         auto& sibling=*(*rows.getArray())[1].getDynamicObject();
         sibling.setProperty("source",juce::JSON::parse(R"({"sourceFormat":"BROWSER","sourceId":"3"})"));
+        current.channels[2].rackBypassed=false;
+        check(assistantRecipeTarget(current,state,current.channels[0],GuidedVocalFx::browserDucker)==&current.channels[1]&&
+              assistantRecipeTarget(current,state,current.channels[0],GuidedVocalFx::mainDeEzzer)==&current.channels[2],
+              "recipe uses verified Browser ChannelId 11, not ordinal/id 2, and actual MAIN");
+        check(assistantRecipeTarget(current,state,current.channels[0],GuidedVocalFx::pitch)==&current.channels[0],
+              "vocal effects stay on the mic");
+
         current.channels[0].effects.push_back({"Compressor","lease",false,"armix.builtin.channel-compressor.v1"});
         const auto mic=assistantAutomaticVocalPin(current,state);
         check(mic&&mic->first==0&&mic->second=="Maono MIC In 1",

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativePhysicalPatch.h"
+#include "AssistantVocalGuide.h"
 #include "../../engine/device/NamedDevicePins.h"
 
 namespace armix::native_mixer {
@@ -51,10 +52,22 @@ inline std::optional<std::pair<int,juce::String>> assistantAutomaticVocalPin(
        }))return {};
     const auto device=snapshot.getProperty("device",{});
     const auto name=device.getProperty("captureDevice",{}).toString();
-    if(device.getProperty("backend",{})!=juce::var("ASIO")||name.isEmpty()||
-       name.startsWithIgnoreCase("ASIO4ALL")||
-       name!=device.getProperty("playbackDevice",{}).toString())return {};
+    const auto backend=device.getProperty("backend",{}).toString();
+    if(name.isEmpty()||backend.isEmpty())return {};
     const auto pins=verifiedPhysicalPins(snapshot,false);
+    const auto excluded=[](const juce::String& text){
+        return text.containsIgnoreCase("loopback")||text.containsIgnoreCase("virtual")||
+               text.containsIgnoreCase("cable")||text.containsIgnoreCase("monitor")||
+               text.containsIgnoreCase("stream");
+    };
+    if(excluded(name)||name.startsWithIgnoreCase("ASIO4ALL"))return {};
+    if(backend=="ASIO"&&name!=device.getProperty("playbackDevice",{}).toString())return {};
+    // A single enabled pin on an explicitly named microphone capture
+    // endpoint (e.g. WASAPI or CoreAudio) is a real context-aware mic.
+    if(backend!="ASIO"&&pins.size()==1&&!excluded(pins.begin()->second)&&
+       (name.containsIgnoreCase("microphone")||name.startsWithIgnoreCase("mic ")))
+        return std::pair{pins.begin()->first,pins.begin()->second};
+
     std::optional<std::pair<int,juce::String>> mic;
     for(const auto& [pin,label]:pins){
         if(!armix::device::isPhysicalAsioMicOne(label))continue;
@@ -156,6 +169,34 @@ inline const ChannelView* assistantKaraokeMediaTarget(const MixerProjection& p,c
         return (edge.to==row->id&&edge.enabled&&edge.gain>0.)||
                (edge.from==row->id&&!edge.primary);
     }))return nullptr;
+    return row;
+}
+// The reference uses logical roles, not fixed track numbers or machine IDs.
+// An accepted Browser route may be on any input; ambiguity never guesses a key.
+inline const ChannelView* assistantRecipeMusicTarget(const MixerProjection& p,const juce::var& snapshot){
+    const PhysicalChoice browser{"Browser Audio","BROWSER",-1,-1};
+    const PhysicalChoice player{"Music Player","PLAYER",-1,-1,"1"};
+    const ChannelView* found=nullptr;const ChannelView* intended=nullptr;unsigned matches=0;
+    for(const auto& c:p.channels){
+        if(c.role!="INPUT"||!c.known||
+           (!physicalChoiceMatches(snapshot,c.id,false,browser)&&
+            !physicalChoiceMatches(snapshot,c.id,false,player)))continue;
+        ++matches;found=&c;
+        if(c.displayOrdinal==2)intended=&c;
+    }
+    // Use the existing CH 02 music role when both sources already exist;
+    // otherwise exactly one accepted music source. SoundPad deck 2 is not music.
+    return intended?intended:matches==1?found:nullptr;
+}
+inline const ChannelView* assistantRecipeTarget(const MixerProjection& p,const juce::var& snapshot,
+        const ChannelView& mic,GuidedVocalFx step){
+    if(guidedFxTarget(step)==GuidedFxTarget::mic)return &mic;
+    const auto* row=guidedFxTarget(step)==GuidedFxTarget::main?p.find(p.main):assistantRecipeMusicTarget(p,snapshot);
+    if(!row||!row->known||row->mute||row->rackBypassed.value_or(true)||
+       (guidedFxTarget(step)==GuidedFxTarget::browser&&
+        (row->id==mic.id||row->out!=p.main||!std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){
+            return e.from==row->id&&e.to==p.main&&e.primary&&e.enabled&&e.gain>0.;
+        }))))return nullptr;
     return row;
 }
 } // namespace armix::native_mixer
