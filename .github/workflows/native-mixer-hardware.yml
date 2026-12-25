@@ -138,6 +138,21 @@ jobs:
             *'[native-menu-raster]'*) echo 'menu=true' >> "$GITHUB_OUTPUT" ;;
             *) echo 'menu=false' >> "$GITHUB_OUTPUT" ;;
           esac
+
+      - name: Preflight all selected FIELD source contracts before native compilation
+        if: ${{ steps.cutover.outputs.requested == 'true' || steps.cutover.outputs.browser == 'true' }}
+        shell: bash
+        env:
+          BUILD_APP: ${{ steps.cutover.outputs.requested }}
+          BUILD_BROWSER: ${{ steps.cutover.outputs.browser }}
+        run: |
+          set -euo pipefail
+          if [[ "$BUILD_APP" == true ]]; then
+            node --test tests/approved_native_m2_contract.test.cjs tests/fx_drag_reorder_contract_test.mjs tests/main_v08_native_integration_test.mjs tests/native_svg_browser_parity_contract.test.mjs tests/native_svg_fx_editor_parity_contract.test.mjs
+          fi
+          if [[ "$BUILD_BROWSER" == true ]]; then
+            node --test tests/browser_webview_source_contract.test.cjs tests/browser_media_toggle_contract.test.mjs tests/browser_youtube_standard.test.mjs
+          fi
   native-hardware:
     needs: cutover-request
     if: ${{ needs.cutover-request.outputs.requested == 'true' || needs.cutover-request.outputs.menu == 'true' }}
