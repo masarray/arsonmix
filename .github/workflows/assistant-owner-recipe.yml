@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: masarray/antivals
-          ref: 4737176b35bf287a6ab5abd8292b10421912705a
+          ref: 01f175289d82bb00a3b325c1d8de8159623015cd
           path: av-source
           persist-credentials: false
       - name: Stage canonical AntiVals atlas
