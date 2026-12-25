@@ -11,7 +11,18 @@ test('only noninteractive faceplate background can start host drag',()=>{
     assert.ok(window.includes(name+'*>(editor))return '+height));
   assert.match(window,/if\(enhancerFaceplate_&&editor\)return editor->getHeight\(\)/);
   assert.match(window,/if\(enhancerFaceplate_\)\{[\s\S]*?nativeCaptionDrag_\.end\(\);[\s\S]*?postPopupCaptionMove[\s\S]*?return;/);
-  assert.doesNotMatch(window,/void moved\(\) override \{[^\n]*enhancerFaceplate_/);
+  // V2's opaque native HWND now uses a cached artwork silhouette. A
+  // move may coalesce a DPI/peer change, but must never synchronously
+  // rebuild the PNG region or reset the window while dragging.
+  const moved=window.match(/void moved\(\) override \{([^\n]*)\}/)?.[1];
+  assert.ok(moved);
+  assert.match(moved,/juce::DocumentWindow::moved\(\);/);
+  assert.match(moved,/triggerAsyncUpdate\(\)/);
+  assert.doesNotMatch(moved,/refreshHardwareFaceplateRegion|clipHardware|setBounds|setSize|repaint/);
+  assert.match(window,/void handleAsyncUpdate\(\) override \{[\s\S]*?if\(enhancerFaceplate_&&isShowing\(\)\)refreshHardwareFaceplateRegion\(\)/);
+  const face=read('src/NativeFxFaceplateWindow.h');
+  assert.match(face,/if\(hwnd!=artworkPeer_\|\|pixels!=artworkPixels_\)\{\s*artworkRects_=hardwareArtworkRegion\(hardwareArtwork_,pixels.width,pixels.height\);\s*artworkPeer_=hwnd;artworkPixels_=pixels;artworkApplied_=false;\s*\}/);
+  assert.match(face,/if\(!artworkApplied_&&!artworkRects_\.empty\(\)\)\s*artworkApplied_=win32::clipHardwareArtworkWindow/);
   assert.match(window,/mouseUp\(const juce::MouseEvent& event\) override \{\s*nativeCaptionDrag_\.end\(\)/);
   const eq=read('engine/builtin_fx/dynamic_eq/DynamicEqEditor.h');
   assert.match(eq,/rect\(9,9,942,36\)\.contains\(p\)&&!headerCommandAt\(p\)/);
