@@ -133,3 +133,6 @@ distinguishes transient packet/decoded-frame starvation from an unresponsive
 renderer. Never refresh an ordinary buffering or paused media element merely
 because there are no paints or PCM packets; a decoder/network incident must
 be diagnosed against the actual media state and PCM clock.
+
+### Playback gap qualification
+The synthetic soak additionally measures the longest observed no-progress intervals independently for actual broker PCM write sequence, ingress transferred frames, real Browser contribution in MAIN, and visible OSR frame serial. PCM limits are 1000 ms; visible frame limit is 1500 ms; hidden viewport presentation alone is exempt. An interval at or over the limit fails even if five-second aggregate throughput later catches up. `browser-viewport-gap-receipt.json` records per-stream maxima and limits on success or gap failure, including fault stage in the existing failure receipt. This is an engineering regression threshold for multi-second stalls, not sample-perfect audio, decoder/network playback or real-device latency certification. The pure C++ test includes a negative trace and hidden/visible rearm.

@@ -2,6 +2,7 @@
 #include "../../engine/browser/BrowserViewportMailboxWin.h"
 #include "../../engine/browser/BrowserBlockedRequestsWin.h"
 #include "resume_endpoint_probe_win.h"
+#include "browser_probe_progress_gap.h"
 #include "../../engine/browser/BrowserProcessJobWin.h"
 #include "../../engine/browser/BrowserEngineIngress.h"
 #include "../../engine/core/DynamicPreparedMixerBlock.h"
@@ -88,7 +89,7 @@ int wmain(int argc,wchar_t** argv){
     const float* pins[]={physical.data()};
     const auto micSide=.2f*std::sqrt(.5f);
     const auto fx=[](ChannelId,float*,float*,int)noexcept{};
-    bool graphOk=true,micOnly=false,browserHeard=false;
+    bool graphOk=true,micOnly=false,browserHeard=false,browserContributing=false;
     std::uint64_t pulseSignalFrames=0;
     probe::ResumeEndpointProbe endpointProbe;
     auto endpointResult=resumeFixture?endpointProbe.start():E_NOTIMPL;
@@ -100,7 +101,8 @@ int wmain(int argc,wchar_t** argv){
         graphOk=graph.process(pins,1,mainL.data(),mainR.data(),480,fx,nullptr,nullptr,{},{},view)&&graphOk;
         const auto micSample=[&](float x){return std::abs(x-micSide)<1e-5f;};
         micOnly=std::all_of(mainL.begin(),mainL.end(),micSample)&&std::all_of(mainR.begin(),mainR.end(),micSample);
-        if(active&&!micOnly){
+        browserContributing=active&&!micOnly;
+        if(browserContributing){
             browserHeard=true;
             if(resumeFixture)for(std::size_t i=0;i<mainL.size();++i)
                 if(std::abs(mainL[i]-micSide)>.04f&&std::abs(mainR[i]-micSide)>.04f)
@@ -454,23 +456,56 @@ int wmain(int argc,wchar_t** argv){
         // No website, network, or copyrighted media is required.
         auto beforeFrames=ingress.transferredFrames();
         auto beforeSerial=Mail::load(m.frameSerial);
+        auto lastFrames=beforeFrames;
+        auto lastSerial=beforeSerial;
+        auto lastWrite=BrowserPcmMailbox::load(pcm.get()->write);
+        probe::ProgressGap producer(probe::pcmGapLimitMs),consumer(probe::pcmGapLimitMs),
+            contribution(probe::pcmGapLimitMs),presentation(probe::visibleFrameGapLimitMs);
+        const auto start=GetTickCount64();
+        producer.active(true,start);consumer.active(true,start);contribution.active(true,start);
         std::uint64_t windows=0,peak=0,budget=0;
+        const auto reportGaps=[&](bool pass){
+            std::ofstream("browser-viewport-gap-receipt.json")
+                <<"{\"pass\":"<<(pass?"true":"false")<<",\"verifiedWindows\":"<<windows
+                <<",\"maxProducerGapMs\":"<<producer.maximumMs()<<",\"maxConsumerGapMs\":"<<consumer.maximumMs()
+                <<",\"maxMainContributionGapMs\":"<<contribution.maximumMs()<<",\"maxVisibleFrameGapMs\":"<<presentation.maximumMs()
+                <<",\"pcmGapLimitMs\":"<<probe::pcmGapLimitMs<<",\"visibleFrameGapLimitMs\":"<<probe::visibleFrameGapLimitMs<<"}\n";
+        };
+        const auto failGap=[&](const char* stage){faultStage=stage;reportGaps(false);return finish(78);};
         for(int elapsed=0;elapsed<soakSeconds;elapsed+=5){
             const bool show=elapsed<soakSeconds/3||elapsed>=2*soakSeconds/3;
             Mail::store(m.visible,show?1:0);
+            if(!presentation.active(show,GetTickCount64()))return failGap("visible-frame-gap");
             browserHeard=false;
             const auto deadline=GetTickCount64()+5000;
             while(GetTickCount64()<deadline&&WaitForSingleObject(pi.hProcess,0)==WAIT_TIMEOUT){
-                render();Sleep(10);
+                render();
+                const auto now=GetTickCount64();
+                const auto write=BrowserPcmMailbox::load(pcm.get()->write);
+                const auto frames=ingress.transferredFrames();
+                const auto serial=Mail::load(m.frameSerial);
+                const bool producerOk=producer.sample(now,write>lastWrite);
+                const bool consumerOk=consumer.sample(now,frames>lastFrames);
+                const bool contributionOk=contribution.sample(now,browserContributing);
+                const bool frameOk=presentation.sample(now,serial>lastSerial);
+                lastWrite=write;lastFrames=frames;lastSerial=serial;
+                if(!producerOk)return failGap("browser-pcm-producer-gap");
+                if(!consumerOk)return failGap("browser-pcm-consumer-gap");
+                if(!contributionOk)return failGap("browser-main-contribution-gap");
+                if(!frameOk)return failGap("visible-frame-gap");
+                Sleep(10);
             }
             const auto frames=ingress.transferredFrames();
             const auto serial=Mail::load(m.frameSerial);
             const auto beat=static_cast<ULONGLONG>(Mail::load(m.heartbeat));
             if(WaitForSingleObject(pi.hProcess,0)!=WAIT_TIMEOUT||!beat||
                browserHeartbeatExpired(GetTickCount64(),beat)||!graphOk||!browserHeard||
-               frames-beforeFrames<120000||(show&&serial<=beforeSerial))return finish(76);
+               frames-beforeFrames<120000||(show&&serial<=beforeSerial)){
+                reportGaps(false);return finish(76);
+            }
             beforeFrames=frames;beforeSerial=serial;++windows;
         }
+        reportGaps(true);
         (void)job.memoryReceipt(peak,budget);
         ingress.requestDetach();render();
         if(!graphOk||!micOnly)return finish(77);

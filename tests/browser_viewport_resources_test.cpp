@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/browser/BrowserViewportPixels.h"
 #include "../engine/browser/BrowserCommitBudget.h"
+#include "../tools/browser-source-probe/browser_probe_progress_gap.h"
 #include <array>
 #include <cstdlib>
 #include <iostream>
@@ -60,5 +61,24 @@ int main(){
     require(browserCommitBudget(true,40*GiB,24*GiB,30*GiB)==6*GiB,"40 GiB bounded ceiling");
     require(browserCommitBudget(true,40*GiB,24*GiB,3*GiB)==3*GiB,"commit pressure no lift");
     require(browserCommitBudget(true,40*GiB,4*GiB,30*GiB)==3*GiB,"physical pressure no lift");
+    // Older five-second throughput checks could pass despite a 1.2s stall.
+    // The negative trace must reject a missing progress interval even if
+    // later catch-up would make the aggregate transferred frame count large.
+    probe::ProgressGap continuous(probe::pcmGapLimitMs);
+    require(continuous.active(true,0),"start PCM monitor");
+    for(std::uint64_t ms=100;ms<=5000;ms+=100)
+        require(continuous.sample(ms,true),"continuous progress admitted");
+    require(continuous.maximumMs()==100,"actual maximum observed");
+    probe::ProgressGap interrupted(probe::pcmGapLimitMs);
+    require(interrupted.active(true,0)&&interrupted.sample(100,true),"start negative trace");
+    require(interrupted.sample(999,false),"short progress gap within test limit");
+    require(!interrupted.sample(1100,false),"one second outage rejected");
+    require(!interrupted.sample(1300,true),"catch-up cannot erase failed gap");
+    probe::ProgressGap viewport(probe::visibleFrameGapLimitMs);
+    require(viewport.active(true,0)&&viewport.sample(100,true),"visible painting");
+    require(viewport.active(false,200)&&viewport.sample(10000,false),"hidden repaint exempt");
+    require(viewport.active(true,10000)&&viewport.sample(10100,true),"visible rearm without hidden gap");
+    require(!viewport.sample(11600,false),"visible presentation stall rejected");
     std::cout<<"BROWSER_VIEWPORT_DAMAGE_AND_COMMIT_BUDGET_PASS\n";
+    std::cout<<"BROWSER_PROGRESS_GAP_NEGATIVE_TRACE_PASS\n";
 }
