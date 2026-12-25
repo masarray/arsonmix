@@ -58,7 +58,7 @@ jobs:
           Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           if ((& git rev-parse HEAD).Trim() -ne $env:EXPECTED_SHA) { throw 'RECIPE_SOURCE_MISMATCH' }
-          cmake -S . -B recipe-build -G Ninja -DCMAKE_BUILD_TYPE=Release -C cmake/NativeWindowsPublicCache.cmake -DBUILD_TESTING=ON "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          cmake -S . -B recipe-build -G Ninja -DCMAKE_BUILD_TYPE=Release -C cmake/NativeWindowsPublicCache.cmake -DBUILD_TESTING=ON -DARMIX_NATIVE_MULTIBAND_CANDIDATE=OFF "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
           if ($LASTEXITCODE -ne 0) { throw 'RECIPE_CONFIGURE_FAILED' }
           cmake --build recipe-build --parallel 2 --target ARMixNativeFxExtensionTests
           if ($LASTEXITCODE -ne 0) { throw 'RECIPE_TARGET_BUILD_FAILED' }
