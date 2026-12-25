@@ -16,7 +16,8 @@ using namespace armix::browser;
 using Mail=BrowserViewportMailbox;
 int wmain(int argc,wchar_t** argv){
     const bool resumeFixture=argc==3&&std::wstring_view(argv[2])==L"--resume-audio";
-    if(argc!=2&&!resumeFixture)return 1;
+    const bool rendererHang=argc==3&&std::wstring_view(argv[2])==L"--renderer-hang";
+    if(argc!=2&&!resumeFixture&&!rendererHang)return 1;
     GUID id{};if(FAILED(CoCreateGuid(&id)))return 2;
     wchar_t tag[40]{};if(!StringFromGUID2(id,tag,40))return 2;
     auto name=[&](const wchar_t* kind){return std::wstring(L"Local\\ArSonMix.Workspace.")+kind+tag;};
@@ -402,6 +403,48 @@ int wmain(int argc,wchar_t** argv){
     e={};e.op=Mail::Op::mouseDown;e.a=320;e.b=240;e.d=1;e.modifiers=16;if(!m.push(e))return finish(6);
     e.op=Mail::Op::mouseUp;e.modifiers=0;if(!m.push(e))return finish(6);
     if(!wait([&]{return color(640,480,0x008040)&&browserHeard&&ingress.transferredFrames()>0;}))return finish(7);
+    if(rendererHang){
+        faultStage="renderer-hang-with-live-broker";
+        const auto beforeBeat=Mail::load(m.heartbeat);
+        if(!sendKey(VK_F8,0))return finish(71);
+        Sleep(100);
+        if(!sendKey(VK_SPACE,0))return finish(71);
+        // Unlike broker SuspendThread, this is an actual hung page renderer.
+        const auto deadline=GetTickCount64()+25000;
+        bool fault=false,brokerAliveAfterInput=false;
+        while(GetTickCount64()<deadline){
+            render();
+            brokerAliveAfterInput|=Mail::load(m.heartbeat)>beforeBeat;
+            if(Mail::rendererFailed(Mail::load(m.startupStage))){fault=true;break;}
+            if(WaitForSingleObject(pi.hProcess,0)!=WAIT_TIMEOUT)break;
+            Sleep(10);
+        }
+        if(!fault||!brokerAliveAfterInput||!graphOk)return finish(72);
+        ingress.requestDetach();render();
+        if(!micOnly||!graphOk)return finish(73);
+        Mail::store(m.closing,1);
+        // Same bounded grace period as the GUI owner, not a requirement that
+        // a known-hung renderer shuts down cooperatively.
+        const auto grace=GetTickCount64()+5000;
+        while(GetTickCount64()<grace&&(!job.empty()||WaitForSingleObject(pi.hProcess,0)!=WAIT_OBJECT_0)){
+            render();Sleep(10);
+        }
+        if(!job.empty()||WaitForSingleObject(pi.hProcess,0)!=WAIT_OBJECT_0){
+            if(!job.terminate())return finish(74);
+        }
+        const auto retired=GetTickCount64()+5000;
+        while(GetTickCount64()<retired){
+            render();
+            if(job.empty()&&WaitForSingleObject(pi.hProcess,0)==WAIT_OBJECT_0&&ingress.tryReap())break;
+            Sleep(10);
+        }
+        if(!job.empty()||WaitForSingleObject(pi.hProcess,0)!=WAIT_OBJECT_0||
+           !ingress.tryReap()||!graphOk||!micOnly)return finish(74);
+        CloseHandle(pi.hThread);CloseHandle(pi.hProcess);job.close();
+        std::error_code ignored;std::filesystem::remove_all(profile,ignored);
+        std::cout<<"RENDERER_HANG_RECOVERY_SIGNAL_MIC_CONTINUED\n";
+        return 0;
+    }
     const bool hasAdFilter=(Mail::load(m.ready)&Mail::adFilterProtocol)!=0;
 #if defined(ARMIX_BROWSER_BRAVE_STANDARD)
     constexpr bool standardRequired=true;

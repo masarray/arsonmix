@@ -41,6 +41,15 @@ public:
         return true;
     }
     bool terminate()noexcept{return job_&&TerminateJobObject(job_,1)!=FALSE;}
+    // One fault-time snapshot only; no polling or change to the memory budget.
+    bool memoryReceipt(std::uint64_t& peak,std::uint64_t& limit)const noexcept{
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+        if(!job_||!QueryInformationJobObject(job_,JobObjectExtendedLimitInformation,
+             &info,sizeof(info),nullptr))return false;
+        peak=static_cast<std::uint64_t>(info.PeakJobMemoryUsed);
+        limit=static_cast<std::uint64_t>(info.JobMemoryLimit);
+        return true;
+    }
     bool empty()const noexcept{
         if(!job_)return true;
         JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
