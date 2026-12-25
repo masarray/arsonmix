@@ -599,6 +599,7 @@ private:
         resumeAudio.onClick=[this]{if(outputHeld&&onResumeAudio)onResumeAudio();};
         smartIoToast.onResumeOutput=[this]{if(onResumeAudio)onResumeAudio();};
         file.setTitle(juce::String::fromUTF8("ArSonMix — session and tools menu"));
+        if(buildVersion().isNotEmpty())file.setTooltip("ArSonMix "+buildVersion()+" | Copy build information");
         file.onClick=[this]{
             if(!nativeActive()||!dispatchFile)return;
             auto menu=makeApplicationSvgMenu();
@@ -633,9 +634,19 @@ private:
                 menu.addItem(14,"YouTube",bool(onBrowserShortcut));
                 if(browserCanClose&&browserCanClose())menu.addItem(15,"Close Browser (stop audio)");
             }
+            if(buildVersion().isNotEmpty()){
+                menu.addSeparator();
+                menu.addSectionHeader("ArSonMix "+buildVersion());
+                menu.addItem(25,"Copy build information");
+            }
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&file),
                 [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
-                    if(!safe||!safe->nativeActive()||result<1||result>24)return;
+                    if(!safe||!safe->nativeActive()||result<1||result>25)return;
+                    if(result==25){
+                        juce::SystemClipboard::copyTextToClipboard(buildInformation());
+                        safe->notice("Build information copied.",false);
+                        return;
+                    }
                     if(result>=23){safe->setMixerSilverSkin(result==24);return;}
                     if(result==22){
                         safe->resized(); // recover the live owner and safe placement first
@@ -1602,7 +1613,7 @@ public:
             g.drawHorizontalLine(title.getBottom()-1,0,float(getWidth()));
         }
         if(nativeSelected&&!mixerFooterBounds.isEmpty())
-            native.routingBank().drawStatusFooter(g,mixerFooterBounds);
+            native.routingBank().drawStatusFooter(g,mixerFooterBounds,buildVersion());
         if(!nativeSelected&&statusBounds.getWidth()>=125){
             g.setFont(juce::FontOptions(10.f,juce::Font::bold));
             g.setColour(juce::Colour((outputState=="AUDIO DRIVER NOT RESPONDING")?0xffd6b77b:0xff95d8ab));
@@ -1610,6 +1621,23 @@ public:
         }
     }
 private:
+    // The CMake-stamped executable is the sole authority; no online lookup,
+    // filenames, saved sessions or latest landing-page version.
+    static const juce::String& buildVersion(){
+#if defined(JUCE_APPLICATION_VERSION_STRING)
+        static const juce::String value=juce::String("v")+JUCE_APPLICATION_VERSION_STRING;
+#else
+        static const juce::String value; // isolated raster fixtures have no product identity
+#endif
+        return value;
+    }
+    static juce::String buildInformation(){
+        auto info=juce::String("ArSonMix ")+buildVersion();
+#if defined(ARMIX_BUILD_SOURCE_SHA)
+        info+="\nBuild source: "+juce::String(ARMIX_BUILD_SOURCE_SHA);
+#endif
+        return info;
+    }
     int mixerPreferredZoom=100;
     juce::Rectangle<int> browserMixerBody,mixerFooterBounds;
     bool compactWorkflows=false;

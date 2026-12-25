@@ -2203,7 +2203,8 @@ public:
             footerLatency=latency;footerRt=rt;footerCpu=cpuText;footerRam=ramText;repaintStatus();
         }
     }
-    void drawStatusFooter(juce::Graphics& g,juce::Rectangle<int> footer)const{
+    void drawStatusFooter(juce::Graphics& g,juce::Rectangle<int> footer,
+                          const juce::String& buildIdentity={})const{
         const auto controlStatus=gate.status=="NATIVE_WIRE_FEEDBACK_CYCLE"
             ?juce::String("WIRE would create feedback. Check existing routes and FX sidechain sources.")
             :gate.status;
@@ -2229,7 +2230,19 @@ public:
         footer=footer.reduced(11,0);
         static const auto statusFont=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.f,false,true);
         g.setFont(statusFont);
-        if(projection.admitted&&footer.getWidth()>=628){
+        const bool wideHealth=projection.admitted&&footer.getWidth()>=628;
+        // The local executable identity has a dedicated right-aligned lane.
+        // Keep it outside the scrolling/status text and shrink the detail first.
+        if(buildIdentity.isNotEmpty()){
+            const int width=juce::GlyphArrangement::getStringWidthInt(statusFont,buildIdentity)+12;
+            if(footer.getWidth()>=width+106){
+                auto identity=footer.removeFromRight(width);
+                g.setColour(juce::Colour(0xffc1d6dc));
+                g.drawText(buildIdentity,identity,juce::Justification::centredRight,false);
+                footer.removeFromRight(8);
+            }
+        }
+        if(wideHealth&&footer.getWidth()>=460){
             auto health=footer.removeFromRight(268);
             auto text=juce::StringArray{footerCpu.isNotEmpty()?footerCpu:juce::String::fromUTF8("CPU App \xe2\x80\x94"),
                                        footerRt.isNotEmpty()?footerRt:juce::String::fromUTF8("RT \xe2\x80\x94"),
