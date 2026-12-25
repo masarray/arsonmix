@@ -10,6 +10,7 @@
 #include "NativeAudioRibbonReadback.h"
 #include "NativeRoutingMatrix.h"
 #include "NativeAuxiliaryWindow.h"
+#include "NativeAboutPanel.h"
 #include "NativeLogicalIoPanel.h"
 #include "NativePanelLook.h"
 #include "NativeProjectPanel.h"
@@ -601,52 +602,57 @@ private:
         file.setTitle(juce::String::fromUTF8("ArSonMix — session and tools menu"));
         if(buildVersion().isNotEmpty())file.setTooltip("ArSonMix "+buildVersion()+" | Copy build information");
         file.onClick=[this]{
-            if(!nativeActive()||!dispatchFile)return;
+            if(!initialized||!nativeSelected||!isShowing())return;
             auto menu=makeApplicationSvgMenu();
-            auto projectMenu=makeApplicationSvgMenu(true);
-            static constexpr const char* names[]={"New Project · empty mixer","New from I/O defaults","Reset I/O to defaults","Open session archive"};
-            for(int i=0;i<4;++i)projectMenu.addItem(9+i,juce::String::fromUTF8(names[i]));
-            menu.addSubMenu("Project",projectMenu);
-            menu.addItem(1,juce::String::fromUTF8("Open mixer (.smix)…"));
-            menu.addItem(2,juce::String::fromUTF8("Save mixer (.smix)…"));
-            auto skinMenu=makeApplicationSvgMenu(true);
-            skinMenu.addItem(23,"Dark Graphite",true,!native.silverSkin());
-            skinMenu.addItem(24,"Silver Chrome",true,native.silverSkin());
-            menu.addSubMenu("Mixer Skin",skinMenu);
-            menu.addSeparator();menu.addSectionHeader("Native auxiliary tools");
-            menu.addItem(3,"Performance Monitor");menu.addItem(4,"ArSon SoundPad");menu.addItem(5,"ArSon Player");menu.addItem(6,"MIDI & Control Surfaces");
-            menu.addItem(8,"Plugin Manager");
-            menu.addItem(22,"Show Audio Asistant");
-            if(onBodyWorkspace){
-                menu.addSeparator();menu.addSectionHeader("Workspaces");
-                menu.addItem(16,"Mixer");menu.addItem(17,"Record");menu.addItem(18,"DLMS");
-            }
-            if(compactWorkflows){
-                menu.addSeparator();menu.addSectionHeader("Mixer tabs");
-                menu.addItem(19,"Effects",true,currentWorkflow==Workflow::fx);
-                menu.addItem(20,"Routing",true,currentWorkflow==Workflow::routing);
-                menu.addItem(21,"Scenes",true,currentWorkflow==Workflow::scenes);
-            }
-            if(legacy){menu.addSeparator();menu.addItem(7,"Compatibility Tools");}
-            if(onBrowser){
+            if(nativeActive()&&dispatchFile){
+                auto projectMenu=makeApplicationSvgMenu(true);
+                static constexpr const char* names[]={"New Project · empty mixer","New from I/O defaults","Reset I/O to defaults","Open session archive"};
+                for(int i=0;i<4;++i)projectMenu.addItem(9+i,juce::String::fromUTF8(names[i]));
+                menu.addSubMenu("Project",projectMenu);
+                menu.addItem(1,juce::String::fromUTF8("Open mixer (.smix)…"));
+                menu.addItem(2,juce::String::fromUTF8("Save mixer (.smix)…"));
+                auto skinMenu=makeApplicationSvgMenu(true);
+                skinMenu.addItem(23,"Dark Graphite",true,!native.silverSkin());
+                skinMenu.addItem(24,"Silver Chrome",true,native.silverSkin());
+                menu.addSubMenu("Mixer Skin",skinMenu);
+                menu.addSeparator();menu.addSectionHeader("Native auxiliary tools");
+                menu.addItem(3,"Performance Monitor");menu.addItem(4,"ArSon SoundPad");menu.addItem(5,"ArSon Player");menu.addItem(6,"MIDI & Control Surfaces");
+                menu.addItem(8,"Plugin Manager");
+                menu.addItem(22,"Show Audio Asistant");
+                if(onBodyWorkspace){
+                    menu.addSeparator();menu.addSectionHeader("Workspaces");
+                    menu.addItem(16,"Mixer");menu.addItem(17,"Record");menu.addItem(18,"DLMS");
+                }
+                if(compactWorkflows){
+                    menu.addSeparator();menu.addSectionHeader("Mixer tabs");
+                    menu.addItem(19,"Effects",true,currentWorkflow==Workflow::fx);
+                    menu.addItem(20,"Routing",true,currentWorkflow==Workflow::routing);
+                    menu.addItem(21,"Scenes",true,currentWorkflow==Workflow::scenes);
+                }
+                if(legacy){menu.addSeparator();menu.addItem(7,"Compatibility Tools");}
+                if(onBrowser){
+                    menu.addSeparator();
+                    menu.addItem(13,browserMenuLabel?browserMenuLabel():juce::String("Open Browser"));
+                    menu.addItem(14,"YouTube",bool(onBrowserShortcut));
+                    if(browserCanClose&&browserCanClose())menu.addItem(15,"Close Browser (stop audio)");
+                }
                 menu.addSeparator();
-                menu.addItem(13,browserMenuLabel?browserMenuLabel():juce::String("Open Browser"));
-                menu.addItem(14,"YouTube",bool(onBrowserShortcut));
-                if(browserCanClose&&browserCanClose())menu.addItem(15,"Close Browser (stop audio)");
             }
             if(buildVersion().isNotEmpty()){
-                menu.addSeparator();
                 menu.addSectionHeader("ArSonMix "+buildVersion());
                 menu.addItem(25,"Copy build information");
             }
+            menu.addItem(26,"About ArSonMix...");
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&file),
                 [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
-                    if(!safe||!safe->nativeActive()||result<1||result>25)return;
+                    if(!safe||!safe->initialized||!safe->nativeSelected||result<1||result>26)return;
+                    if(result==26){safe->openAbout();return;}
                     if(result==25){
                         juce::SystemClipboard::copyTextToClipboard(buildInformation());
                         safe->notice("Build information copied.",false);
                         return;
                     }
+                    if(!safe->nativeActive()||!safe->dispatchFile)return;
                     if(result>=23){safe->setMixerSilverSkin(result==24);return;}
                     if(result==22){
                         safe->resized(); // recover the live owner and safe placement first
@@ -697,7 +703,7 @@ public:
     ~NativeMixerHostSurface()override{
         for(auto* b:std::array<juce::TextButton*,3>{&file,&mode,&resumeAudio})b->setLookAndFeel(nullptr);
         for(auto* shortcut:{&quickPlayer,&quickSoundPad,&quickYouTube})shortcut->setLookAndFeel(nullptr);
-        audioIoWindow.reset();
+        audioIoWindow.reset();aboutWindow.reset();
         for(auto* b:ribbonButtons())b->setLookAndFeel(nullptr);
         for(auto* b:browserButtons())b->setLookAndFeel(nullptr);
         browserViewport.setViewedComponent(nullptr);
@@ -738,7 +744,7 @@ public:
         file.setVisible(next);mode.setVisible(!next);quickPlayer.setVisible(next);quickSoundPad.setVisible(next);quickYouTube.setVisible(next);resumeAudio.setVisible(next&&outputHeld);
         for(auto* tab:workflowTabs())tab->setVisible(next);
         for(auto* c:captionButtons())c->setVisible(next);
-        if(!next){project.dismiss();groupConfirm.dismiss();showLibrary.hide();showLibrary.observe({});ioReadback.accept({});audioPanel.hide();native.closeRouting();native.closeFxManager();hideSoundPad();}
+        if(!next){if(aboutWindow)aboutWindow->hide();project.dismiss();groupConfirm.dismiss();showLibrary.hide();showLibrary.observe({});ioReadback.accept({});audioPanel.hide();native.closeRouting();native.closeFxManager();hideSoundPad();}
         selectWorkflow(next?Workflow::mixer:currentWorkflow);
     }
     bool nativeActive()const{return initialized&&nativeSelected&&native.isShowing()&&native.bankShowing()&&(!legacy||!legacy->isShowing());}
@@ -1631,12 +1637,27 @@ private:
 #endif
         return value;
     }
+    static juce::String buildSource(){
+#if defined(ARMIX_BUILD_SOURCE_SHA)
+        return juce::String(ARMIX_BUILD_SOURCE_SHA);
+#else
+        return {};
+#endif
+    }
     static juce::String buildInformation(){
         auto info=juce::String("ArSonMix ")+buildVersion();
-#if defined(ARMIX_BUILD_SOURCE_SHA)
-        info+="\nBuild source: "+juce::String(ARMIX_BUILD_SOURCE_SHA);
-#endif
+        if(buildSource().isNotEmpty())info+="\nBuild source: "+buildSource();
         return info;
+    }
+    void openAbout(){
+        if(!aboutWindow){
+            aboutWindow=std::make_unique<NativeAuxiliaryWindow<NativeAboutPanel>>(
+                *this,"About ArSonMix",NativeAboutPanel::windowWidth,NativeAboutPanel::windowHeight,
+                native.artwork(),buildVersion(),buildSource(),buildInformation());
+            aboutWindow->setResizable(false,false);
+            aboutWindow->panel.onClose=[this]{if(aboutWindow)aboutWindow->hide();};
+        }
+        if(!aboutWindow->present())notice("About unavailable. Copy build information from the menu.",true);
     }
     int mixerPreferredZoom=100;
     juce::Rectangle<int> browserMixerBody,mixerFooterBounds;
@@ -2650,6 +2671,7 @@ private:
     }
     NativeAudioIoPanel audioPanel;
     std::unique_ptr<AudioIoWindow> audioIoWindow;
+    std::unique_ptr<NativeAuxiliaryWindow<NativeAboutPanel>> aboutWindow;
     NativeProjectPanel project;
     NativeGroupConfirmation groupConfirm;
     NativeShowPanel showLibrary;

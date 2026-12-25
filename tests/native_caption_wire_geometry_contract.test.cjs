@@ -391,8 +391,23 @@ console.log('WIRE client-space matrix projection and dirty viewBox PASS');
   assert.match(host, /drawStatusFooter\(g,mixerFooterBounds,buildVersion\(\)\)/);
   assert.match(host, /menu\.addItem\(25,"Copy build information"\)/);
   assert.match(host, /if\(result==25\)\{\s*juce::SystemClipboard::copyTextToClipboard\(buildInformation\(\)\)/);
-  assert.match(host, /Build source: "\+juce::String\(ARMIX_BUILD_SOURCE_SHA\)/);
+  assert.match(host, /return juce::String\(ARMIX_BUILD_SOURCE_SHA\)/);
+  assert.match(host, /Build source: "\+buildSource\(\)/);
   assert.match(bank, /auto identity=footer\.removeFromRight\(width\);[\s\S]*?g\.drawText\(buildIdentity,identity,juce::Justification::centredRight,false\)/);
   assert.ok(bank.indexOf('auto identity=footer.removeFromRight(width)')<bank.indexOf('auto health=footer.removeFromRight(268)'));
   console.log('Native primary executable identity and copy contract PASS');
+}
+
+{
+  const host=read('src/native_mixer/NativeMixerPilotWindow.h');
+  const about=read('src/native_mixer/NativeAboutPanel.h');
+  assert.match(host,/menu\.addItem\(26,"About ArSonMix\.\.\."\)/);
+  assert.match(host,/if\(result==26\)\{safe->openAbout\(\);return;\}/);
+  assert.match(host,/std::make_unique<NativeAuxiliaryWindow<NativeAboutPanel>>/);
+  assert.match(host,/native\.artwork\(\),buildVersion\(\),buildSource\(\),buildInformation\(\)/);
+  assert.match(about,/NativeMixerArtworkBinary::arsonmix128_png/);
+  assert.match(about,/art\.drawUtilityMetal\(g,getLocalBounds\(\)\)/);
+  assert.match(about,/juce::SystemClipboard::copyTextToClipboard\(buildInfo\)/);
+  assert.doesNotMatch(about,/startTimer|enterModalState|runModalLoop|setAlwaysOnTop|AudioDeviceManager/);
+  console.log('About native identity and modeless window contract PASS');
 }
