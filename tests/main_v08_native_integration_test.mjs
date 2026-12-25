@@ -298,7 +298,7 @@ test("native modal siblings keep precedence across Record, DLMS, and explicit Yo
  assert.match(shell,/quickYouTube\.onClick=\[this\]\{openYouTubeChannelShortcut\(\);\}/);
  const dock=read('src/browser/WebViewBrowserHost.h');
  assert.match(dock,/if\(editor\)\{[\s\S]*?workspace_\.suspendDockPresentation\(\)/);
- assert.match(dock,/nativePaneBelowRibbon\(g\.mixer,ribbon\)[\s\S]*?if\(!editor&&!tuning\)workspace_\.place\(area,g\)/);
+ assert.match(dock,/nativePaneBelowRibbon\(g\.mixer,ribbon\)[\s\S]*?if\(!editor&&!tuning&&!remote\)workspace_\.place\(area,g\)/);
  assert.match(dock,/if\(bodyView->getParentComponent\(\)!=&mixer_\)mixer_\.addChildComponent\(bodyView\);/);
 });
 

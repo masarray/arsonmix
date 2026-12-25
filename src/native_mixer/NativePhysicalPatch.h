@@ -22,7 +22,30 @@ inline bool physicalPatchAdmitted(const MixerProjection& p,const juce::var& s){
         session.getProperty("authority",{})==juce::var("CHANNEL_ID")&&
         session.getProperty("deviceEpoch",{})==decimalText(p.epoch)&&
         g.getProperty("bindingState",{})!=juce::var("NEEDS_REMAP")&&
-        d.getProperty("epoch",{})==decimalText(p.epoch);
+        d.getProperty("epoch",{})==decimalText(p.epoch)&&!p.remoteView;
+}
+// Remote input assignment is a separate scoped capability. General hardware
+// admission remains local-only; remote output has its own bus-pair contract.
+inline bool remoteInputPatchAdmitted(const MixerProjection& p,const juce::var& s,std::uint64_t id=0){
+    if(!p.remoteView||!p.admitted||!p.liveRosterVerified||p.logicalOnly||
+       s.getProperty("remoteInputPatch",{})!=juce::var(true))return false;
+    const auto d=s.getProperty("device",{});
+    if(!d.getProperty("inputEndpoints",{}).isArray()||!d.getProperty("enabledInputs",{}).isArray())return false;
+    if(!id)return true;
+    const auto* row=p.find(id);const auto it=p.remoteOps.find(id);
+    return row&&row->role=="INPUT"&&row->known&&it!=p.remoteOps.end()&&it->second.contains("REMOTE_INPUT_PATCH");
+}
+inline bool remoteBusPatchAdmitted(const MixerProjection& p,const juce::var& s){
+    if(!p.remoteView||!p.admitted||!p.liveRosterVerified||p.logicalOnly||
+       s.getProperty("remoteBusPatch",{}).getProperty("admitted",{})!=juce::var(true))return false;
+    const auto it=p.remoteOps.find(p.main);
+    return it!=p.remoteOps.end()&&it->second.contains("REMOTE_BUS_PATCH");
+}
+inline bool busPatchAdmitted(const MixerProjection& p,const juce::var& s){
+    return physicalPatchAdmitted(p,s)||remoteBusPatchAdmitted(p,s);
+}
+inline bool inputPatchAdmitted(const MixerProjection& p,const juce::var& s,std::uint64_t id=0){
+    return physicalPatchAdmitted(p,s)||remoteInputPatchAdmitted(p,s,id);
 }
 inline bool hasLogicalOutputReference(const juce::var& s,std::uint64_t id){
     const auto refs=s.getProperty("logicalOutputRegistry",{}).getProperty("references",{});
@@ -47,7 +70,7 @@ inline juce::String logicalExternalPortId(const juce::var& s,std::uint64_t id){
 inline std::vector<PhysicalChoice> physicalChoices(const MixerProjection& p,const juce::var& s,
                                                     std::uint64_t id,bool ext){
     const auto* row=p.find(id);
-    if(!row||!row->known||!physicalPatchAdmitted(p,s)||
+    if(!row||!row->known||!(ext?physicalPatchAdmitted(p,s):inputPatchAdmitted(p,s,id))||
        (ext?(row->role!="INPUT"&&row->role!="GROUP"&&row->role!="FX_RETURN"):row->role!="INPUT"))return {};
     const auto d=s.getProperty("device",{});
     if(ext&&(d.getProperty("backend",{})!=juce::var("ASIO")||hasLogicalOutputReference(s,id)))return {};
@@ -86,8 +109,9 @@ inline std::vector<PhysicalChoice> physicalChoices(const MixerProjection& p,cons
 // Strip IN shares the desktop source picker, not the physical pin matrix.
 inline std::vector<PhysicalChoice> mixerInputChoices(const MixerProjection& p,const juce::var& s,std::uint64_t id){
     const auto* row=p.find(id);
-    if(!row||!row->known||row->role!="INPUT"||!physicalPatchAdmitted(p,s))return {};
+    if(!row||!row->known||row->role!="INPUT"||!inputPatchAdmitted(p,s,id))return {};
     auto choices=physicalChoices(p,s,id,false);
+    if(p.remoteView)return choices;
     if(choices.empty())choices.push_back({"None","NONE",-1,-1});
     choices.push_back({"Music Player","PLAYER",-1,-1,"1"});
     choices.push_back({"SoundPad","PLAYER",-1,-1,"2"});
@@ -98,6 +122,7 @@ inline std::vector<PhysicalChoice> mixerInputChoices(const MixerProjection& p,co
     return choices;
 }
 inline juce::String mixerMainOutLabel(const MixerProjection& p,const juce::var& s){
+    if(p.remoteView)return s.getProperty("remoteOutputLabels",{}).getProperty("main","Unavailable").toString();
     const auto name=s.getProperty("device",{}).getProperty("playbackDevice",{}).toString();
     return physicalPatchAdmitted(p,s)&&name.isNotEmpty()?name:juce::String::fromUTF8("Configure audio output\xE2\x80\xA6");
 }
@@ -132,6 +157,7 @@ inline bool physicalChoiceMatches(const juce::var& s,std::uint64_t id,bool ext,c
 }
 // Readback only, from the same owner as WebView's MAIN MON field.
 inline juce::String mixerMainMonitorLabel(const MixerProjection& p,const juce::var& s){
+    if(p.remoteView)return s.getProperty("remoteOutputLabels",{}).getProperty("monitor","Unavailable").toString();
     if(!p.admitted)return "None";
     if(s.getProperty("secondaryOutputRecovering",{})==juce::var(true)){
         const auto name=s.getProperty("secondaryOutputRecoveryName",{}).toString();
@@ -193,6 +219,7 @@ inline juce::String physicalExtLabel(const juce::var& s,std::uint64_t id){
         (change=="pending"?" (switching)":change=="failed"?" (switch failed)":"");
 }
 inline juce::String stripExtLabel(const MixerProjection& p,const juce::var& s,std::uint64_t id){
+    if(p.remoteView)return s.getProperty("remoteOutputLabels",{}).getProperty("external",{}).getProperty(juce::Identifier(decimalText(id)),"Unavailable").toString();
     if(extRequiresPlaybackSetup(p)){
         const auto retained=wasapiExtRoute(s,id).getProperty("name",{}).toString();
         return retained.isEmpty()?"Connect audio":retained+juce::String(" (waiting)");
@@ -232,7 +259,9 @@ inline std::vector<RoutingMatrixRow> routingMatrixRows(const MixerProjection& p,
             out?out->name: routed?juce::String("None"):juce::String::fromUTF8("—"),
             c.role=="MAIN"?pinText("physicalMainOutputs"):c.role=="MONITOR"?pinText("physicalMonitorOutputs"):
                 admitted&&routed?physicalExtLabel(s,c.id):juce::String("Unavailable")};
-        row.canInput=ready&&admitted&&c.known&&c.role=="INPUT"&&device.getProperty("inputEndpoints",{}).isArray()&&device.getProperty("enabledInputs",{}).isArray();
+        if(p.remoteView)row.external=c.role=="MAIN"?mixerMainOutLabel(p,s):
+            c.role=="MONITOR"?mixerMainMonitorLabel(p,s):stripExtLabel(p,s,c.id);
+        row.canInput=ready&&inputPatchAdmitted(p,s,c.id)&&c.known&&c.role=="INPUT"&&device.getProperty("inputEndpoints",{}).isArray()&&device.getProperty("enabledInputs",{}).isArray();
         row.canOutput=ready&&p.allows(c,"APPLY_WIRE_TRANSACTION");
         const bool asio=device.getProperty("backend",{})==juce::var("ASIO");
         const bool logical=hasLogicalOutputReference(s,c.id);
@@ -300,7 +329,7 @@ inline std::uint64_t assistantInputSuggestion(const MixerProjection& p,const juc
 inline std::optional<PhysicalChoice> customStereoInputChoice(const MixerProjection& p,const juce::var& s,
                                                             std::uint64_t id,int left,int right){
     const auto* c=p.find(id);
-    if(!c||!c->known||c->role!="INPUT"||left==right||!physicalPatchAdmitted(p,s)||
+    if(!c||!c->known||c->role!="INPUT"||left==right||!inputPatchAdmitted(p,s,id)||
        s.getProperty("driverReadbackStale",false)!=juce::var(false))return {};
     const auto pins=verifiedPhysicalPins(s,false);
     const auto l=pins.find(left),r=pins.find(right);
@@ -359,6 +388,18 @@ inline std::vector<NamedRecallChoice> namedRecallChoices(const MixerProjection& 
 }
 inline juce::var busPairReadback(const juce::var& s,bool monitor){return s.getProperty(monitor?"physicalMonitorOutputs":"physicalMainOutputs",{});}
 inline std::vector<BusPair> busPairs(const MixerProjection& p,const juce::var& s,bool monitor){
+    if(p.remoteView){
+        if(!remoteBusPatchAdmitted(p,s)||s.getProperty("physicalBusOutputObserved",{})!=juce::var(true))return {};
+        const auto choices=s.getProperty("remoteBusPatch",{}).getProperty(monitor?"monitor":"main",{});
+        const auto pins=verifiedPhysicalPins(s,true);
+        std::vector<BusPair> result;
+        if(choices.isArray())for(const auto& row:*choices.getArray()){
+            const auto l=row.getProperty("left",{}),r=row.getProperty("right",{});
+            if(l.isInt()&&r.isInt()&&int(l)%2==0&&int(r)==int(l)+1&&pins.count(int(l))&&pins.count(int(r)))
+                result.push_back({int(l),int(r),pins.at(int(l)),pins.at(int(r))});
+        }
+        return result;
+    }
     if(!physicalPatchAdmitted(p,s)||s.getProperty("device",{}).getProperty("backend",{})!=juce::var("ASIO")||
         s.getProperty("physicalBusPatchSupported",{})!=juce::var(true)||s.getProperty("physicalBusOutputObserved",{})!=juce::var(true))return {};
     const auto own=busPairReadback(s,monitor),other=busPairReadback(s,!monitor),external=s.getProperty("externalOutputs",{}),registry=s.getProperty("logicalOutputRegistry",{});
@@ -405,7 +446,7 @@ public:
     }
     void observe(const MixerProjection& p,const juce::var& s,double now){
         if(!pending)return;
-        if(p.epoch!=pending->epoch||p.workspace!=pending->workspace||p.revision!=pending->revision||!physicalPatchAdmitted(p,s)){
+        if(p.epoch!=pending->epoch||p.workspace!=pending->workspace||p.revision!=pending->revision||!busPatchAdmitted(p,s)){
             pending.reset();status="Bus remap lease expired";return;
         }
         const auto pair=busPairReadback(s,pending->monitor);
@@ -456,7 +497,7 @@ public:
     }
     void observe(const MixerProjection& p,const juce::var& s,double now){
         if(!pending)return;
-        if(!physicalPatchAdmitted(p,s)||p.epoch!=pending->epoch||p.workspace!=pending->workspace||!p.find(pending->channel)){
+        if(!(pending->ext?physicalPatchAdmitted(p,s):inputPatchAdmitted(p,s,pending->channel))||p.epoch!=pending->epoch||p.workspace!=pending->workspace||!p.find(pending->channel)){
             status="Physical patch context changed";pending.reset();return;
         }
         if(pending->ack&&physicalChoiceMatches(s,pending->channel,pending->ext,pending->choice,pending->ticket)){

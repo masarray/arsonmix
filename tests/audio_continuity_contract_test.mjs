@@ -305,7 +305,11 @@ test('physical bus remap waits for AUDIO fade receipt with bounded CONTROL lease
  const p=main.split('void servicePendingPhysicalBusPatch()')[1].split('void serviceSecondaryContinuity()')[0];
  assert.match(p,/monotonicMilliseconds\(\)\)>=p.deadline/);
  assert.match(p,/if\(!engine_\.physicalBusPatchFadeReady\(physicalBusFadeScope\(p.args\)\)\)return/);
- assert.match(p,/handlePhysicalBusOutput\(args,true\)/);
+ // Remote authority must survive the deferred native fade and be checked before patching.
+ assert.match(p,/if\(p\.remote&&\(!remoteHelp_\|\|!remoteHelp_->ownsBusRequest\(/);
+ assert.match(p,/const bool remote=p\.remote;/);
+ assert.match(p,/handlePhysicalBusOutput\(args,true,remote\)/);
+ assert.ok(p.indexOf('ownsBusRequest(')<p.indexOf('handlePhysicalBusOutput(args,true,remote)'));
  assert.match(p,/engine_\.beginPhysicalBusPatchFade\(scope\)/);
  assert.match(p,/Purpose::busOutputPatch/);
  assert.match(engine,/busPatchEnvelope_\.process\(outputs,outputChannels/);

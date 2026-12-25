@@ -1,0 +1,329 @@
+name: ArSonLink developer Windows FIELD (one-shot)
+# Owner-authorized private developer build; not a release or recurring PR gate.
+on:
+  pull_request:
+    types: [synchronize]
+    paths:
+      - '.github/workflows/arsonlink-dev-field.yml'
+permissions:
+  contents: read
+jobs:
+  field:
+    if: >-
+      ${{ github.repository == 'masarray/arsonmix' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.head_ref == 'feature/arsonlink-r0-policy' &&
+          github.event.before == '3e77a3f1a6213ec25f16d46bd81888f79a792513' }}
+    runs-on: windows-2022
+    timeout-minutes: 75
+    env:
+      EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+      FIELD_PREVIEW: 'true'
+      ARMIX_NATIVE_BETA7_RC: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          # Cumulative draft history is deeper than any fixed checkout depth.
+          # Retain commit ancestry, lazily fetch only needed historical blobs.
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Verify exact source and existing canonical GUI contracts
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne $env:EXPECTED_SOURCE_SHA) { throw 'NATIVE_MIXER_FIELD_HEAD_MISMATCH' }
+          $canonical = 'ac4dd33ce1b58f64588eefb3328843bc1aed94d5'
+          git merge-base --is-ancestor $canonical HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'COMBINED_CANONICAL_MAIN_ANCESTRY_MISSING' }
+          git diff --quiet $canonical HEAD -- assets/fx/enhancer-native/v2 cmake/NativeEnhancerArtwork.cmake engine/builtin_fx/EnhancerNativeEditor.h engine/builtin_fx/enhancer src/FxCaptionPowerControl.h tests/native_enhancer_editor_test.cpp src/native_mixer/NativeBrowserWorkspace.h cmake/AntiValsNative.cmake .github/workflows/native-mixer-hardware.yml .github/workflows/native-fx-owned-editor.yml .github/workflows/enhancer-isolated.yml engine/builtin_fx/EnhancerEditorBinding.h engine/builtin_fx/EnhancerProcessor.h engine/builtin_fx/LegacyEnhancerNativeEditor.h src/ArSonFloatingCloseButton.h src/BuiltInFxAcceptedSnapshot.h src/BuiltInFxUserPresetStore.h src/NativeBuiltInFx.h src/NativeDetachedBuiltInFx.h tests/native_fx_registry_extension_test.cpp tools/enhancer/insert_test.cpp tests/test_pages_public_origin.py src/MixerLedMeter.h src/NativeFxFaceplateWindow.h tests/native_fx_window_lifecycle_contract_test.py tests/native_svg_fx_editor_parity_contract.test.mjs src/native_mixer/NativeSmartIoToast.h tests/native_assistant_visibility_test.cpp tests/native_first_run_bootstrap_contract.test.mjs scripts/verify_native_mixer_normal_launch.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'COMBINED_ENHANCER_BROWSER_OR_ANTIVALS_SOURCE_DRIFT' }
+          Write-Host 'COMBINED_CANONICAL_ENHANCER_BROWSER_ANTIVALS_SOURCE_MATCH'
+          $scoped = '3e77a3f1a6213ec25f16d46bd81888f79a792513'
+          git diff --quiet $scoped HEAD -- . ':(exclude).github/workflows/arsonlink-dev-field.yml'
+          if ($LASTEXITCODE -ne 0) { throw 'RECONCILED_EXACT_MIXER_SOURCE_DRIFT' }
+          Write-Host 'RECONCILED_EXACT_MIXER_SOURCE_MATCH'
+          if ((git rev-parse HEAD:src/Main.cpp).Trim() -ne 'cc3a6a3d1d80d7fc97d96186be61ad5b191a7c9a') { throw 'R16_MERGED_MAIN_BLOB_DRIFT' }
+          git diff --quiet $canonical HEAD -- engine/core/NativeSourceStatusIndex.h src/LiveDryRoutingLab.h tests/dynamic_accepted_session_test.cpp tests/native_mixer_bank_probe.cpp tools/native_mixer_hardware/CMakeLists.txt tests/approved_native_v8_projection_test.cpp tests/native_mixer_fader_probe.cpp
+          if ($LASTEXITCODE -ne 0) { throw 'COMBINED_PERFORMANCE_AND_ROUTING_SOURCE_DRIFT' }
+          if ((git rev-parse HEAD:src/native_mixer/NativePhysicalPinMatrix.h).Trim() -ne 'fd0f631f3bec7075ac799235756ed186d1638014') { throw 'R16_MATRIX_INPUT_OUTPUT_SOURCE_DRIFT' }
+          if ((git rev-parse HEAD:src/native_mixer/NativeFaderPanel.h).Trim() -ne '9574aa419d6bccc0cde42d490d478221f61e2cc2') { throw 'R16_EXACT_OWNER_OR_FADER_SOURCE_DRIFT' }
+          if ((git rev-parse HEAD:engine/audio_editor/EditorService.h).Trim() -ne '1a0572d80c8d254ffa6ba450479999361240c8b3') { throw 'R16_EXACT_OWNER_OR_FADER_SOURCE_DRIFT' }
+          if ((git rev-parse HEAD:engine/audio_editor/RecorderService.h).Trim() -ne '75784384b17fee2895205bd641920e938f17d625') { throw 'R16_EXACT_OWNER_OR_FADER_SOURCE_DRIFT' }
+          Write-Host 'COMBINED_PERFORMANCE_AND_ROUTING_SOURCE_MATCH'
+          $remoteFix = '3e77a3f1a6213ec25f16d46bd81888f79a792513'
+          git merge-base --is-ancestor $remoteFix HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'REMOTE_OFFLINE_SOURCE_ANCESTRY_MISSING' }
+          git diff --quiet $remoteFix HEAD -- src/native_mixer/CanonicalMixerProjection.h src/native_mixer/NativeRemoteDevicePanel.h src/native_mixer/NativeRemoteFullMixerWindow.h src/native_mixer/NativeRemoteHeaderDrag.h src/native_mixer/NativeRemoteHelpCoordinator.h src/remote/NativeRemoteCanonicalView.h src/remote/NativeRemoteHelpHost.h src/remote/NativeRemoteHelper.h tests/remote_native_canonical_view_test.cpp tests/remote_native_ui_probe.cpp
+          if ($LASTEXITCODE -ne 0) { throw 'REMOTE_OFFLINE_SOURCE_DRIFT' }
+          Write-Host 'REMOTE_OFFLINE_SOURCE_EXACT_MATCH'
+          node scripts/check_console_puzzle.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p approved_native_gui_bundle_test.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s scripts/tests -p test_windows_spatial_fx_packaging.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests/approved_native_m2_contract.test.cjs tests/fx_drag_reorder_contract_test.mjs tests/main_v08_native_integration_test.mjs tests/native_svg_browser_parity_contract.test.mjs tests/native_svg_fx_editor_parity_contract.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: masarray/antivals
+          ref: 4737176b35bf287a6ab5abd8292b10421912705a
+          path: av-source
+          persist-credentials: false
+      - name: Stage pinned AntiVals editor atlas
+        shell: pwsh
+        run: |
+          npm install --prefix av-assets --no-save --ignore-scripts @resvg/resvg-js@2.6.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python av-source/tools/build_ui_assets.py av-source/assets/ui/AntiVals-ui.svg av-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node av-source/tools/rasterize_ui.cjs av-ui av-assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Confirm pinned JUCE shared application lock contract
+        shell: pwsh
+        run: |
+          $source = Get-Content -LiteralPath third_party/JUCE/modules/juce_events/messages/juce_ApplicationBase.cpp -Raw
+          if (!$source.Contains('appLock ("juceAppLock_" + appName)') -or !$source.Contains('if (appLock.enter (0))')) { throw 'NATIVE_MIXER_SHARED_LOCK_CONTRACT_CHANGED' }
+      - name: Build official pinned OpenSSL 3.5.10 LTS (static x64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = '3.5.10'
+          $expected = '809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03'
+          $url = "https://github.com/openssl/openssl/releases/download/openssl-$version/openssl-$version.tar.gz"
+          $root = Join-Path $env:RUNNER_TEMP 'arsonlink-openssl'
+          New-Item -ItemType Directory -Path $root -Force | Out-Null
+          $archive = Join-Path $root 'source.tar.gz'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -cne $expected) { throw "OPENSSL_SOURCE_SHA256_MISMATCH: $actual" }
+          $checksumFile = Join-Path $root 'official.sha256'
+          Invoke-WebRequest -Uri "$url.sha256" -OutFile $checksumFile
+          $checksum = Get-Content -LiteralPath $checksumFile -Raw
+          if ($checksum -notmatch $expected) { throw 'OPENSSL_OFFICIAL_CHECKSUM_MISMATCH' }
+          & tar -xzf $archive -C $root
+          if ($LASTEXITCODE -ne 0) { throw 'OPENSSL_EXTRACT_FAILED' }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath).Trim()
+          Import-Module (Join-Path $vs 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $prefix = Join-Path $root 'install'
+          Push-Location (Join-Path $root "openssl-$version")
+          try {
+            # No external assembly/tool dependency or loadable provider modules.
+            # TLS control-plane only; neither OpenSSL nor its build changes DSP.
+            & perl Configure VC-WIN64A no-shared no-module no-tests no-docs no-asm no-autoload-config no-makedepend "--prefix=$prefix" "--openssldir=$prefix/ssl" --libdir=lib
+            if ($LASTEXITCODE -ne 0) { throw 'OPENSSL_CONFIGURE_FAILED' }
+            & nmake /nologo
+            if ($LASTEXITCODE -ne 0) { throw 'OPENSSL_BUILD_FAILED' }
+            & nmake /nologo install_sw
+            if ($LASTEXITCODE -ne 0) { throw 'OPENSSL_INSTALL_FAILED' }
+            Copy-Item -LiteralPath LICENSE.txt -Destination (Join-Path $root 'OPENSSL-LICENSE.txt')
+          } finally { Pop-Location }
+          foreach ($file in @('lib/libssl.lib','lib/libcrypto.lib','include/openssl/ssl.h')) {
+            if (!(Test-Path -LiteralPath (Join-Path $prefix $file) -PathType Leaf)) { throw "OPENSSL_STATIC_FILE_MISSING: $file" }
+          }
+          "ARSONLINK_OPENSSL_ROOT=$prefix" >> $env:GITHUB_ENV
+          "ARSONLINK_OPENSSL_WORK=$root" >> $env:GITHUB_ENV
+          Write-Host "ARSONLINK_OPENSSL_OFFICIAL_SOURCE_SHA256_VERIFIED=$actual"
+      - name: Build reviewed prefixed BoringSSL SPAKE2 primitive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $src = Join-Path $env:RUNNER_TEMP 'arsonlink-bssl-src'
+          $build = Join-Path $env:RUNNER_TEMP 'arsonlink-bssl-build'
+          & git clone --filter=blob:none --no-checkout --config core.autocrlf=false https://github.com/google/boringssl.git $src
+          if ($LASTEXITCODE -ne 0) { throw 'BORINGSSL_FETCH_FAILED' }
+          & git -C $src checkout --detach 9ad24e37bd811266de61a78e96e79b115c74ce1a
+          if ($LASTEXITCODE -ne 0 -or (git -C $src rev-parse HEAD).Trim() -ne '9ad24e37bd811266de61a78e96e79b115c74ce1a') { throw 'BORINGSSL_SOURCE_MISMATCH' }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath).Trim()
+          Import-Module (Join-Path $vs 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          cmake -S $src -B $build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF -DOPENSSL_NO_ASM=ON -DBORINGSSL_PREFIX=ARSON_PAKE -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded '-DCMAKE_C_FLAGS=/Gy /Gw' '-DCMAKE_CXX_FLAGS=/Gy /Gw'
+          if ($LASTEXITCODE -ne 0) { throw 'BORINGSSL_CONFIGURE_FAILED' }
+          cmake --build $build --target crypto --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'BORINGSSL_BUILD_FAILED' }
+          if ((Get-FileHash (Join-Path $src 'LICENSE') -Algorithm SHA256).Hash.ToLowerInvariant() -ne '827c8d8fc207c2392794eef9e00fe246f9f61fdcc132556c275be3dd8c3cd97f') { throw 'BORINGSSL_LICENSE_MISMATCH' }
+          $lib = Join-Path $build 'crypto.lib'
+          if (!(Test-Path -LiteralPath $lib -PathType Leaf)) { throw 'BORINGSSL_STATIC_ARCHIVE_MISSING' }
+          $directives = (& dumpbin /directives $lib) -join ' '
+          if ($LASTEXITCODE -ne 0 -or $directives -match '(?i)DEFAULTLIB:\s*"?MSVCRT' -or $directives -notmatch '(?i)DEFAULTLIB:\s*"?LIBCMT') { throw 'BORINGSSL_STATIC_CRT_MISMATCH' }
+          $symbols = & dumpbin /linkermember:1 $lib
+          if ($LASTEXITCODE -ne 0 -or ($symbols -join ' ') -notmatch 'ARSON_PAKE_SPAKE2_CTX_new') { throw 'BORINGSSL_PREFIX_MISSING' }
+          "ARSONLINK_PAKE_ROOT=$src" >> $env:GITHUB_ENV
+          "ARSONLINK_PAKE_ARCHIVE=$lib" >> $env:GITHUB_ENV
+      - name: Qualify Windows static CRT link and actual short-password TLS roundtrip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath).Trim()
+          Import-Module (Join-Path $vs 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $testDir = Join-Path $env:RUNNER_TEMP 'arsonlink-mt-loopback'
+          New-Item -ItemType Directory -Path $testDir -Force | Out-Null
+          $wrapper = Join-Path $testDir 'pake.obj'
+          $exe = Join-Path $testDir 'arsonlink-loopback.exe'
+          $bsslInclude = Join-Path $env:ARSONLINK_PAKE_ROOT 'include'
+          $sslInclude = Join-Path $env:ARSONLINK_OPENSSL_ROOT 'include'
+          $ssl = Join-Path $env:ARSONLINK_OPENSSL_ROOT 'lib/libssl.lib'
+          $crypto = Join-Path $env:ARSONLINK_OPENSSL_ROOT 'lib/libcrypto.lib'
+          Push-Location $testDir
+          try {
+            & cl.exe /nologo /std:c++20 /EHsc /MT /O2 /DBORINGSSL_PREFIX=ARSON_PAKE "/I$bsslInclude" /c "$env:GITHUB_WORKSPACE/src/remote/RemoteSupportPake.cpp" "/Fo$wrapper"
+            if ($LASTEXITCODE -ne 0) { throw 'WINDOWS_PAKE_WRAPPER_COMPILE_FAILED' }
+            & cl.exe /nologo /std:c++20 /EHsc /MT /O2 /DARMIX_ARSONLINK_PAKE=1 "/I$sslInclude" "$env:GITHUB_WORKSPACE/tests/remote_lan_loopback_test.cpp" "$env:GITHUB_WORKSPACE/src/remote/LanTransport.cpp" $wrapper $env:ARSONLINK_PAKE_ARCHIVE $ssl $crypto "/Fe$exe" /link /OPT:REF ws2_32.lib crypt32.lib bcrypt.lib advapi32.lib user32.lib gdi32.lib iphlpapi.lib
+            if ($LASTEXITCODE -ne 0) { throw 'WINDOWS_STATIC_CRT_LINK_FAILED' }
+            & $exe
+            if ($LASTEXITCODE -ne 0) { throw 'WINDOWS_SHORT_PASSWORD_LOOPBACK_FAILED' }
+            Write-Host 'WINDOWS_STATIC_CRT_REAL_PAKE_TLS_LOOPBACK_PASS'
+          } finally { Pop-Location }
+      - name: Configure exact native pilot Release x64 (app only)
+        shell: pwsh
+        run: |
+          if ($env:ARMIX_NATIVE_BETA7_RC -ceq 'true') {
+            Remove-Item Env:FIELD_PREVIEW -ErrorAction SilentlyContinue
+            # Each Actions step starts a new PowerShell process. Keep private FIELD
+            # disabled for the later independent package/inventory checks as well.
+            'FIELD_PREVIEW=' >> $env:GITHUB_ENV
+            cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/NativeWindowsPublicCache.cmake -DARMIX_NATIVE_WINDOWS_RC=ON -DBUILD_TESTING=OFF "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          } else {
+            $root = $env:ARSONLINK_OPENSSL_ROOT.Replace('\','/')
+            cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" -DARMIX_NATIVE_WEBVIEW_FREE=ON -DARMIX_BROWSER_WORKSPACE=ON -DBUILD_TESTING=OFF -DARMIX_NATIVE_MIXER_PILOT=ON -DARMIX_NATIVE_MIXER_PRIMARY=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_IMMERSIB_NATURAL_BALANCE_FIELD=OFF -DARMIX_SONKU_APPROVED_P99_MAIN=ON -DARMIX_SONKU_NATIVE_GUI_PILOT=ON -DARMIX_NATIVE_ANTIVALS_CANDIDATE=ON "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui" -DARMIX_ARSONLINK_LAN_DEV=ON -DARMIX_ARSONLINK_OPENSSL_VERSION=3.5.10 "-DARMIX_ARSONLINK_PAKE_ROOT=$env:ARSONLINK_PAKE_ROOT" "-DARMIX_ARSONLINK_PAKE_ARCHIVE=$env:ARSONLINK_PAKE_ARCHIVE" -DOPENSSL_USE_STATIC_LIBS=TRUE -DOPENSSL_MSVC_STATIC_RT=TRUE "-DOPENSSL_ROOT_DIR=$root" "-DOPENSSL_INCLUDE_DIR=$root/include" "-DOPENSSL_SSL_LIBRARY=$root/lib/libssl.lib" "-DOPENSSL_CRYPTO_LIBRARY=$root/lib/libcrypto.lib"
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cache = @(Get-Content -LiteralPath build/CMakeCache.txt -Encoding UTF8)
+          foreach ($flag in @('BUILD_TESTING:BOOL=OFF','ARMIX_NATIVE_MIXER_PILOT:BOOL=ON','ARMIX_NATIVE_MIXER_PRIMARY:BOOL=ON','ARMIX_ARSONLINK_LAN_DEV:BOOL=ON','ARMIX_NATIVE_WEBVIEW_FREE:BOOL=ON','ARMIX_BROWSER_WORKSPACE:BOOL=ON','ARMIX_IMMERSIB_RELEASE_CANDIDATE:BOOL=ON','ARMIX_SONKU_APPROVED_P99_MAIN:BOOL=ON','ARMIX_IMMERSIB_STAGE_MONITOR_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_MUSICAL_EQ_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD:BOOL=OFF')) {
+            if ($flag -notin $cache) { throw "NATIVE_FIELD_CONFIG_MISMATCH: $flag" }
+          }
+          if (Test-Path -LiteralPath build/approved_gui) { throw 'NATIVE_SVG_FIELD_LEGACY_GUI_STAGED' }
+      - name: Build only ARMixConsole Release
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --parallel 2 --target ARMixConsole
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Canonical portable package and approved FactoryFX inventory
+        shell: pwsh
+        run: |
+          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist -NativeSvgField -BrowserRuntimeStaging
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/factoryfx_release_bundle.py stage --lock config/factoryfx-approved-releases.json --output dist --best-effort
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $path = 'dist/BUILD_PROVENANCE.json'
+          $manifest = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+          if ($manifest.sourceCommit -ne $env:EXPECTED_SOURCE_SHA) { throw 'FIELD_PREVIEW_SOURCE_SHA_MISMATCH' }
+          if ($manifest.immersibAcousticProfile -cne 'P102_3_OWNER_APPROVED_REFERENCE') { throw 'NATIVE_FIELD_IMMERSIB_WRONG_PROFILE' }
+          $avHead = (git -C av-source rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $avHead -cne '4737176b35bf287a6ab5abd8292b10421912705a') { throw 'FIELD_ANTIVALS_PIN_MISMATCH' }
+          $manifest | Add-Member -NotePropertyName antiValsSourceCommit -NotePropertyValue $avHead
+          $manifest | Add-Member -NotePropertyName antiValsLicenseSha256 -NotePropertyValue (Get-FileHash av-source/LICENSE -Algorithm SHA256).Hash.ToLowerInvariant()
+          $rcFlags=@()
+          if ($env:ARMIX_NATIVE_BETA7_RC -ceq 'true') {
+            if ("ARMIX_NATIVE_WINDOWS_RC_APP_VERSION:INTERNAL=$env:ARMIX_NATIVE_RC_VERSION" -cnotin (Get-Content build/CMakeCache.txt)) { throw 'NATIVE_RC_VERSION_MISSING' }
+            $manifest | Add-Member -NotePropertyName nativeRcAppVersion -NotePropertyValue $env:ARMIX_NATIVE_RC_VERSION
+            $rcFlags+= '--native-beta7-rc'
+          }
+          python scripts/verify_windows_spatial_fx_packaging.py --build-dir build --exe "dist/$($manifest.executable)" --require-rappson --native-fx-receipt native-fx-inventory.json @rcFlags
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $inventory = Get-Content native-fx-inventory.json -Raw | ConvertFrom-Json
+          if ($inventory.exeSha256 -cne $manifest.exeSha256) { throw 'FIELD_NATIVE_FX_RECEIPT_PE_MISMATCH' }
+          $manifest | Add-Member -NotePropertyName nativeFxInventory -NotePropertyValue $inventory
+          $manifest.fatStatus = 'FIELD_PREVIEW_FULL_CTEST_NOT_RUN'
+          $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8
+          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist -NativeMixerPrimary -NativeSvgField -BrowserRuntimeStaging
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath av-source/LICENSE -Destination dist/AntiVals-LICENSE.txt
+          Copy-Item -LiteralPath av-source/assets/ui/Doto-OFL.txt -Destination dist/AntiVals-Doto-OFL.txt
+          if ((Get-FileHash dist/AntiVals-LICENSE.txt -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifest.antiValsLicenseSha256) { throw 'FIELD_ANTIVALS_LICENSE_MISMATCH' }
+          @(
+            'Integrated Windows FIELD for owner testing; not an official release.',
+            'Browser testing: copy the existing compatible BrowserRuntime alongside the EXE. This FIELD does not rebundle CEF.'
+            "ArSonMix exact source: https://github.com/masarray/arsonmix/tree/$env:EXPECTED_SOURCE_SHA"
+            "AntiVals exact source: https://github.com/masarray/antivals/tree/$avHead"
+          ) | Set-Content -LiteralPath dist/AntiVals-SOURCE-NOTICE.txt -Encoding utf8
+      - name: Verify actual packaged native primary startup without audio
+        shell: pwsh
+        run: |
+          & ./scripts/verify_native_mixer_primary_startup.ps1 -OutputDir dist -EvidenceDir native-startup-evidence -ExpectedSha $env:EXPECTED_SOURCE_SHA -NativeSvgField
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify normal packaged EXE launch and cross-folder mixer exclusion
+        shell: pwsh
+        run: |
+          & ./scripts/verify_native_mixer_normal_launch.ps1 -OutputDir dist -EvidenceDir native-startup-evidence -ExpectedSha $env:EXPECTED_SOURCE_SHA -NativeSvgField
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Store actual Windows native startup receipt and raster
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-primary-startup-${{ github.event.pull_request.head.sha }}
+          path: |
+            native-startup-evidence/
+            native-fx-inventory.json
+            build/multiband-qualification/*.png
+            build/multiband-qualification/*-review.jpg
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Verify pinned static OpenSSL imports and stage separate developer proof
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = Get-Content -Raw dist/BUILD_PROVENANCE.json | ConvertFrom-Json
+          $exe = (Resolve-Path (Join-Path dist $manifest.executable)).Path
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath).Trim()
+          Import-Module (Join-Path $vs 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $imports = & dumpbin /dependents $exe
+          if ($LASTEXITCODE -ne 0 -or ($imports -join ' ') -match '(?i)lib(?:ssl|crypto)[^ ]*\.dll') { throw 'ARSONLINK_UNEXPECTED_DYNAMIC_OPENSSL' }
+          $out = 'arsonlink-dev-field'
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          Copy-Item -LiteralPath dist -Destination (Join-Path $out 'ArSonMix') -Recurse
+          Copy-Item -LiteralPath (Join-Path $env:ARSONLINK_OPENSSL_WORK 'OPENSSL-LICENSE.txt') -Destination $out
+          Copy-Item -LiteralPath (Join-Path $env:ARSONLINK_PAKE_ROOT 'LICENSE') -Destination (Join-Path $out 'BORINGSSL-LICENSE.txt')
+          Copy-Item -LiteralPath third_party/nayuki-qrcodegen/LICENSE.txt -Destination (Join-Path $out 'QR-CODE-LICENSE.txt')
+          Copy-Item -LiteralPath third_party/nayuki-qrcodegen/SOURCE.md -Destination (Join-Path $out 'QR-CODE-SOURCE.md')
+          $prefix = $env:ARSONLINK_OPENSSL_ROOT
+          @{
+            sourceCommit = $manifest.sourceCommit
+            canonicalMainCommit = 'ac4dd33ce1b58f64588eefb3328843bc1aed94d5'
+            remoteR16QualifiedSource = '3e77a3f1a6213ec25f16d46bd81888f79a792513'
+            remoteRecordAndPhysicalBusProof = 'Actual TLS Record receipts, scoped MAIN/MON readback and native UI run 51610685395 PASS; physical two-PC LAN and audio still pending'
+            antiValsOrbIntegrationCandidate = 'b9fd7cc849471fa73ea386e73233d659118c0441'
+            hardwarePatchIntegrationCandidate = '9ec3f48ca8e803ff61f403e8a846d599b7134ae8'
+            reconciledSourceCommit = '3e77a3f1a6213ec25f16d46bd81888f79a792513'
+            enhancerIntegrationCandidate = '5302bcec38f5f16a9e730213c185aece74173d78'
+            gainReliefIntegrationCandidate = '4f9310e759ef2ad79baffdf7ec5c600f5dab1340'
+            assistantVisibilityIntegrationCandidate = '6efc046b3bb4524d308f6aed8abf8788219e327e'
+            remoteOfflineIntegrationCandidate = 'c4cf3ef57125e65661ac648dde00aa4ad9b2d944'
+            enhancerV2 = 'Exact reconciled Enhancer V1 and V2 assets/editor/DSP verified; candidate main merge qualified separately'
+            browserMojibake = 'Exact canonical NativeBrowserWorkspace source retained'
+            antiValsSourceCommit = $manifest.antiValsSourceCommit
+            executableSha256 = $manifest.exeSha256
+            boringsslSourceCommit = '9ad24e37bd811266de61a78e96e79b115c74ce1a'
+            windowsCrt = 'Static /MT; actual native TLS loopback passed before app build'
+            prefixedPakeArchiveSha256 = (Get-FileHash $env:ARSONLINK_PAKE_ARCHIVE).Hash.ToLowerInvariant()
+            opensslVersion = '3.5.10'
+            opensslSourceSha256 = '809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03'
+            libsslSha256 = (Get-FileHash (Join-Path $prefix 'lib/libssl.lib')).Hash.ToLowerInvariant()
+            libcryptoSha256 = (Get-FileHash (Join-Path $prefix 'lib/libcrypto.lib')).Hash.ToLowerInvariant()
+            mode = 'LAN_DEVELOPER_OPT_IN_NOT_PUBLIC'
+            startup = 'CANONICAL_NATIVE_PRIMARY_AND_NORMAL_LAUNCH_PASSED_NO_PHYSICAL_LAN_OR_AUDIO_TEST'
+            browserRuntime = 'Use official Beta12 standard CEF only; no runtime bundled'
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'ARSONLINK_PROVENANCE.json') -Encoding utf8
+      - name: Upload isolated ArSonLink developer FIELD (no release)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ArSonLink-Developer-Windows-FIELD-${{ github.event.pull_request.head.sha }}
+          path: arsonlink-dev-field/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+

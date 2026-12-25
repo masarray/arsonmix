@@ -6,6 +6,7 @@
 #include "BrowserLandingPresentation.h"
 #include "BrowserLandingView.h"
 #include "../../engine/browser/BrowserEngineIngress.h"
+#include "../../engine/browser/BrowserMediaTransport.h"
 #if defined(_WIN32)
 #include "../../engine/browser/BrowserViewportMailboxWin.h"
 #include "../../engine/browser/BrowserBlockedRequestsWin.h"
@@ -73,6 +74,23 @@ public:
 #endif
     }
     std::function<void(const juce::String&)> onMediaFeedback;
+    // A remote view sees only a bounded host capability and exact broker receipt.
+    armix::browser::MediaTransportObservation mediaTransportState(){
+#if defined(_WIN32)
+        auto* m=ui_.get();const bool available=running()&&m&&lastConfirmedUrl_.isNotEmpty()&&
+            (Mail::load(m->ready)&Mail::mediaToggleProtocol)!=0;
+        return mediaReceipt_.observe(available,mediaPending_);
+#else
+        return mediaReceipt_.observe(false,false);
+#endif
+    }
+    std::optional<armix::browser::MediaTransportObservation> startRemoteMediaToggle(std::uint64_t context,std::uint64_t revision){
+        const auto before=mediaTransportState();
+        if(!before.ready||before.busy||before.context!=context||before.revision!=revision||!toggleMediaPlayback())return {};
+        const auto after=mediaTransportState();
+        if(after.command==before.command||!after.busy)return {};
+        return after;
+    }
     // A transport click never opens, unmutes, or remaps the mixer pipeline.
     bool toggleMediaPlayback(){
 #if defined(_WIN32)
@@ -88,7 +106,7 @@ public:
         std::memcpy(e.text,lastConfirmedUrl_.toRawUTF8(),lastConfirmedUrl_.getNumBytesAsUTF8());
         if(!mailbox->push(e)){status="Browser input busy; retry";return false;}
         mediaToken_=token;
-        mediaPending_=true;
+        mediaPending_=true;mediaReceipt_.submitted();
         showMediaFeedback("Requesting Play/Pause",now);
         return true;
 #else
@@ -159,7 +177,7 @@ public:
             status="Browser isolation could not start - retry";stop();return false;
         }
         CloseHandle(pi.hThread);process_=pi.hProcess;
-        ++generation_;recovery_.begin();startedAt_=GetTickCount64();startTimer(100);
+        ++generation_;mediaReceipt_.contextChanged();recovery_.begin();startedAt_=GetTickCount64();startTimer(100);
         if(!ingress_->attach(pcmName.toWideCharPointer(),process_)){
             status="Unable to attach browser audio";stop();return false;
         }
@@ -206,7 +224,7 @@ public:
     }
     void stop()noexcept{
 #if defined(_WIN32)
-        restart_=false;automaticRestart_=false;pendingUrl_.clear();pendingMediaPause_=false;mediaPending_=false;mediaFeedback_.clear();
+        restart_=false;automaticRestart_=false;pendingUrl_.clear();pendingMediaPause_=false;mediaPending_=false;mediaFeedback_.clear();mediaReceipt_.contextChanged();
         if(process_&&!stopping_){
             stopping_=true;stopAt_=GetTickCount64();
             if(auto* m=ui_.get())Mail::store(m->closing,1);
@@ -270,7 +288,7 @@ public:
             if(website){
                 if(!firstWebsiteAt_)firstWebsiteAt_=observedAt;
                 recovery_.observedFrame(observedAt);
-                if(url!=lastConfirmedUrl_&&url.getNumBytesAsUTF8()<Mail::textSize)lastConfirmedUrl_=url;
+                if(url!=lastConfirmedUrl_&&url.getNumBytesAsUTF8()<Mail::textSize){lastConfirmedUrl_=url;mediaReceipt_.contextChanged();}
                 if(status!="Browser ready")status="Browser ready";
             }
         }
@@ -302,7 +320,10 @@ public:
             Mail::Event e{};e.op=static_cast<Mail::Op>(action);e.a=a;e.b=b;e.c=c;e.d=d;e.modifiers=mods;
             if(value.getNumBytesAsUTF8()>=Mail::textSize){status="Address too long";return false;}
             if(value.isNotEmpty())std::memcpy(e.text,value.toRawUTF8(),value.getNumBytesAsUTF8());
-            if(m->push(e))return true;
+            if(m->push(e)){
+                if(action==Action::navigate||action==Action::back||action==Action::forward||action==Action::reload)mediaReceipt_.contextChanged();
+                return true;
+            }
             if(action!=Action::mouseMove)status="Browser input busy; retry";
             return false;
         }
@@ -725,6 +746,7 @@ private:
 #endif
     }
     std::uint64_t generation_{};
+    armix::browser::MediaTransportReceipt mediaReceipt_;
     armix::browser::BrowserEngineIngress* ingress_=nullptr;
     juce::File profile_,runtimeRoot_;
     juce::String adProbeUrl_,scriptPolicyUrl_,siteMasterUrl_;
@@ -761,18 +783,19 @@ private:
         const auto bits=ui_.get()?Mail::load(ui_.get()->ready):0;
         const auto token=(bits&Mail::mediaTokenMask)>>Mail::mediaTokenShift;
         const auto state=static_cast<Mail::MediaState>((bits&Mail::mediaStateMask)>>8);
-        const char* result=nullptr;
+        using Receipt=armix::browser::MediaTransportResult;
+        const char* result=nullptr;auto receipt=Receipt::outcomeUnknown;
         if(token==mediaToken_){
             switch(state){
-                case Mail::MediaState::playing:result="Browser playing";break;
-                case Mail::MediaState::paused:result="Browser paused";break;
-                case Mail::MediaState::unavailable:result="Use the page player";break;
-                case Mail::MediaState::blocked:result="Page blocked Play/Pause";break;
+                case Mail::MediaState::playing:result="Browser playing";receipt=Receipt::playing;break;
+                case Mail::MediaState::paused:result="Browser paused";receipt=Receipt::paused;break;
+                case Mail::MediaState::unavailable:result="Use the page player";receipt=Receipt::unavailable;break;
+                case Mail::MediaState::blocked:result="Page blocked Play/Pause";receipt=Receipt::blocked;break;
                 default:break;
             }
         }
         if(!result&&(!running()||now-mediaFeedbackAt_>=6500u))result="No playback response";
-        if(result){mediaPending_=false;showMediaFeedback(result,now);}
+        if(result){mediaPending_=false;mediaReceipt_.complete(receipt);showMediaFeedback(result,now);}
     }
     void flushMediaPause(){
         if(!pendingMediaPause_||!running())return;
@@ -1846,6 +1869,10 @@ public:
     void setMediaFeedback(std::function<void(const juce::String&)> fn){panel_.session.onMediaFeedback=std::move(fn);}
     juce::String toggleMediaPlayback(){
         return panel_.toggleMediaPlayback()?juce::String{}:panel_.session.status;
+    }
+    armix::browser::MediaTransportObservation mediaTransportState(){return panel_.session.mediaTransportState();}
+    std::optional<armix::browser::MediaTransportObservation> startRemoteMediaToggle(std::uint64_t context,std::uint64_t revision){
+        return panel_.session.startRemoteMediaToggle(context,revision);
     }
     void configure(armix::browser::BrowserEngineIngress& ingress,juce::File profile){panel_.configure(ingress,std::move(profile));}
     void setVerifiedRuntimeRoot(juce::File root){panel_.session.setVerifiedRuntimeRoot(std::move(root));}

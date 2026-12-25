@@ -1,0 +1,188 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: ArSonLink standalone TLS prototype
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - 'src/remote/**'
+      - 'src/native_mixer/*RemoteHelp*'
+      - 'src/native_mixer/NativeRemoteFullMixerWindow.h'
+      - 'tests/remote_help_face_policy_test.cpp'
+      - 'tests/remote_native_adapter_test.cpp'
+      - 'tests/remote_native_detail_test.cpp'
+      - 'tests/remote_native_param_test.cpp'
+      - 'tests/remote_native_roster_test.cpp'
+      - 'tests/remote_native_device_gateway_test.cpp'
+      - 'tests/remote_native_admin_roundtrip_test.cpp'
+      - 'tests/remote_native_browser_roundtrip_test.cpp'
+      - 'tests/remote_browser_transport_test.cpp'
+      - 'engine/browser/BrowserMediaTransport.h'
+      - 'tests/remote_native_player_roundtrip_test.cpp'
+      - 'tests/remote_native_scene_gateway_test.cpp'
+      - 'tests/remote_native_scene_roundtrip_test.cpp'
+      - 'tests/remote_player_transport_test.cpp'
+      - 'tests/remote_record_test.cpp'
+      - 'tests/remote_existing_record_owner_test.cpp'
+      - 'tests/remote_native_record_roundtrip_test.cpp'
+      - 'engine/audio_editor/EditorService.h'
+      - 'engine/audio_editor/RecorderService.h'
+      - 'tests/remote_dlms_control_test.cpp'
+      - 'tests/remote_native_dlms_roundtrip_test.cpp'
+      - 'engine/remote/RemoteDlmsControl.h'
+      - 'engine/remote/RemotePlayerTransport.h'
+      - 'tests/remote_linked_ownership_test.cpp'
+      - 'tests/remote_fx_parameter_readback_test.cpp'
+      - 'tests/remote_native_ui_probe.cpp'
+      - 'tools/arsonlink_native_probe/**'
+      - 'tools/arsonlink_relay/**'
+      - 'tests/remote_deck_readback_test.cpp'
+      - 'engine/remote/**'
+      - 'tests/remote_lan_loopback_test.cpp'
+      - '.github/workflows/arsonlink-lan-prototype.yml'
+permissions:
+  contents: read
+concurrency:
+  group: arsonlink-lan-prototype-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  loopback:
+    if: ${{ github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/arsonlink-r0-policy' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact source and runner OpenSSL version
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eux
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          c++ --version
+          openssl version -a
+          pkg-config --atleast-version=3.0 openssl
+      - name: Build reviewed prefixed BoringSSL SPAKE2 primitive
+        run: |
+          set -eux
+          git clone --filter=blob:none --no-checkout https://github.com/google/boringssl.git "$RUNNER_TEMP/arsonlink-bssl-src"
+          git -C "$RUNNER_TEMP/arsonlink-bssl-src" checkout --detach 9ad24e37bd811266de61a78e96e79b115c74ce1a
+          test "$(git -C "$RUNNER_TEMP/arsonlink-bssl-src" rev-parse HEAD)" = 9ad24e37bd811266de61a78e96e79b115c74ce1a
+          cmake -S "$RUNNER_TEMP/arsonlink-bssl-src" -B "$RUNNER_TEMP/arsonlink-bssl-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF -DOPENSSL_NO_ASM=ON -DBORINGSSL_PREFIX=ARSON_PAKE -DCMAKE_C_FLAGS='-ffunction-sections -fdata-sections' -DCMAKE_CXX_FLAGS='-ffunction-sections -fdata-sections'
+          cmake --build "$RUNNER_TEMP/arsonlink-bssl-build" --target crypto --parallel 2
+          nm --defined-only "$RUNNER_TEMP/arsonlink-bssl-build/libcrypto.a" | grep 'ARSON_PAKE_SPAKE2_CTX_new' >/dev/null
+      - name: Compile only standalone prototype (no JUCE, CEF, Windows or release)
+        run: |
+          set -eux
+          c++ -std=c++20 -O2 -DBORINGSSL_PREFIX=ARSON_PAKE -I"$RUNNER_TEMP/arsonlink-bssl-src/include" -c src/remote/RemoteSupportPake.cpp -o "$RUNNER_TEMP/arsonlink-pake.o"
+          c++ -std=c++20 -O2 -Wall -Wextra -Werror -pedantic -pthread -DARMIX_ARSONLINK_PAKE=1 \
+            tests/remote_lan_loopback_test.cpp src/remote/LanTransport.cpp "$RUNNER_TEMP/arsonlink-pake.o" "$RUNNER_TEMP/arsonlink-bssl-build/libcrypto.a" \
+            $(pkg-config --cflags --libs openssl) -Wl,--gc-sections -o "$RUNNER_TEMP/arsonlink-loopback"
+          c++ -std=c++20 -Wall -Wextra -Werror -pedantic tests/remote_player_transport_test.cpp -o "$RUNNER_TEMP/remote_player_transport_test"
+          "$RUNNER_TEMP/remote_player_transport_test"
+          c++ -std=c++20 -Wall -Wextra -Werror -pedantic tests/remote_record_test.cpp -o "$RUNNER_TEMP/remote_record_test"
+          "$RUNNER_TEMP/remote_record_test"
+          c++ -std=c++20 -pthread tests/remote_existing_record_owner_test.cpp -o "$RUNNER_TEMP/remote_existing_record_owner_test"
+          "$RUNNER_TEMP/remote_existing_record_owner_test"
+          c++ -std=c++20 -Wall -Wextra -Werror -pedantic tests/remote_dlms_control_test.cpp -o "$RUNNER_TEMP/remote_dlms_control_test"
+          "$RUNNER_TEMP/remote_dlms_control_test"
+          c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only tests/remote_intent_policy_test.cpp
+          c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only tests/remote_help_presentation_test.cpp
+          c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only tests/remote_help_face_policy_test.cpp
+          c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only tests/remote_deck_readback_test.cpp
+          c++ -std=c++20 -Wall -Wextra -Werror -pedantic -fsyntax-only tests/remote_fx_parameter_readback_test.cpp
+      - name: Verify independent QR decode of exact phone-only invitation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zbar-tools
+          c++ -std=c++20 -O2 -DARMIX_ARSONLINK_PAKE=1 tests/remote_invite_qr_test.cpp src/remote/LanTransport.cpp third_party/nayuki-qrcodegen/qrcodegen.cpp "$RUNNER_TEMP/arsonlink-pake.o" "$RUNNER_TEMP/arsonlink-bssl-build/libcrypto.a" -lssl -lcrypto -pthread -o "$RUNNER_TEMP/remote_invite_qr_test"
+          "$RUNNER_TEMP/remote_invite_qr_test" "$RUNNER_TEMP/remote-invite-fixture.pgm"
+          python3 tests/verify_remote_invite_qr.py "$RUNNER_TEMP/remote-invite-fixture.pgm"
+      - name: Run private loopback TLS/permission roundtrip
+        run: timeout 35s "$RUNNER_TEMP/arsonlink-loopback"
+
+      - name: Verify opaque nested TLS relay on loopback
+        run: timeout 35s python3 tools/arsonlink_relay/test_relay.py
+      - name: Checkout exact canonical JUCE dependency
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: juce-test
+          persist-credentials: false
+      - name: Compile JUCE-core canonical control adapter
+        run: |
+          set -eux
+          flags=(-std=c++20 -O0 -pthread -DARMIX_ARSONLINK_PAKE=1 -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -DJUCE_USE_CURL=0 -Ijuce-test/modules)
+          c++ "${flags[@]}" -c juce-test/modules/juce_core/juce_core.cpp -o "$RUNNER_TEMP/arsonlink-juce-core.o"
+          c++ "${flags[@]}" -c juce-test/modules/juce_core/juce_core_CompilationTime.cpp -o "$RUNNER_TEMP/arsonlink-juce-time.o"
+          c++ "${flags[@]}" -c src/remote/LanTransport.cpp $(pkg-config --cflags openssl) -o "$RUNNER_TEMP/arsonlink-transport.o"
+          for test in remote_native_adapter_test remote_native_detail_test remote_native_param_test remote_native_roster_test remote_native_device_gateway_test remote_native_admin_roundtrip_test remote_native_browser_roundtrip_test remote_browser_transport_test remote_native_player_roundtrip_test remote_native_record_roundtrip_test remote_native_scene_gateway_test remote_native_scene_roundtrip_test remote_native_dlms_roundtrip_test remote_linked_ownership_test remote_native_canonical_view_test remote_native_surface_bridge_test; do
+            c++ "${flags[@]}" "tests/$test.cpp" "$RUNNER_TEMP/arsonlink-juce-core.o" "$RUNNER_TEMP/arsonlink-juce-time.o" "$RUNNER_TEMP/arsonlink-transport.o" "$RUNNER_TEMP/arsonlink-pake.o" "$RUNNER_TEMP/arsonlink-bssl-build/libcrypto.a" $(pkg-config --cflags --libs openssl) -ldl -lrt -o "$RUNNER_TEMP/$test"
+            timeout 90s "$RUNNER_TEMP/$test"
+          done
+
+  native-ui:
+    needs: loopback
+    if: ${{ github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/arsonlink-r0-policy' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: juce-test
+          persist-credentials: false
+      - name: Install graphics-only native qualification dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev libglu1-mesa-dev xvfb openbox x11-utils ninja-build zbar-tools
+      - name: Build reviewed prefixed BoringSSL SPAKE2 primitive
+        run: |
+          set -eux
+          git clone --filter=blob:none --no-checkout https://github.com/google/boringssl.git "$RUNNER_TEMP/arsonlink-bssl-src"
+          git -C "$RUNNER_TEMP/arsonlink-bssl-src" checkout --detach 9ad24e37bd811266de61a78e96e79b115c74ce1a
+          test "$(git -C "$RUNNER_TEMP/arsonlink-bssl-src" rev-parse HEAD)" = 9ad24e37bd811266de61a78e96e79b115c74ce1a
+          cmake -S "$RUNNER_TEMP/arsonlink-bssl-src" -B "$RUNNER_TEMP/arsonlink-bssl-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF -DOPENSSL_NO_ASM=ON -DBORINGSSL_PREFIX=ARSON_PAKE -DCMAKE_C_FLAGS='-ffunction-sections -fdata-sections' -DCMAKE_CXX_FLAGS='-ffunction-sections -fdata-sections'
+          cmake --build "$RUNNER_TEMP/arsonlink-bssl-build" --target crypto --parallel 2
+          nm --defined-only "$RUNNER_TEMP/arsonlink-bssl-build/libcrypto.a" | grep 'ARSON_PAKE_SPAKE2_CTX_new' >/dev/null
+      - name: Configure isolated ArSonLink GUI (no product app/CEF/installer)
+        run: cmake -G Ninja -S tools/arsonlink_native_probe -B build-arsonlink-ui -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O1 -DNDEBUG -g0" -DJUCE_ROOT="$PWD/juce-test" -DARMIX_ARSONLINK_PAKE_ROOT="$RUNNER_TEMP/arsonlink-bssl-src" -DARMIX_ARSONLINK_PAKE_ARCHIVE="$RUNNER_TEMP/arsonlink-bssl-build/libcrypto.a"
+      - name: Build only remote native view/coordinator
+        run: cmake --build build-arsonlink-ui --target ArSonLinkNativeProbe --parallel 2
+      - name: Run actual GUI pointer and raster probe
+        run: |
+          xvfb-run -a bash -ec '
+            openbox --sm-disable >build-arsonlink-ui/window-manager.log 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            for i in {1..50}; do
+              if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"; then
+                ctest --test-dir build-arsonlink-ui --output-on-failure --verbose
+                exit 0
+              fi
+              sleep 0.1
+            done
+            exit 1
+          '
+      - name: Decode actual phone QR raster and keep only synthetic preview
+        run: |
+          set -eu
+          one=$(zbarimg --quiet --raw build-arsonlink-ui/private-phone-test-1078x890.png 2>/dev/null)
+          two=$(zbarimg --quiet --raw build-arsonlink-ui/private-phone-test-760x620.png 2>/dev/null)
+          test "$one" = "$two"
+          printf '%s' "$one" | grep -Eq '^arsonremote://(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)[0-9.]+:[0-9]+/v1#[a-f0-9]{64}:[a-f0-9]{32}$'
+          rm -f build-arsonlink-ui/private-phone-test-*.png
+          echo ARSONLINK_ACTUAL_PHONE_QR_BOTH_SIZES_PASS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ success() }}
+        with:
+          name: arsonlink-native-ui-raster
+          path: build-arsonlink-ui/arsonlink-*.png
+          if-no-files-found: error

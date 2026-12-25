@@ -13,6 +13,11 @@ struct EditorCommand{
     double value{1};bool ripple{true},loop{};
     unsigned columns{};fs::path path;std::uint64_t previewTicket{};
 };
+struct ExistingRecordState{
+    std::uint64_t viewSequence{},intentSerial{};
+    bool configured{},requested{};
+    RecorderControlState recorder;
+};
 struct EditorView{
     std::uint64_t sequence{},ack{};bool ok{},dirty{};
     unsigned rate{};Snapshot timeline;bool canUndo{},canRedo{},canPaste{};
@@ -46,20 +51,58 @@ public:
         }else{
             if(commands_.size()>=128)return false;
             if(cmd.op==EditorOp::play)cmd.previewTicket=++previewTicket_;
+            if(cmd.op==EditorOp::create||cmd.op==EditorOp::open)++projectSwitches_;
             commands_.push_back(std::move(cmd));viewTicket_.fetch_add(1);
         }
         wake_.notify_one();return true;
     }
     void record(){
         std::lock_guard lock(mutex_);
-        if(quit_.load()||desiredCapture_)return;
-        desiredCapture_=true;captureChanged_=true;viewTicket_.fetch_add(1);wake_.notify_one();
+        if(quit_.load())return;
+        if(desiredCapture_){
+            ++captureIntentSerial_;
+            if(existingRecord_){existingRecord_.reset();captureChanged_=true;wake_.notify_one();}
+            return;
+        }
+        ++captureIntentSerial_;existingRecord_.reset();desiredCapture_=true;captureChanged_=true;viewTicket_.fetch_add(1);wake_.notify_one();
     }
     void pause(){
-        std::lock_guard lock(mutex_);desiredCapture_=false;captureChanged_=false;recorder_.pause();wake_.notify_one();
+        std::lock_guard lock(mutex_);++captureIntentSerial_;existingRecord_.reset();desiredCapture_=false;captureChanged_=false;recorder_.pause();wake_.notify_one();
     }
     void stopCapture(){
-        std::lock_guard lock(mutex_);desiredCapture_=false;captureChanged_=false;recorder_.stop();wake_.notify_one();
+        std::lock_guard lock(mutex_);++captureIntentSerial_;existingRecord_.reset();desiredCapture_=false;captureChanged_=false;recorder_.stop();wake_.notify_one();
+    }
+    // Explicit remote start on an already accepted project; no chooser or auto-create.
+    ExistingRecordState existingRecordState()const{
+        std::lock_guard lock(mutex_);
+        return {published_?published_->sequence:0,captureIntentSerial_,
+                published_&&!published_->folder.empty()&&!projectSwitches_,desiredCapture_,recorder_.controlState()};
+    }
+    std::uint64_t recordExisting(std::uint64_t expectedViewSequence,std::uint64_t expectedIntent){
+        std::lock_guard lock(mutex_);
+        const auto state=recorder_.controlState();
+        if(quit_.load()||desiredCapture_||!published_||published_->folder.empty()||projectSwitches_||
+           published_->sequence!=expectedViewSequence||captureIntentSerial_!=expectedIntent||
+           state.desired!=CaptureIntent::stopped||
+           (state.phase!=CapturePhase::ready&&state.phase!=CapturePhase::error))return 0;
+        ++captureIntentSerial_;existingRecord_=ExistingRecord{published_->folder,captureIntentSerial_};
+        desiredCapture_=true;captureChanged_=true;viewTicket_.fetch_add(1);wake_.notify_one();
+        return captureIntentSerial_;
+    }
+    std::uint64_t stopExisting(std::uint64_t expectedIntent,std::uint64_t expectedSession){
+        std::lock_guard lock(mutex_);
+        const auto state=recorder_.controlState();
+        if(quit_.load()||captureIntentSerial_!=expectedIntent||!expectedSession||
+           state.session!=expectedSession||state.desired==CaptureIntent::stopped)return 0;
+        ++captureIntentSerial_;existingRecord_.reset();desiredCapture_=false;captureChanged_=false;
+        recorder_.stop();wake_.notify_one();return captureIntentSerial_;
+    }
+    // Revoke only the exact remote start still owning capture. Local intent wins.
+    bool cancelExisting(std::uint64_t expectedIntent){
+        std::lock_guard lock(mutex_);
+        if(!expectedIntent||captureIntentSerial_!=expectedIntent)return false;
+        ++captureIntentSerial_;existingRecord_.reset();desiredCapture_=false;captureChanged_=false;
+        recorder_.stop();wake_.notify_one();return true;
     }
     void stopPreview(){std::lock_guard lock(mutex_);++previewTicket_;preview_.stop();}
     bool captureRequested()const{std::lock_guard lock(mutex_);return desiredCapture_;}
@@ -68,6 +111,7 @@ public:
         std::lock_guard lock(mutex_);return published_;
     }
 private:
+    struct ExistingRecord{fs::path folder;std::uint64_t intent;};
     bool ensureProject(){
         if(!store_.root().empty())return true;
         std::error_code ec;fs::create_directories(defaultRoot_,ec);if(ec)return false;
@@ -257,26 +301,37 @@ private:
         publish(0,true,"Ready");
         restoreRecent();
         while(!quit_.load()){
-            bool capture=false;std::optional<EditorCommand> cmd,viewport;std::uint64_t ticket=0;
+            bool capture=false;std::optional<ExistingRecord> existing;std::uint64_t intent=0;std::optional<EditorCommand> cmd,viewport;std::uint64_t ticket=0;
             {
                 std::unique_lock lock(mutex_);
                 const auto pending=[&]{return quit_.load()||captureChanged_||!commands_.empty()||viewport_.has_value();};
                 if(capturePoll_)wake_.wait_for(lock,std::chrono::milliseconds(100),pending);
                 else wake_.wait(lock,pending);
                 if(quit_.load())break;
-                capture=captureChanged_;captureChanged_=false;
+                capture=captureChanged_;captureChanged_=false;existing=existingRecord_;intent=captureIntentSerial_;
                 if(!commands_.empty()){cmd=std::move(commands_.front());commands_.pop_front();}
                 else if(viewport_){viewport=std::move(viewport_);viewport_.reset();ticket=viewTicket_.load();}
             }
             admitTakes();
             if(capture){
-                const bool ok=ensureProject();
+                const bool ok=existing?store_.root()==existing->folder:ensureProject();
+                bool failed=false;
                 {std::lock_guard lock(mutex_);
-                    if(ok&&desiredCapture_){recorder_.record(store_.root()/"takes");capturePoll_=true;}
-                    if(!ok)desiredCapture_=false;}
-                if(!ok)publish(0,false,"Cannot create recording project");
+                    // A later local REC/Pause/Stop or project switch supersedes queued remote intent.
+                    if(intent==captureIntentSerial_&&desiredCapture_){
+                        if(ok&&(!existing||(!projectSwitches_&&existing->intent==intent))&&
+                           recorder_.record(store_.root()/"takes"))capturePoll_=true;
+                        else{desiredCapture_=false;failed=true;}
+                        existingRecord_.reset();
+                    }}
+                if(failed)publish(0,false,existing?"Recording project changed":"Cannot create recording project");
             }
-            if(cmd)execute(*cmd);
+            if(cmd){
+                execute(*cmd);
+                if(cmd->op==EditorOp::create||cmd->op==EditorOp::open){
+                    std::lock_guard lock(mutex_);--projectSwitches_;
+                }
+            }
             else if(viewport)renderViewport(*viewport,ticket);
             if(capturePoll_){
                 const auto captureState=recorder_.snapshot();
@@ -297,6 +352,8 @@ private:
     std::shared_ptr<const EditorView> published_;std::shared_ptr<const EditorView::Wave> wave_,overview_;
     std::atomic<bool> quit_{false};std::atomic<std::uint64_t> viewTicket_{0},jobTicket_{0};
     bool desiredCapture_{},captureChanged_{},dirty_{},capturePoll_{};
-    std::uint64_t sequence_{},previewTicket_{};std::thread worker_;
+    std::optional<ExistingRecord> existingRecord_;
+    std::uint64_t sequence_{},previewTicket_{},captureIntentSerial_{};
+    unsigned projectSwitches_{};std::thread worker_;
 };
 } // namespace armix::editor

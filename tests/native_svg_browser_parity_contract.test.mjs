@@ -27,7 +27,7 @@ test('native CEF dock uses JUCE ownership and never enters the WebView peer path
   assert.doesNotMatch(plan,/SetWindowPos|evaluateJavascript/);
   assert.match(host,/if\(editor\)\{[\s\S]*?workspace_\.suspendDockPresentation\(\)/);
   assert.match(plan,/nativePaneBelowRibbon\(g\.mixer,ribbon\)/);
-  assert.match(plan,/if\(!editor&&!tuning\)workspace_\.place\(area,g\)/);
+  assert.match(plan,/if\(!editor&&!tuning&&!remote\)workspace_\.place\(area,g\)/);
   assert.match(plan,/mixer_\.addChildComponent\(bodyView\)/);
   assert.match(native,/setResponsiveBounds\(logicalMixerArea/);
   assert.match(native,/audioPanel\.toFront\(false\)/);
@@ -210,7 +210,7 @@ test('Player uses the existing native transport and compact tabs retain menu acc
   assert.match(native,/for\(auto\* key:playerTransportButtons\(\)\)key->setVisible\(show&&i==Workflow::player\)/);
   assert.match(native,/for\(auto\* button:ribbonButtons\(\)\)if\(currentWorkflow!=Workflow::fx&&currentWorkflow!=Workflow::scenes&&button->isVisible\(\)\)\{[\s\S]*?button->setBounds\(tools.removeFromLeft\(width\)\)/);
   assert.match(main,/if\(action=="nativeAuxPlayer"\)\{openNativePlayer\(\);return;\}/);
-  assert.match(native,/compactWorkflows=!showWideWorkflows\(available\)/);
+  assert.match(native,/compactWorkflows=!showWideWorkflows\(std::max\(0,available-\(remotePresent\?80:0\)\)\)/);
   assert.match(native,/!compactWorkflows\|\|workflow==Workflow::mixer\|\|workflow==Workflow::audioIo\|\|\s*workflow==Workflow::browser\|\|workflow==lastCompact/);
   for(const [id,label] of [[19,'Effects'],[20,'Routing'],[21,'Scenes']])
     assert.ok(native.includes('menu.addItem('+id+',"'+label+'"'));
@@ -313,10 +313,23 @@ test('DLMS tuning spans the full workspace without pausing or changing browser p
   const work=read('src/browser/NativeBrowserWorkspace.h');
   assert.match(dlms,/focus_=!focus_;rebuild\(\);repaint\(\);if\(onTuningFocusChanged\)onTuningFocusChanged\(\)/);
   assert.match(main,/dlmsWorkspaceActive_&&dlmsWindow_&&dlmsWindow_->tuningFocused\(\)/);
-  const tuning=host.split('workspace_.setTuningOcclusion(tuning);')[1].split('if(editor)')[0];
+  const tuning=host.split('workspace_.setTuningOcclusion(tuning||remote);')[1].split('if(editor)')[0];
   assert.match(tuning,/g\.mixer=\{0,0,area\.getWidth\(\),area\.getHeight\(\)\};\s*workspace_\.suspendDockPresentation\(\)/);
   assert.doesNotMatch(tuning,/pause|mute|cancelAudio|workspace_\.close|workspace_\.hide/i);
   assert.match(work,/floating_&&\(foregroundOccluded_\|\|tuningOccluded_\)/);
+});
+test('Remote is a dedicated opt-in workspace and suspends only CEF presentation',()=>{
+  assert.match(host,/void setRemoteWorkspaceActive\(bool active\)\{\s*if\(remoteWorkspaceActive_==active\)return;\s*remoteWorkspaceActive_=active;resized\(\);/);
+  assert.match(host,/workspace_\.setTuningOcclusion\(tuning\|\|remote\)/);
+  assert.match(host,/if\(tuning\|\|remote\)\{[\s\S]*?workspace_\.suspendDockPresentation\(\)/);
+  assert.match(native,/workflow==Workflow::remote\?remotePresent/);
+  assert.match(native,/if\(remoteHelpToolbar\)\{\s*remoteHelpToolbar->setBounds\(ribbon\.getLocalBounds\(\)\.withTrimmedLeft\(10\)\.withTrimmedRight\(10\)\);\s*remoteHelpToolbar->setVisible\(showRemote\)/);
+  const remotePanel=read('src/native_mixer/NativeRemoteHelpPanel.h');
+  assert.match(remotePanel,/for\(auto\* b:\{&helpMode,&phoneMode,&stop\}\)\{[\s\S]*?armixGlassPill",true\)[\s\S]*?armixDesktopV6",true\)/);
+  assert.match(remotePanel,/getLocalBounds\(\)\.withY\(mixerRibbonControlY\)\.withHeight\(mixerRibbonControlHeight\)/);
+  assert.match(remotePanel,/panelCenteredSearch\(\*e\)/);
+  assert.doesNotMatch(remotePanel,/armixRibbonSegment/); // independent mode commands retain both glass faces
+  assert.doesNotMatch(native,/removeFromRight\(180\)[^\n]*remoteHelpToolbar|remoteHelpToolbar->setBounds\(centredChrome/);
 });
 
 test('SoundPad opens one editor with direct actions and the approved palettes',()=>{

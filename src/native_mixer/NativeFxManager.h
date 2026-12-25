@@ -77,6 +77,17 @@ public:
     std::function<juce::var()> read;
     std::function<void(juce::var)> dispatch;
     std::function<void()> onShortcut;
+    void setRemoteCatalogueMode(bool active){
+        if(remoteCatalogue==active)return;
+        remoteCatalogue=active;
+        for(auto* b:{&importFx,&addFolder,&listed,&favorite})b->setVisible(!active);
+        folderList.setVisible(!active);emptyFolders.setVisible(!active&&folders.empty());
+        view.clear(juce::dontSendNotification);
+        view.addItem("Available",1);view.addItem("Favorites",2);view.addItem("Built-in",3);view.addItem("VST3",4);
+        if(!active)view.addItem("Removed",5);
+        view.setSelectedId(1,juce::dontSendNotification);
+        resized();syncButtons();list.updateContent();repaint();
+    }
     void setLoadHandler(std::function<void(juce::String)> load){
         requestLoad=std::move(load);resized();syncButtons();
     }
@@ -93,7 +104,8 @@ public:
         if(listening){juce::Desktop::getInstance().removeFocusChangeListener(this);listening=false;}
     }
     void visibilityChanged()override{
-        if(isShowing()&&!listening){juce::Desktop::getInstance().addFocusChangeListener(this);listening=true;}
+        if(isShowing()&&!listening){juce::Desktop::getInstance().addFocusChangeListener(this);listening=true;
+            if(remoteCatalogue&&!isTimerRunning())startTimer(750);}
         else if(!isShowing())reset();
     }
     void focusSearch(){
@@ -110,6 +122,7 @@ public:
             syncButtons();syncStatus();return;
         }
         const bool availabilityChanged=!ready||busy!=bool(snapshot.getProperty("scanning",false));
+        if(remoteCatalogue)canRemoteScan=snapshot.getProperty("remoteCanScan",{})==juce::var(true);
         ready=true;busy=bool(snapshot.getProperty("scanning",false));
         auto nextRows=readFxChoices(snapshot,false);
         auto nextFolders=readFolders(snapshot.getProperty("scanPaths",{}));
@@ -119,13 +132,13 @@ public:
         }
         if(snapshot.getProperty("scanPaths",{}).isArray()&&nextFolders!=folders){
             folders=std::move(nextFolders);
-            emptyFolders.setVisible(folders.empty());
+            emptyFolders.setVisible(!remoteCatalogue&&folders.empty());
             resized();folderList.updateContent();folderList.repaint();
         }
         if(availabilityChanged)list.updateContent();
         message=snapshot.getProperty("message",{}).toString();
         syncStatus();
-        if(busy&&isShowing()){if(!isTimerRunning())startTimer(1250);}else stopTimer();
+        if((busy||remoteCatalogue)&&isShowing()){if(!isTimerRunning())startTimer(remoteCatalogue?750:1250);}else stopTimer();
         syncButtons();
     }
     void resized() override{
@@ -136,7 +149,8 @@ public:
         inventory=area;area=area.reduced(9,0).withTrimmedTop(8);
         auto side=library.reduced(14,0).withTrimmedTop(34);
         auto row=side.removeFromTop(UtilityMetrics::field);
-        importFx.setBounds(row.removeFromLeft((row.getWidth()-8)/2));row.removeFromLeft(8);scan.setBounds(row);
+        if(remoteCatalogue)scan.setBounds(row);
+        else{importFx.setBounds(row.removeFromLeft((row.getWidth()-8)/2));row.removeFromLeft(8);scan.setBounds(row);}
         side.removeFromTop(10);
         auto scanHeader=side.removeFromTop(28);
         side.removeFromTop(7);
@@ -158,8 +172,7 @@ public:
         const auto footerKey=[&](juce::TextButton& key,int width){key.setBounds(foot.removeFromRight(width));foot.removeFromRight(8);};
         if(loadFx.isVisible())footerKey(loadFx,tight?77:89);
         footerKey(reload,tight?74:89);
-        footerKey(favorite,tight?84:110);
-        footerKey(listed,tight?123:144);
+        if(!remoteCatalogue){footerKey(favorite,tight?84:110);footerKey(listed,tight?123:144);}
         status.setBounds(foot.reduced(1,2));list.setBounds(area.withTrimmedBottom(1));
         layoutSortKeys();
     }
@@ -172,8 +185,8 @@ public:
         g.setColour(juce::Colour(0x545f6b70));g.drawVerticalLine(inventory.getX(),0.f,float(getHeight()));
         NativePanelLook::paintUtilityPlate(g,heading);
         g.setFont(armix::ui::EmbeddedInterLookAndFeel::cssSize(11.f,true));g.setColour(juce::Colour(0xffb4cdd4));
-        g.drawText("LIBRARY ACTIONS",library.reduced(14,0).withTrimmedTop(7).withHeight(20),juce::Justification::centredLeft);
-        g.drawText("VST3 SCAN FOLDERS",folderHeading,juce::Justification::centredLeft);
+        g.drawText(remoteCatalogue?"HOST PLUG-INS":"LIBRARY ACTIONS",library.reduced(14,0).withTrimmedTop(7).withHeight(20),juce::Justification::centredLeft);
+        g.drawText(remoteCatalogue?"Registered host folders": "VST3 SCAN FOLDERS",folderHeading,juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xff8babb8));
         const int rowWidth=list.getVisibleRowWidth();
         columns(rowWidth>0?heading.withWidth(juce::jmin(heading.getWidth(),rowWidth)):heading,[&](int i,juce::Rectangle<int> r){
@@ -344,6 +357,7 @@ private:
     juce::ListBox folderList;
     juce::Label emptyFolders{"empty scan folders","No scan folders"};
     juce::Rectangle<int> library,inventory,heading,folderHeading;
+    bool remoteCatalogue=false,canRemoteScan=false;
     std::vector<FxCatalogChoice> rows;std::vector<Folder> folders;std::vector<std::size_t> visible;
     juce::String message;bool ready=false,busy=false,listening=false,inside=false,folderActionsEnabled=false;
     std::function<void(juce::String)> requestLoad;
@@ -520,7 +534,7 @@ private:
         if(!flags)flags=new CatalogFlags;
         // The row controls use the same catalog operations as the footer.
         // Resolve a stable key again after the click, never trust a recycled row index.
-        const bool writable=ready&&bool(dispatch)&&(!busy||fx->builtin);
+        const bool writable=!remoteCatalogue&&ready&&bool(dispatch)&&(!busy||fx->builtin);
         flags->star.setEnabled(writable&&!fx->hidden);
         flags->block.setEnabled(writable&&!fx->managed);
         flags->star.setToggleState(fx->favorite,juce::dontSendNotification);
@@ -553,7 +567,7 @@ private:
     }
     void applyRowAction(juce::String id,bool listing){
         const auto row=std::find_if(rows.begin(),rows.end(),[&](const auto& fx){return fx.id==id;});
-        if(row==rows.end()||(busy&&!row->builtin))return;
+        if(remoteCatalogue||row==rows.end()||(busy&&!row->builtin))return;
         if(listing&&!row->managed)run("setPluginListed","id",id,"listed",row->hidden,row->builtin);
         if(!listing&&!row->hidden)run("setPluginFavorite","id",id,"value",!row->favorite,row->builtin);
     }
@@ -567,14 +581,15 @@ private:
     }
     void syncStatus(){
         const auto next=!ready?juce::String("Catalogue unavailable"):busy?"Scanning VST3...  "+message:
-            insertDetail.isNotEmpty()?insertDetail:message.isNotEmpty()?message:juce::String(visible.size())+" shown / "+juce::String(rows.size())+" listed";
+            (remoteCatalogue&&message.isNotEmpty())?message:insertDetail.isNotEmpty()?insertDetail:message.isNotEmpty()?message:juce::String(visible.size())+" shown / "+juce::String(rows.size())+" listed";
         if(status.getText()!=next)status.setText(next,juce::dontSendNotification);
     }
     void syncButtons(){
         const auto* row=selected();const bool writable=ready&&bool(dispatch)&&!busy;
-        for(auto* b:{&importFx,&scan,&addFolder})b->setEnabled(writable);
+        for(auto* b:{&importFx,&addFolder})b->setEnabled(writable&&!remoteCatalogue);
+        scan.setEnabled(writable&&(!remoteCatalogue||canRemoteScan));
         if(folderActionsEnabled!=writable){folderActionsEnabled=writable;folderList.updateContent();}
-        const bool writableRow=ready&&bool(dispatch)&&row&&(!busy||row->builtin);
+        const bool writableRow=!remoteCatalogue&&ready&&bool(dispatch)&&row&&(!busy||row->builtin);
         listed.setEnabled(writableRow&&!row->managed);
         listed.setButtonText(row&&row->hidden?"Restore to list":"Remove from list");
         favorite.setEnabled(writableRow&&!row->hidden);
@@ -588,7 +603,8 @@ private:
     void timerCallback()override{if(isShowing())refresh();else stopTimer();}
     void run(const char* action,const char* key=nullptr,const juce::var& value={},
              const char* key2=nullptr,const juce::var& value2={},bool allowWhileScanning=false){
-        if(!ready||(busy&&!allowWhileScanning)||!dispatch)return;
+        if(!ready||(busy&&!allowWhileScanning)||!dispatch||
+           (remoteCatalogue&&(juce::String(action)!="scanVst3"||!canRemoteScan)))return;
         auto payload=std::make_unique<juce::DynamicObject>();payload->setProperty("action",action);
         if(key)payload->setProperty(key,value);
         if(key2)payload->setProperty(key2,value2);

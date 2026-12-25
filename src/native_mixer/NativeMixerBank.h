@@ -6,6 +6,9 @@
 #include "NativeRoutingNavigator.h"
 #include "../../engine/core/WetReturnCatalog.h"
 #include "CanonicalMixerProjection.h"
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+#include "../remote/NativeRemoteLinkedOwnership.h"
+#endif
 #include "NativePhysicalPatch.h"
 #include "NativeLogicalIoIntent.h"
 #include "NativeFxCatalogPicker.h"
@@ -411,6 +414,15 @@ public:
         sofSend.setLookAndFeel(nullptr);sofTap.setLookAndFeel(nullptr);
         removeMouseListener(&visualMouse);rackScroll.removeListener(this);rackScroll.setLookAndFeel(nullptr);
     }
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+    std::uint64_t remoteBoundChannel()const noexcept{return channel.id;}
+    bool localGestureOwns(std::uint64_t id,const juce::String& operation,std::uint64_t edge)const noexcept{
+        if(channel.id!=id)return false;
+        if(operation=="SET_FADER"||operation=="SET_WIRE_GAIN")return fader.localGestureOwns(id,edge);
+        if(operation=="SET_INPUT_GAIN")return !edge&&drag==Drag::gain;
+        return operation=="SET_PAN"&&!edge&&drag==Drag::pan;
+    }
+#endif
     void bind(const MixerProjection& p,const ChannelView& c,bool busy,bool selected,std::uint64_t sof,const juce::String& extLabel="Unavailable",bool formatBusy=false,const juce::String& mainOutput=juce::String::fromUTF8("Configure audio output\xE2\x80\xA6"),const juce::String& mainMonitor="None",bool faderInFlight=false,bool sofPatchAllowed=false,bool sofControlsReady=false,bool holdMissingPflFace=false){
         const bool sameChannel=channel.id==c.id;
         const auto* out=p.find(c.out);
@@ -989,7 +1001,11 @@ public:
         if(key.getKeyCode()!=juce::KeyPress::escapeKey||!pressedFx)return false;
         cancelFxPointer();return true;
     }
-    void focusLost(FocusChangeType)override{cancelFxPointer();}
+    void focusLost(FocusChangeType)override{cancelFxPointer();
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+        if(drag==Drag::pan){drag=Drag::none;repaint(row(Row::pan));}
+#endif
+    }
     void visibilityChanged()override{if(!isShowing()){
         cancelFxPointer();
         if(drag==Drag::wire&&onWireGesture)onWireGesture(channel.id,WireGesturePhase::cancel,{});
@@ -1426,6 +1442,54 @@ public:
         return getLocalBounds().withLeft(columns.boundary(columns.mainIndex()));
     }
     std::function<void(juce::var)> onIntent;
+#if defined(ARMIX_ARSONLINK_LAN_DEV)
+    bool remoteLocalOwnsDetail(std::uint64_t id)const{
+        const auto matches=[&](const MixerIntentGate& g){
+            if(!g.pending)return false;
+            const auto& q=*g.pending;
+            const bool relevant=MixerIntentGate::structural(q.op)||MixerIntentGate::fxPower(q.op)||
+                q.op=="SET_WIRE_GAIN"||q.op=="SET_SEND_ENABLED";
+            if(!relevant)return false;
+            const auto destination=decimalId(q.value);
+            return q.channel==id||q.destination==id||(destination&&*destination==id);
+        };
+        return matches(gate)||matches(rackGate)||
+            (activeFx&&(activeFx->source==id||(activeFx->target&&activeFx->target->channel==id)))||
+            (activeWire&&(activeWire->source==id||activeWire->held==id));
+    }
+    bool remoteLocalOwnsRoster(std::uint64_t id)const{
+        return remoteLocalOwnsDetail(id)||(id&&(remoteLocalOwns(id,"SET_INPUT_GAIN",0)||remoteLocalOwns(id,"SET_INPUT_POLARITY",0)));
+    }
+    bool remoteLocalOwns(std::uint64_t id,const juce::String& operation,std::uint64_t edge)const{
+        const auto owns=[&](std::uint64_t member,std::uint64_t memberEdge){
+            return std::any_of(strips.begin(),strips.end(),[&](const auto& strip){return strip->localGestureOwns(member,operation,memberEdge);});
+        };
+        if(owns(id,edge))return true;
+        if(const auto kind=linkedScalarOp(operation);kind){
+            const auto resolver=[&](std::uint64_t mix){
+                return [&,mix](std::uint64_t member)->std::optional<std::uint64_t>{
+                    const auto* row=projection.find(member);
+                    if(!row||!MixerIntentGate::canGroupMember(projection,member)||!projection.allows(*row,operation))return {};
+                    if(*kind!=LinkedScalarOp::sendGain)return std::uint64_t(0);
+                    if(const auto* route=projection.sendToMix(member,mix))return route->id;
+                    return {};
+                };
+            };
+            if(groupMembers.size()>1&&!(sof&&*kind==LinkedScalarOp::fader)&&!(!sof&&*kind==LinkedScalarOp::sendGain)&&
+               armix::remote::linkedGestureOwns(groupMembers,id,edge,strips,
+                   [](const auto& strip){return strip->remoteBoundChannel();},resolver(sof),
+                   [&](const auto& strip,auto member,auto memberEdge){return strip->localGestureOwns(member,operation,memberEdge);}))return true;
+            for(const auto& q:deferredLinked)
+                if(q.op==operation&&q.context==scalarContext()&&q.token==projection.logicalToken&&
+                   armix::remote::linkedSelectionOwns(q.selected,id,edge,resolver(q.mix)))return true;
+            if(gate.pending&&gate.pending->op=="LINKED_SCALAR"&&
+               armix::remote::linkedExpectedOwns(gate.pending->value,id,operation,edge))return true;
+        }
+        if(auto scalar=scalarOp(operation);scalar&&queue.hasFinal(scalarContext(),{id,edge,*scalar}))return true;
+        const auto& pending=gate.pending;
+        return pending&&pending->channel==id&&pending->edge==edge&&pending->op==operation;
+    }
+#endif
     std::function<juce::var(bool includeScanFolders)> readFxCatalog;
     using FxShortcutEditor = std::function<std::unique_ptr<juce::Component>(
         std::uint64_t, int, const juce::String&, const juce::String&, const juce::String&)>;
@@ -1573,6 +1637,13 @@ public:
         art.setSilverSkin(enabled);
         for(auto& strip:strips)strip->materialChanged();
         repaint();return true;
+    }
+    // Remote authority is independent of the visible chassis material.
+    void setRemoteSessionMode(bool enabled){
+        remoteSessionMode=enabled;
+        midiRibbon.setEnabled(!enabled);padRibbon.setEnabled(!enabled);
+        if(enabled){midiRibbon.setTooltip("Local MIDI only");padRibbon.setTooltip("Local SoundPad only");}
+        syncGlobalFx();repaint();
     }
     bool routingReady()const{return projection.admitted&&routingIdle();}
     bool wireReady()const{
@@ -2058,6 +2129,7 @@ public:
                 height=juce::jlimit(350,620,display->userArea.getHeight()-24);
             }
             fxManager=std::make_unique<NativeAuxiliaryWindow<NativeFxManager>>(*top,"Plugin Manager",art,width,height);
+            fxManager->panel.setRemoteCatalogueMode(remoteSessionMode);
             fxManager->panel.onShortcut=[this]{closeFxManager();};
             fxManager->panel.setLoadHandler([this](juce::String key){loadFxFromManager(std::move(key));});
             fxManager->onHidden=[this]{managerTarget.reset();};
@@ -2265,6 +2337,7 @@ private:
     juce::Rectangle<int> workspaceMessageBounds()const{
         return getLocalBounds().withTrimmedTop(commandHeight+44).withTrimmedLeft(28).reduced(20,0);
     }
+    bool remoteSessionMode=false;
     HardwareArtwork art;MixerProjection projection;juce::var physicalSnapshot;PhysicalPatchIntent physical;PhysicalBusIntent busPatch;GlobalFxIntent globalFxIntent;LogicalIoIntent logicalIo;MixerIntentGate gate,rackGate,pflGate;FxRackFileIntent fileGate;FxEditorIntent editor;bool copiedFxReady=false;
     juce::Component::SafePointer<juce::CallOutBox> fxPicker;
     std::unique_ptr<NativeAuxiliaryWindow<NativeFxManager>> fxManager;
@@ -2468,7 +2541,7 @@ private:
         if(request.isObject()){syncGlobalFx();auto callback=onIntent;callback(request);}
     }
     void syncGlobalFx(){
-        const bool enabled=bool(onIntent)&&GlobalFxIntent::supports(projection)&&!globalFxIntent.pending;
+        const bool enabled=!remoteSessionMode&&bool(onIntent)&&GlobalFxIntent::supports(projection)&&!globalFxIntent.pending;
         const auto sync=[&](juce::Button& face){
             face.setEnabled(enabled);
             if(!globalFxIntent.pending)
@@ -2964,7 +3037,10 @@ private:
         auto picker=std::make_unique<NativeFxCatalogPicker>(
             c->name+juce::String::fromUTF8(" \xC2\xB7 FX ")+juce::String(slot+1),readFxChoices(catalog),
             catalog.getProperty("scanning",{})==juce::var(true),[safe,currentTarget,id,slot](juce::String key){
-                if(safe&&currentTarget().isEmpty())safe->send(id,"LOAD_INSERT",std::move(key),slot,true,/*openEditorAfterInsert=*/true);
+                if(safe&&currentTarget().isEmpty()){
+                    const bool editor=!safe->remoteSessionMode||!key.startsWith("host-vst3:");
+                    safe->send(id,"LOAD_INSERT",std::move(key),slot,true,/*openEditorAfterInsert=*/editor);
+                }
             },[safe,id]{if(safe)safe->openFxManager(id);},currentTarget);
         auto* content=picker.get();
         auto clip=getLocalBounds();

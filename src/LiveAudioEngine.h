@@ -2791,6 +2791,12 @@ public:
     juce::String dlmsPlaybackBackend()const{return acceptedMixerBinding_?acceptedMixerBinding_->backend:juce::String{};}
     using DlmsOutputIntent=armix::lms::LocalOutputIntent;
     const auto& dlmsLocalIntents()const noexcept{return dlmsLocalIntents_;}
+    // Explicit remote preparation is only allowed for a pristine workspace;
+    // no accepted route, persisted intent, or in-flight WASAPI endpoint.
+    bool dlmsCanPrepareEmptyDesign() const noexcept {
+        return !dlmsDesign()&&dlmsRoutes().empty()&&dlmsLocalIntents_.empty()&&!dlmsWasapiPending_&&
+            std::none_of(dlmsWasapiRoutes_.begin(),dlmsWasapiRoutes_.end(),[](const auto& r){return bool(r.choice);});
+    }
     std::uint64_t dlmsLocalRevision()const noexcept{return dlmsLocalRevision_;}
     bool dlmsSavedMute(const std::string& id)const noexcept {
         const auto it=dlmsLocalIntents_.find(id);

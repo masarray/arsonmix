@@ -11,8 +11,8 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
-#include <unordered_map>
 #include <unordered_set>
+#include <unordered_map>
 #include <vector>
 
 namespace armix::native_mixer {
@@ -132,6 +132,10 @@ struct MixerProjection {
     std::uint64_t legacyRevision=0,pflRequested=0,pflApplied=0;
     std::unordered_set<std::uint64_t> pflEligible;
     juce::StringArray ops;
+    // Only a sanitized, authenticated remote presentation supplies this map.
+    // Missing scope never inherits global/local control capability.
+    bool remoteView=false;
+    std::unordered_map<std::uint64_t,juce::StringArray> remoteOps;
     std::vector<ChannelView> channels;
     std::vector<EdgeView> edges;
     const ChannelView* find(std::uint64_t id)const {
@@ -149,6 +153,7 @@ struct MixerProjection {
     }
     bool allows(const ChannelView& c,const juce::String& op)const {
         if(!c.known)return false;
+        if(remoteView){auto found=remoteOps.find(c.id);if(found==remoteOps.end()||!found->second.contains(op))return false;}
         if(op=="DELETE_CHANNEL"||op=="REMOVE_BUS")
             return (op=="DELETE_CHANNEL"?c.role=="INPUT":(c.role=="GROUP"||c.role=="FX_RETURN"))&&
                 ops.contains(op)&&(logicalOnly?logicalToken.isNotEmpty():liveRosterVerified);
@@ -189,12 +194,14 @@ struct MixerProjection {
         // Display the actual saved/empty logical document while physical
         // callback ownership is absent. It must NEVER grant live control.
         const auto logical=s.getProperty("logicalMixer",{});
+        const bool remoteReadOnly=s.getProperty("remoteView",false)==juce::var(true)&&
+            logical.getProperty("readOnly",{})==juce::var(true);
         const bool offline=caps.getProperty("callbackOwnsChannelIds",{})!=juce::var(true)&&
             logical.getProperty("schema",{})==juce::var("arsonmix.native.logical-mixer.v1")&&
             logical.getProperty("authority",{})==juce::var("LOGICAL_ONLY")&&
             logical.getProperty("physicalOutputAdmitted",{})==juce::var(false)&&
             logical.getProperty("outputArmed",{})==juce::var(false)&&
-            logical.getProperty("readOnly",{})==juce::var(false);
+            (logical.getProperty("readOnly",{})==juce::var(false)||remoteReadOnly);
         // Pending physical rebind fences PCM, not the committed detached
         // document. Grant its control token only for the exact parent epoch
         // and revision; uncommitted or stale retained snapshots stay locked.
@@ -215,7 +222,7 @@ struct MixerProjection {
         MixerProjection p;p.epoch=*e;p.revision=*r;p.roster=*rr;p.workspace=*w;p.main=*mainId;
         p.logicalOnly=offline;
         const auto token=logical.getProperty("workspaceToken",{}).toString();
-        if(offline&&token.length()==36&&juce::Uuid(token).toDashedString().toLowerCase()==token&&
+        if(offline&&!remoteReadOnly&&token.length()==36&&juce::Uuid(token).toDashedString().toLowerCase()==token&&
            *r>0&&logical.getProperty("revision",{}).toString()==decimalText(*r)&&
            caps.getProperty("callbackOwnsChannelIds",{})==juce::var(false)&&
            (s.getProperty("retainedOfflineFxPending",false)!=juce::var(true)||retainedOfflineCommitted)&&
@@ -305,6 +312,15 @@ struct MixerProjection {
             return it==ids.end()?nullptr:&p.channels[it->second];
         };
         const auto* mainRow=findReadback(p.main);if(!mainRow||mainRow->role!="MAIN")return {};
+        p.remoteView=s.getProperty("remoteView",false)==juce::var(true);
+        if(p.remoteView){
+            const auto scope=s.getProperty("remoteViewScope",{});if(!scope.isObject())return {};
+            for(const auto& row:p.channels){const auto list=scope.getProperty(juce::Identifier(decimalText(row.id)),{});
+                if(list.isVoid())continue;if(!list.isArray()||list.size()>32)return {};
+                juce::StringArray allowed;for(const auto& v:*list.getArray()){if(!v.isString()||v.toString().length()>48)return {};allowed.addIfNotAlreadyThere(v.toString());}
+                p.remoteOps.emplace(row.id,std::move(allowed));
+            }
+        }
         for(const auto& c:p.channels)if((c.role=="MAIN"&&c.id!=p.main)||(c.out&&!ids.count(c.out)))return {};
         for(const auto& x:*edges.getArray()){
             auto id=decimalId(x.getProperty("edgeId",{})),a=decimalId(x.getProperty("from",{})),b=decimalId(x.getProperty("to",{}));
