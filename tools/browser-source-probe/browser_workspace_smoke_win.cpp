@@ -17,7 +17,9 @@ using Mail=BrowserViewportMailbox;
 int wmain(int argc,wchar_t** argv){
     const bool resumeFixture=argc==3&&std::wstring_view(argv[2])==L"--resume-audio";
     const bool rendererHang=argc==3&&std::wstring_view(argv[2])==L"--renderer-hang";
-    if(argc!=2&&!resumeFixture&&!rendererHang)return 1;
+    const auto soakSeconds=argc==3&&std::wstring_view(argv[2])==L"--soak"?1800:
+        argc==3&&std::wstring_view(argv[2])==L"--soak-60"?60:0;
+    if(argc!=2&&!resumeFixture&&!rendererHang&&!soakSeconds)return 1;
     GUID id{};if(FAILED(CoCreateGuid(&id)))return 2;
     wchar_t tag[40]{};if(!StringFromGUID2(id,tag,40))return 2;
     auto name=[&](const wchar_t* kind){return std::wstring(L"Local\\ArSonMix.Workspace.")+kind+tag;};
@@ -400,6 +402,7 @@ int wmain(int argc,wchar_t** argv){
        !wait([&]{return color(640,480,0x5f2070)||color(640,480,0xd01010);})||
        !color(640,480,0x5f2070))return finish(19);
     faultStage="pointer-pcm";
+    if(soakSeconds&&!sendKey(VK_F7,0))return finish(75);
     e={};e.op=Mail::Op::mouseDown;e.a=320;e.b=240;e.d=1;e.modifiers=16;if(!m.push(e))return finish(6);
     e.op=Mail::Op::mouseUp;e.modifiers=0;if(!m.push(e))return finish(6);
     if(!wait([&]{return color(640,480,0x008040)&&browserHeard&&ingress.transferredFrames()>0;}))return finish(7);
@@ -444,6 +447,41 @@ int wmain(int argc,wchar_t** argv){
         std::error_code ignored;std::filesystem::remove_all(profile,ignored);
         std::cout<<"RENDERER_HANG_RECOVERY_SIGNAL_MIC_CONTINUED\n";
         return 0;
+    }
+    if(soakSeconds){
+        faultStage="viewport-pcm-soak";
+        // Use same actual CEF OSR/PCM/graph entrypoint as normal smoke.
+        // No website, network, or copyrighted media is required.
+        auto beforeFrames=ingress.transferredFrames();
+        auto beforeSerial=Mail::load(m.frameSerial);
+        std::uint64_t windows=0,peak=0,budget=0;
+        for(int elapsed=0;elapsed<soakSeconds;elapsed+=5){
+            const bool show=elapsed<soakSeconds/3||elapsed>=2*soakSeconds/3;
+            Mail::store(m.visible,show?1:0);
+            browserHeard=false;
+            const auto deadline=GetTickCount64()+5000;
+            while(GetTickCount64()<deadline&&WaitForSingleObject(pi.hProcess,0)==WAIT_TIMEOUT){
+                render();Sleep(10);
+            }
+            const auto frames=ingress.transferredFrames();
+            const auto serial=Mail::load(m.frameSerial);
+            const auto beat=static_cast<ULONGLONG>(Mail::load(m.heartbeat));
+            if(WaitForSingleObject(pi.hProcess,0)!=WAIT_TIMEOUT||!beat||
+               browserHeartbeatExpired(GetTickCount64(),beat)||!graphOk||!browserHeard||
+               frames-beforeFrames<120000||(show&&serial<=beforeSerial))return finish(76);
+            beforeFrames=frames;beforeSerial=serial;++windows;
+        }
+        (void)job.memoryReceipt(peak,budget);
+        ingress.requestDetach();render();
+        if(!graphOk||!micOnly)return finish(77);
+        const int result=finish(0);
+        if(!result){
+            std::ofstream("browser-viewport-soak-receipt.json")<<"{\"seconds\":"<<soakSeconds
+                <<",\"verifiedWindows\":"<<windows<<",\"peakCommitBytes\":"<<peak
+                <<",\"budgetBytes\":"<<budget<<",\"micContinued\":true}\n";
+            std::cout<<"BROWSER_VIEWPORT_PCM_SOAK_PASS\n";
+        }
+        return result;
     }
     const bool hasAdFilter=(Mail::load(m.ready)&Mail::adFilterProtocol)!=0;
 #if defined(ARMIX_BROWSER_BRAVE_STANDARD)

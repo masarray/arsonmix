@@ -97,3 +97,39 @@ reason, uptime, visibility and fault-time job-memory peak/budget and IPC
 counters across an automatic visible-session restart. These are local-only
 receipts, not proof of out-of-memory or a specific cause; no URL or credentials
 are included and no memory-budget change is made.
+
+
+### Preventive viewport and memory work (freeze audit follow-up)
+CEF's [OnPaint contract](https://raw.githubusercontent.com/chromiumembedded/cef/8078/include/cef_render_handler.h)
+provides the complete BGRA buffer and pixel damage. The existing broker copied
+all pixels twice for every paint, even when only a small control changed. The
+broker now carries one bounded damage rectangle across missed publications.
+First paint, new document, resize and popup recomposition retain complete
+pixels; the existing mailbox ABI and host reader are unchanged. Full-screen
+video, where damage is full-frame, still uses the contiguous memcpy path.
+No extra bitmap, timer or work on the mixer audio callback.
+
+The Windows [job memory limit](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_limit_information)
+rejects commit requests above the ceiling. The prior maximum was 3 GiB on
+every machine. Keep the old baseline on low-memory/pressure systems and permit
+up to 6 GiB only from physical and commit headroom, after reserve. The
+[MEMORYSTATUSEX](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-sysinfoapi-memorystatusex)
+read occurs once at launch. No memory is preallocated by this change and
+sandbox/job isolation is unchanged. A larger ceiling does not prove a memory
+limit caused the reported freeze. Fault-time peak/budget remains visible.
+
+Run the exact CEF executable with `browser_workspace_smoke.exe ArSonBrowser.exe --soak-60`
+for quick commissioning and `--soak` for 30 minutes. The synthetic offline
+fixture starts an uninterrupted tone and animated small rectangle. Five-second
+windows require healthy broker, actual advancing Browser PCM, real MAIN graph
+with independent MIC, and advancing OSR serial while visible; the middle
+interval hides the browser without stopping audio. Output is
+`browser-viewport-soak-receipt.json`. This exercises presentation/PCM continuity,
+not YouTube/CDN, media demux/codec or physical ASIO. Follow with authorized
+real media qualification, including audio/video both stalled versus video-only,
+pause/seek, playlist transition and background playback. Chromium's
+[buffering-state model](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/media/base/buffering_state.h)
+distinguishes transient packet/decoded-frame starvation from an unresponsive
+renderer. Never refresh an ordinary buffering or paused media element merely
+because there are no paints or PCM packets; a decoder/network incident must
+be diagnosed against the actual media state and PCM clock.

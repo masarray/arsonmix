@@ -92,3 +92,7 @@ target_link_libraries(browser_workspace_smoke PRIVATE ole32)
 add_executable(resume_tone_detector_test resume_tone_detector_test.cpp)
 target_compile_features(resume_tone_detector_test PRIVATE cxx_std_20)
 add_test(NAME resume_tone_detector COMMAND resume_tone_detector_test)
+
+add_executable(browser_viewport_resources_test ../../tests/browser_viewport_resources_test.cpp)
+target_compile_features(browser_viewport_resources_test PRIVATE cxx_std_20)
+add_test(NAME browser_viewport_resources COMMAND browser_viewport_resources_test)

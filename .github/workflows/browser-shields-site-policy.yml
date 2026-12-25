@@ -4,6 +4,10 @@ on:
     paths:
       - 'engine/browser/BrowserShieldsSiteExceptions.h'
       - 'engine/browser/BrowserBlockedRequests*.h'
+      - 'engine/browser/BrowserViewportPixels.h'
+      - 'engine/browser/BrowserCommitBudget.h'
+      - 'engine/browser/BrowserProcessJobWin.h'
+      - 'tests/browser_viewport_resources_test.cpp'
       - 'tests/browser_blocked_requests_test.cpp'
       - 'tools/browser-source-probe/cef_workspace_win.cpp'
       - 'tests/browser_shields_site_exceptions_test.cpp'
@@ -35,3 +39,8 @@ jobs:
           "$RUNNER_TEMP/blocked-requests-test"
       - name: Verify broker policy and existing page-script path
         run: node --test tests/browser_youtube_standard.test.mjs
+
+      - name: Verify viewport damage coalescing and memory headroom
+        run: |
+          c++ -std=c++20 -Wall -Wextra -Werror -pedantic tests/browser_viewport_resources_test.cpp -o "$RUNNER_TEMP/browser-viewport-resources"
+          "$RUNNER_TEMP/browser-viewport-resources"

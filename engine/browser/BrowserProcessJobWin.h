@@ -2,6 +2,7 @@
 #pragma once
 #if defined(_WIN32)
 #include "BrowserPcmMailboxWin.h"
+#include "BrowserCommitBudget.h"
 namespace armix::browser {
 // A private job owns only the browser tree. Assign before any CEF code runs;
 // no breakaway, no UI restrictions, compatible with nested sandbox jobs.
@@ -19,9 +20,8 @@ public:
         job_=CreateJobObjectW(nullptr,nullptr);
         if(!job_)return false;
         MEMORYSTATUSEX memory{};memory.dwLength=sizeof(memory);
-        const ULONGLONG mib=1024ull*1024;
-        const auto budget=std::clamp<ULONGLONG>(
-            GlobalMemoryStatusEx(&memory)?memory.ullTotalPhys/4:1536*mib,768*mib,3072*mib);
+        const bool memoryKnown=GlobalMemoryStatusEx(&memory)!=FALSE;
+        const auto budget=browserCommitBudget(memoryKnown,memory.ullTotalPhys,memory.ullAvailPhys,memory.ullAvailPageFile);
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
         limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE|
             JOB_OBJECT_LIMIT_JOB_MEMORY;

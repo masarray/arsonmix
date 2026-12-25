@@ -712,3 +712,17 @@ test("Browser diagnostics retain fault-time job and IPC counters without adding 
  assert.match(ws,/void recoverOrStop[\s\S]*?job_\.memoryReceipt[\s\S]*?Pcm::load\(pcm->dropped\)/);
  assert.match(ws,/elapsed\(firstWebsiteAt_\)\+lastFailureReport_/);
 });
+
+
+test("Browser OSR copies CEF dirty pixels and coalesces until mailbox acquired",()=>{
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const pixels=read("engine/browser/BrowserViewportPixels.h");
+ const job=read("engine/browser/BrowserProcessJobWin.h");
+ assert.match(broker,/OnPaint[\s\S]*?view_\.accept\(buffer,w,h,dirtyRects,paintedUrl_!=url_\)/);
+ assert.match(broker,/!ui_\.tryFrame\(\)\)return;[\s\S]*?view_\.publish\(ui_\.pixels/);
+ assert.match(broker,/OnPopupShow[\s\S]*?view_\.invalidatePublication\(\)/);
+ assert.match(pixels,/pending_\.merge\(changed\)/);
+ assert.match(pixels,/pending_=\{\};forceFull_=false/);
+ assert.match(job,/browserCommitBudget\(memoryKnown,memory\.ullTotalPhys,memory\.ullAvailPhys,memory\.ullAvailPageFile\)/);
+ assert.match(job,/JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE\|\s*JOB_OBJECT_LIMIT_JOB_MEMORY/);
+});

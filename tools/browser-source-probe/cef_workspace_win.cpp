@@ -43,6 +43,7 @@
 #endif
 #include "include/cef_resource_request_handler.h"
 #include "../../engine/browser/BrowserViewportMailboxWin.h"
+#include "../../engine/browser/BrowserViewportPixels.h"
 #include "../../engine/browser/BrowserMediaToggleScript.h"
 
 #if defined(ARMIX_BROWSER_AD_FILTER)
@@ -513,15 +514,23 @@ public:
         }
     }
     void OnPopupShow(CefRefPtr<CefBrowser> b,bool show)override{
-        popupShown_=show;if(!show){popup_.clear();b->GetHost()->Invalidate(PET_VIEW);publishPending_=true;}
+        popupShown_=show;view_.invalidatePublication();publishPending_=true;
+        if(!show){popup_.clear();b->GetHost()->Invalidate(PET_VIEW);}
     }
-    void OnPopupSize(CefRefPtr<CefBrowser>,const CefRect& r)override{popupRect_=r;}
-    void OnPaint(CefRefPtr<CefBrowser>,PaintElementType type,const RectList&,const void* buffer,int w,int h)override{
+    void OnPopupSize(CefRefPtr<CefBrowser>,const CefRect& r)override{
+        if(r.width!=popupRect_.width||r.height!=popupRect_.height)popup_.clear();
+        popupRect_=r;view_.invalidatePublication();publishPending_=true;
+    }
+    void OnPaint(CefRefPtr<CefBrowser>,PaintElementType type,const RectList& dirtyRects,const void* buffer,int w,int h)override{
         if(!buffer||w<1||h<1||w>Mail::maxWidth||h>Mail::maxHeight)return;
-        auto& dst=type==PET_VIEW?view_:popup_;
-        dst.resize(std::size_t(w)*h);
-        std::memcpy(dst.data(),buffer,dst.size()*sizeof(std::uint32_t));
-        if(type==PET_VIEW){viewW_=w;viewH_=h;paintedUrl_=url_;}else{popupW_=w;popupH_=h;}
+        if(type==PET_VIEW){
+            view_.accept(buffer,w,h,dirtyRects,paintedUrl_!=url_);
+            paintedUrl_=url_;
+        }else{
+            popup_.resize(std::size_t(w)*h);
+            std::memcpy(popup_.data(),buffer,popup_.size()*sizeof(std::uint32_t));
+            popupW_=w;popupH_=h;view_.invalidatePublication();
+        }
         publishPending_=true;publish();
     }
     bool GetAudioParameters(CefRefPtr<CefBrowser>,CefAudioParameters& p)override{
@@ -580,7 +589,7 @@ public:
             host->WasResized();host->Invalidate(PET_VIEW);
         }
         const bool show=Mail::load(ui_.visible)!=0;
-        if(show!=shown_){shown_=show;host->WasHidden(!show);if(show)host->Invalidate(PET_VIEW);}
+        if(show!=shown_){shown_=show;host->WasHidden(!show);if(show){view_.invalidatePublication();host->Invalidate(PET_VIEW);}}
         Mail::Event e{};
         for(int i=0;i<Mail::capacity&&ui_.pop(e);++i)dispatch(e);
 #if defined(ARMIX_BROWSER_AD_FILTER)
@@ -919,17 +928,18 @@ private:
     }
     void publish(){
         if(!shown_||!publishPending_||view_.empty()||!ui_.tryFrame())return;
-        std::memcpy(ui_.pixels,view_.data(),view_.size()*sizeof(std::uint32_t));
+        const auto viewW=view_.width(),viewH=view_.height();
+        view_.publish(ui_.pixels,popupShown_||ui_.frameWidth!=viewW||ui_.frameHeight!=viewH);
         if(popupShown_&&!popup_.empty()){
             const int x=int(std::lround(popupRect_.x*scale_)),y=int(std::lround(popupRect_.y*scale_));
             for(int row=0;row<popupH_;++row){
-                if(y+row<0||y+row>=viewH_)continue;
-                const int left=std::max(0,-x),right=std::min(popupW_,viewW_-x);
-                if(right>left)std::memcpy(ui_.pixels+std::size_t(y+row)*viewW_+x+left,
+                if(y+row<0||y+row>=viewH)continue;
+                const int left=std::max(0,-x),right=std::min(popupW_,viewW-x);
+                if(right>left)std::memcpy(ui_.pixels+std::size_t(y+row)*viewW+x+left,
                     popup_.data()+std::size_t(row)*popupW_+left,std::size_t(right-left)*4);
             }
         }
-        ui_.frameWidth=viewW_;ui_.frameHeight=viewH_;
+        ui_.frameWidth=viewW;ui_.frameHeight=viewH;
         const auto n=std::min(paintedUrl_.size(),std::size_t(Mail::textSize-1));
         std::memcpy(ui_.url,paintedUrl_.data(),n);ui_.url[n]=0;
         InterlockedIncrement64(&ui_.frameSerial);ui_.releaseFrame();publishPending_=false;
@@ -1148,8 +1158,8 @@ private:
     ULONGLONG captureDeadline_=0;
     LONG64 lastGeometry_=-1;int width_=800,height_=600;float scale_=1;
     bool shown_=true,popupShown_=false,publishPending_=false;
-    int viewW_{},viewH_{},popupW_{},popupH_{};CefRect popupRect_;
-    std::vector<std::uint32_t> view_,popup_;std::string url_,paintedUrl_;
+    int popupW_{},popupH_{};CefRect popupRect_;
+    armix::browser::BrowserViewportPixels view_;std::vector<std::uint32_t> popup_;std::string url_,paintedUrl_;
     IMPLEMENT_REFCOUNTING(WorkspaceClient);
 };
 Tick::Tick(CefRefPtr<WorkspaceClient> c):client_(c){}
@@ -1183,8 +1193,9 @@ public:
         // CEF parser helpers can depend on Chromium FeatureList. Never call
         // them before CefInitialize, including for offline smoke fixtures.
         constexpr char fixture[]=R"HTML(<!doctype html><style>html,body{margin:0;width:100%;height:100%;background:#223344}input{position:absolute;left:10px;top:10px}</style><input id="typing" aria-label="Keyboard smoke"><script>
-let a;
+let a,soakFixture=false;
 const field=document.querySelector('#typing');
+addEventListener('keydown',e=>{if(e.key==='F7'){soakFixture=true;e.preventDefault();}});
 // Fixture-only bounded renderer stall; a subsequent input triggers CEF hang detection.
 addEventListener('keydown',e=>{if(e.key==='F8'){
     const until=performance.now()+30000;
@@ -1195,7 +1206,15 @@ field.addEventListener('keyup',e=>{
 });
 addEventListener('click',e=>{
     if(e.target===field)return;
-    document.body.style.background='#008040';a=new AudioContext();a.resume().then(()=>{let o=a.createOscillator(),g=a.createGain();o.frequency.value=440;g.gain.value=.1;o.connect(g);g.connect(a.destination);o.start();o.stop(a.currentTime+5);});
+    document.body.style.background='#008040';a=new AudioContext();a.resume().then(()=>{let o=a.createOscillator(),g=a.createGain();o.frequency.value=440;g.gain.value=.1;o.connect(g);g.connect(a.destination);o.start();if(!soakFixture)o.stop(a.currentTime+5);});
+    if(soakFixture){
+        // Synthetic diagnostic tone and small visible damage, no network/media.
+        const marker=document.createElement('div');
+        Object.assign(marker.style,{position:'absolute',left:'16px',top:'60px',width:'32px',height:'32px'});
+        document.body.append(marker);
+        const animate=t=>{marker.style.backgroundColor='hsl('+Math.floor(t/8)%360+' 90% 60%)';requestAnimationFrame(animate);};
+        requestAnimationFrame(animate);
+    }
 });
 </script>)HTML";
         constexpr char resumeFixture[]=R"HTML(<!doctype html><style>html,body{margin:0;width:100%;height:100%;background:#223344}</style><script>
