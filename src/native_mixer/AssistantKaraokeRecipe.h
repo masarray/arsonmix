@@ -157,6 +157,11 @@ inline std::vector<unsigned char> localState(GuidedVocalFx step,std::uint64_t mi
     const auto writeId=[&](std::size_t offset,std::uint64_t id) {
         for(unsigned i=0;i<8;++i)out[offset+i]=static_cast<unsigned char>(id>>(8*i));
     };
+    // Older/non-product SonKu builds admit v2, not the approved P99 v12.
+    // Retain the common orbit, room and mix parameters in such profiles.
+#if !defined(ARMIX_SONKU_EXPERIMENTAL_P98_SCENE_VOICING) || !ARMIX_SONKU_EXPERIMENTAL_P98_SCENE_VOICING
+    if(step==GuidedVocalFx::browser8D){out.resize(46);out[4]=2;}
+#endif
     if(step==GuidedVocalFx::pitch)writeId(8,music!=mic?music:0);
     if(step==GuidedVocalFx::browserDucker){
         if(!mic||!music||mic==music)return {};

@@ -1267,6 +1267,14 @@ if(BUILD_TESTING)
   if(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
     armix_enable_native_antivals(ARMixNativeFxExtensionTests)
   endif()
+  # Isolated recipe lane tests the exact shipping SonKu state schema; normal M4
+  # retains its historical v1/v2 coverage. No global research flags or publish identity.
+  option(ARMIX_ASSISTANT_RECIPE_TEST_PRODUCT_SONKU "Use approved product SonKu flags in isolated recipe test" OFF)
+  if(ARMIX_ASSISTANT_RECIPE_TEST_PRODUCT_SONKU AND ARMIX_SONKU_APPROVED_P99_MAIN)
+    get_target_property(assistant_sonku_flags ARMixConsole COMPILE_DEFINITIONS)
+    list(FILTER assistant_sonku_flags INCLUDE REGEX "^(ARMIX_SONKU_EXPERIMENTAL_|SONKU_P)")
+    target_compile_definitions(ARMixNativeFxExtensionTests PRIVATE ${assistant_sonku_flags})
+  endif()
   add_test(NAME M4NativeFxCatalogExtensionAndStatePreparation
       COMMAND ARMixNativeFxExtensionTests)
   add_test(NAME AssistantPortableRecipeNativeSettings
