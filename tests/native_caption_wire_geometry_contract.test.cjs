@@ -405,7 +405,7 @@ console.log('WIRE client-space matrix projection and dirty viewBox PASS');
   assert.match(host,/if\(result==26\)\{safe->openAbout\(\);return;\}/);
   assert.match(host,/std::make_unique<NativeAuxiliaryWindow<NativeAboutPanel>>/);
   assert.match(host,/native\.artwork\(\),buildVersion\(\),buildSource\(\),buildInformation\(\)/);
-  assert.match(about,/NativeMixerArtworkBinary::arsonmix_128_png/);
+  assert.match(about,/NativeMixerArtworkBinary::arsonmix128_png/);
   assert.match(about,/art\.drawUtilityMetal\(g,getLocalBounds\(\)\)/);
   assert.match(about,/juce::SystemClipboard::copyTextToClipboard\(buildInfo\)/);
   assert.doesNotMatch(about,/startTimer|enterModalState|runModalLoop|setAlwaysOnTop|AudioDeviceManager/);
