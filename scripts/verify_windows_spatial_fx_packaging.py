@@ -239,6 +239,11 @@ DYNAMIC_EQ_FLAG = "ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE"
 DYNAMIC_EQ_MARKERS = (b"armix.builtin.dynamic-eq.v1",
                      b"NATIVE_DEQ_PREPARE_EXCEPTION",
                      b"Saved Dynamic EQ state rejected; graph unchanged")
+# The optional recipe retains the catalog identity even with the processor off.
+# These diagnostic literals belong to the actual guarded NativeBuiltInFx row.
+DYNAMIC_EQ_DESCRIPTOR_MARKERS = (*DYNAMIC_EQ_MARKERS[1:],
+                                 b"NATIVE_DEQ_HOST_UNAVAILABLE", b"NATIVE_DEQ_DEVICE_CHANGED",
+                                 b"NATIVE_DEQ_UNSUPPORTED_AUDIO_FORMAT", b"NATIVE_DEQ_PREPARE_REJECTED")
 
 
 def require_dynamic_eq_field(cache: bytes, executable: bytes, required: bool) -> bool:
@@ -255,7 +260,7 @@ def require_dynamic_eq_field(cache: bytes, executable: bytes, required: bool) ->
         for marker in DYNAMIC_EQ_MARKERS:
             if marker not in executable:
                 raise ValueError(f"DYNAMIC_EQ_FIELD_CATALOG_MISSING:{marker.decode()}")
-    elif any(marker in executable for marker in DYNAMIC_EQ_MARKERS):
+    elif any(marker in executable for marker in DYNAMIC_EQ_DESCRIPTOR_MARKERS):
         raise ValueError("DYNAMIC_EQ_NATIVE_CATALOG_WITHOUT_CONFIGURED_FEATURE")
     return enabled
 

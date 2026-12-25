@@ -155,7 +155,9 @@ jobs:
           fi
       - name: Validate versioned installer contract before RC compilation
         if: ${{ steps.cutover.outputs.installer == 'true' }}
-        run: node --test tests/native_svg_installer_preview_contract.test.mjs tests/native_windows_public_profile_contract.test.mjs
+        run: |
+          node --test tests/native_svg_installer_preview_contract.test.mjs tests/native_windows_public_profile_contract.test.mjs
+          python3 -m unittest discover -s scripts/tests -p test_windows_spatial_fx_packaging.py
   native-hardware:
     needs: cutover-request
     if: ${{ needs.cutover-request.outputs.requested == 'true' || needs.cutover-request.outputs.menu == 'true' }}
