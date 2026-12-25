@@ -287,7 +287,7 @@ def require_bender_field(cache: bytes, executable: bytes, required: bool) -> boo
 def require_native_rc_version(cache: bytes, version: str) -> None:
     """Match the explicitly supported version to exactly one compiled cache entry."""
     supported = {"0.5.0-beta.7", "0.5.0-beta.8", "0.5.0-beta.9", "0.5.0-beta.10",
-                 "0.5.0-beta.11", "0.5.0-beta.12", "0.5.0-beta.13"}
+                 "0.5.0-beta.11", "0.5.0-beta.12", "0.5.0-beta.13", "0.5.0-beta.14"}
     version_entries = [row for row in cache.decode("utf-8-sig").splitlines()
                        if row.startswith("ARMIX_NATIVE_WINDOWS_RC_APP_VERSION:")]
     if version not in supported or version_entries != [

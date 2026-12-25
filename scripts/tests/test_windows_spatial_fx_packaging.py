@@ -37,11 +37,11 @@ class WindowsSpatialFxArtifactGate(unittest.TestCase):
     def test_versioned_native_rc_packaging_accepts_only_exact_supported_cache(self):
         def row(version):
             return f"ARMIX_NATIVE_WINDOWS_RC_APP_VERSION:INTERNAL={version}\n".encode()
-        for minor in range(7, 14):
+        for minor in range(7, 15):
             version = f"0.5.0-beta.{minor}"
             require_native_rc_version(row(version), version)
         for cache, version in ((row("0.5.0-beta.11"), "0.5.0-beta.12"),
-                               (row("0.5.0-beta.14"), "0.5.0-beta.14"),
+                               (row("0.5.0-beta.15"), "0.5.0-beta.15"),
                                (row("0.5.0-beta.12") * 2, "0.5.0-beta.12"),
                                (row("0.5.0-beta.12") + row("0.5.0-beta.11"), "0.5.0-beta.12"),
                                (b"", "0.5.0-beta.12")):
