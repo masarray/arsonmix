@@ -349,17 +349,17 @@ class ReleaseCatalogContract(unittest.TestCase):
         self.assertEqual(mod.catalog([new, old])["platforms"]["windows"]["tag"],
                          "v0.5.0-beta.13")
 
-    def test_beta13_security_floor_never_falls_back_to_old_or_wrong_bytes(self):
+    def test_beta14_security_floor_never_falls_back_to_old_or_wrong_bytes(self):
         html = (ROOT / "site/index.html").read_text("utf-8")
         self.assertIn(mod.WINDOWS_MIN_MARKER, html)
-        for tag in ("v0.5.0-beta.9", "v0.5.0-beta.10", "v0.5.0-beta.11", "v0.5.0-beta.12", "v0.5.0-beta.13"):
+        for tag in ("v0.5.0-beta.9", "v0.5.0-beta.10", "v0.5.0-beta.11", "v0.5.0-beta.12", "v0.5.0-beta.13", "v0.5.0-beta.14"):
             wrong = mod.catalog([release(tag)])
             self.assertIsNone(mod.site_catalog(wrong, html)["platforms"]["windows"])
             self.assertNotIn(wrong["platforms"]["windows"]["url"], mod.hydrate_landing(html, wrong))
         exact = release(mod.WINDOWS_MIN_RELEASE)
-        exact["assets"][1]["digest"] = "sha256:" + mod.BETA13_SETUP_SHA
+        exact["assets"][1]["digest"] = "sha256:" + mod.BETA14_SETUP_SHA
         public = mod.catalog([exact, release("v0.5.0-beta.11")])
-        self.assertEqual(mod.site_catalog(public, html)["platforms"]["windows"]["sha256"], mod.BETA13_SETUP_SHA)
+        self.assertEqual(mod.site_catalog(public, html)["platforms"]["windows"]["sha256"], mod.BETA14_SETUP_SHA)
         self.assertIn(public["platforms"]["windows"]["url"], mod.hydrate_landing(html, public))
 
     def test_publisher_does_not_replace_last_good_site_with_empty_catalog(self):
