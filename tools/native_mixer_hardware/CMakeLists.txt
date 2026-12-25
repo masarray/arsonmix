@@ -27,6 +27,10 @@ target_include_directories(ARMixNativeAboutProbe PRIVATE "${REPO}/src/native_mix
 target_compile_features(ARMixNativeAboutProbe PRIVATE cxx_std_20)
 target_compile_definitions(ARMixNativeAboutProbe PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 ARMIX_NATIVE_MIXER_PRIMARY=1)
 target_link_libraries(ARMixNativeAboutProbe PRIVATE NativeMixerArtwork juce::juce_gui_basics juce::juce_cryptography juce::juce_recommended_config_flags)
+if(WIN32)
+  target_sources(ARMixNativeAboutProbe PRIVATE "${REPO}/src/NativeFxWin32Owner.cpp")
+  target_link_libraries(ARMixNativeAboutProbe PRIVATE user32 dwmapi comctl32)
+endif()
 add_test(NAME NativeAboutOwnedWindow COMMAND ARMixNativeAboutProbe "${CMAKE_CURRENT_BINARY_DIR}/native-about-arsonmix.png")
 
 add_executable(ARMixNativeMixerLayoutTest "${REPO}/tests/native_mixer_layout_test.cpp")

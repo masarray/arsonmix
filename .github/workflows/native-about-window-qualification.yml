@@ -22,7 +22,7 @@ jobs:
         shell: pwsh
         run: |
           if ((git rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw 'SOURCE_SHA_MISMATCH' }
-          $delta = @(git diff --name-only '6cd65c1fbefa95b3b451e60c9f3994cd0897c317' HEAD)
+          $delta = @(git diff --name-only '2d140f6ce8347394608a2a28baefdab055fc0549' HEAD)
           if ($LASTEXITCODE -ne 0 -or $delta.Count -ne 1 -or $delta[0] -cne '.github/workflows/native-about-window-qualification.yml') { throw 'PRODUCT_SOURCE_MISMATCH' }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
