@@ -422,7 +422,7 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
         };
         check(verifyTrackSelection(),"At least one regular track can receive context selection");
         bank.setFold({true,true,true,ProcessingView::gain},false);
-        for(const auto& size:std::array<juce::Point<int>,7>{{{526,572},{628,704},{768,704},{800,480},{1024,576},{1650,930},{1920,1032}}}){
+        for(const auto& size:std::array<juce::Point<int>,8>{{{526,572},{628,704},{768,704},{800,480},{1024,576},{1650,930},{1920,1032},{1069,1032}}}){
             host.setSize(size.x,size.y);
             const auto dockBounds=dock.getBoundsInParent();
             const NativeMixerStrip* main=nullptr;
@@ -465,6 +465,26 @@ static void probeNativeSoundPad(const juce::var& snapshot,const char* evidencePa
                       "SoundPad pager hit targets never overlap at real responsive widths");
                 check((*item)->isVisible(),"Docked pager action remains visible");
                 prior=b;
+            }
+            const auto firstCap=dock.getChildComponent(0)->getBounds();
+            const auto lastCap=dock.getChildComponent(9)->getBounds();
+            const auto children=dock.getChildren();
+            const auto previous=std::find_if(children.begin(),children.end(),[](auto* c){return c->getTitle()=="Previous SoundPad page";});
+            check(previous!=children.end(),"SoundPad actual pager position");
+            if(previous!=children.end()){
+                const int top=firstCap.getY()-25;
+                const int bottom=(*previous)->getY()-4-lastCap.getBottom();
+                check(top>=10&&bottom>=10&&std::abs(top-bottom)<=1,
+                      "SoundPad pad module has symmetrical header/pager breathing room");
+            }
+            check(firstCap.getWidth()>0&&firstCap.getWidth()==firstCap.getHeight()&&
+                  firstCap.getX()>=10&&dock.getWidth()-lastCap.getRight()>=10&&
+                  std::abs(firstCap.getX()-(dock.getWidth()-lastCap.getRight()))<=1,
+                  "SoundPad module is square and horizontally centered");
+            for(int i=0;i<10;++i){
+                const int step=firstCap.getWidth()+6;
+                check(dock.getChildComponent(i)->getBounds()==firstCap.translated((i%2)*step,(i/2)*step),
+                      "All ten SoundPad caps use square size and equal gutters");
             }
         }
         if(evidencePath){
