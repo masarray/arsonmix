@@ -11,12 +11,12 @@ namespace armix::native_mixer {
 template<class Message>
 class AssistantSpeechQueue final {
 public:
-    bool push(Message message, std::uint32_t now) {
+    bool push(Message message, std::uint32_t now,std::uint32_t ttl=30'000u,std::size_t capacity=4) {
         prune(now);
         for (std::size_t i=0;i<size_;++i)
             if (entries_[i]->message==message) return true;
-        if (size_==entries_.size()) return false;
-        entries_[size_++].emplace(Entry{std::move(message),now});
+        if (size_>=capacity||size_==entries_.size()) return false;
+        entries_[size_++].emplace(Entry{std::move(message),now,ttl});
         return true;
     }
     std::optional<Message> pop(std::uint32_t now) {
@@ -43,15 +43,21 @@ public:
         return static_cast<std::uint32_t>(characters<100?5000:characters>225?10000:1000+40*characters);
     }
 private:
-    struct Entry { Message message; std::uint32_t time; };
+    struct Entry { Message message; std::uint32_t time,ttl; };
     void removeFront() {
         for (std::size_t i=1;i<size_;++i) entries_[i-1]=std::move(entries_[i]);
         entries_[--size_].reset();
     }
     void prune(std::uint32_t now) {
-        while(size_&&now-entries_[0]->time>=30'000u) removeFront();
+        std::size_t kept=0;
+        for(std::size_t i=0;i<size_;++i){
+            if(now-entries_[i]->time>=entries_[i]->ttl)continue;
+            if(kept!=i)entries_[kept]=std::move(entries_[i]);
+            ++kept;
+        }
+        while(size_>kept)entries_[--size_].reset();
     }
-    std::array<std::optional<Entry>,4> entries_{};
+    std::array<std::optional<Entry>,18> entries_{};
     std::size_t size_=0;
 };
 }

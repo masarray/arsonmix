@@ -21,7 +21,7 @@ namespace armix::native_mixer {
 class NativeSmartIoToast final : public juce::Component, private juce::Timer {
 public:
     static constexpr int minimumWidth=168,preferredWidth=410,preferredHeight=148,recoveryHeight=184;
-    enum class Stage { standby, detected, inputPreparing, preparing, deviceReady, routeReady, recovery, vocalPreparing, vocalReady, advice, sessionRestored, speech, outputEvent, goal };
+    enum class Stage { standby, detected, inputPreparing, preparing, deviceReady, routeReady, recovery, vocalPreparing, vocalReady, advice, sessionRestored, speech, outputEvent, setupReceipt, goal };
     static bool useIndonesian(juce::String language,juce::String region){
         language=language.trim().toLowerCase().replaceCharacter('_','-');
         region=region.trim().toUpperCase();
@@ -549,7 +549,9 @@ public:
             if(!speechQueue.empty()||languagePending||phase==Stage::goal||
                 (phase==Stage::standby&&!bubbleDismissed&&(hasActions()||life))||
                 (isNarration(phase)&&!bubbleDismissed)){
-                const bool accepted=speechQueue.push(std::move(message),now);
+                const bool accepted=stage==Stage::setupReceipt?
+                    speechQueue.push(std::move(message),now,90'000u,18):
+                    speechQueue.push(std::move(message),now);
                 if(accepted&&isShowing())scheduleNextFrame(now-started);
                 return accepted;
             }
@@ -572,7 +574,7 @@ private:
         bool operator==(const Speech&)const=default;
     };
     static bool isNarration(Stage stage)noexcept{
-        return stage==Stage::speech||stage==Stage::outputEvent||stage==Stage::advice||stage==Stage::sessionRestored||
+        return stage==Stage::speech||stage==Stage::outputEvent||stage==Stage::setupReceipt||stage==Stage::advice||stage==Stage::sessionRestored||
                stage==Stage::deviceReady||stage==Stage::routeReady||stage==Stage::vocalReady;
     }
     void activateSpeech(const Speech& message){
@@ -590,6 +592,7 @@ private:
         started=juce::Time::getMillisecondCounter();
         prepareBubbleEntrance();
         life=stage==Stage::recovery?0u:(stage==Stage::preparing||stage==Stage::inputPreparing||stage==Stage::vocalPreparing)?30'000u:stage==Stage::detected?8'000u:
+            stage==Stage::setupReceipt?juce::jlimit(3000u,4200u,1800u+30u*static_cast<unsigned>(hint.length())):
             AssistantSpeechQueue<Speech>::readTime(hint.length());
         scheduleNextFrame(0u);
         repaint();
@@ -673,7 +676,7 @@ public:
             case Stage::vocalReady:return local("Vocal FX ready","FX vokal siap");
             case Stage::advice:return local("Setup guidance","Panduan pengaturan");
             case Stage::outputEvent:return local("Audio device","Perangkat audio");
-            case Stage::speech:case Stage::goal:return local("Audio Assistant","Asisten Audio");
+            case Stage::setupReceipt:case Stage::speech:case Stage::goal:return local("Audio Assistant","Asisten Audio");
             case Stage::sessionRestored:return local("Previous mixer restored","Mixer sebelumnya dipulihkan");
             case Stage::detected:return local("Interface detected","Perangkat terdeteksi");
             case Stage::inputPreparing:return local("Routing your mic","Menyambungkan mic");

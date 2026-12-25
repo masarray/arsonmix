@@ -3842,7 +3842,8 @@ public:
     LiveDryRoutingLab::NativeBusResult installNativeBuiltInFx(
             const armix::builtin_fx::NativeBuiltInFx& fx,
             std::uint64_t ep,std::uint64_t pcmRevision,
-            std::uint64_t rosterRevision,armix::mixer::ChannelId id) {
+            std::uint64_t rosterRevision,armix::mixer::ChannelId id,
+            std::span<const unsigned char> authoredState={}) {
         LiveDryRoutingLab::NativeBusResult fail{};
         fail.error=fx.hostUnavailable;
         auto* device=deviceManager_.getCurrentAudioDevice();
@@ -3865,7 +3866,8 @@ public:
             fail.error=fx.unsupportedFormat;return fail;
         }
         try {
-            auto processor=fx.prepare(rate,frames,nullptr,0);
+            auto processor=fx.prepare(rate,frames,authoredState.empty()?nullptr:authoredState.data(),
+                                      static_cast<int>(authoredState.size()));
             if(!processor ||
                processor->getLatencySamples()>armix::dsp::StereoLatencyDelay::maximumSamples) {
                 fail.error=fx.prepareRejected;return fail;

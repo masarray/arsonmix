@@ -1264,8 +1264,13 @@ if(BUILD_TESTING)
       juce::juce_audio_processors juce::juce_recommended_config_flags)
   target_link_libraries(ARMixNativeFxExtensionTests PRIVATE ARMixArVerbCore)
   target_compile_features(ARMixNativeFxExtensionTests PRIVATE cxx_std_20)
+  if(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+    armix_enable_native_antivals(ARMixNativeFxExtensionTests)
+  endif()
   add_test(NAME M4NativeFxCatalogExtensionAndStatePreparation
       COMMAND ARMixNativeFxExtensionTests)
+  add_test(NAME AssistantPortableRecipeNativeSettings
+      COMMAND ARMixNativeFxExtensionTests --assistant-recipe)
   # Vocal Delay uses the same JUCE build and native editor regression in production.
   juce_add_console_app(ARMixNativeVocalDelayTests PRODUCT_NAME "ArSonMix Vocal Delay native editor")
   target_sources(ARMixNativeVocalDelayTests PRIVATE tests/vocal_delay_v2_juce_test.cpp)

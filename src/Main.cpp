@@ -15351,7 +15351,7 @@ private:
     static const char* musicFxCatalog(MusicFxAction action){
         using namespace armix::builtin_fx;
         switch(action){
-            case MusicFxAction::enhancer:return EnhancerProcessor::catalogIdentity;
+            case MusicFxAction::enhancer:return EnhancerV2Processor::catalogIdentity;
             case MusicFxAction::limiter:case MusicFxAction::loudness:return LimiterProcessor::catalogIdentity;
             default:return SonKuSpatialProcessor::catalogIdentity;
         }
@@ -15408,7 +15408,8 @@ private:
         if(offer.action==MusicFxAction::loudness||
            (offer.action==MusicFxAction::enhancer&&offer.instance.isNotEmpty())){
             const auto it=std::find_if(old.begin(),old.end(),[&](const auto& fx){
-                return fx.catalog==cat&&fx.instance==offer.instance&&!fx.bypassed.value_or(true);
+                return (fx.catalog==cat||(offer.action==MusicFxAction::enhancer&&EnhancerProcessor::matchesCatalog(fx.catalog)))&&
+                       fx.instance==offer.instance&&!fx.bypassed.value_or(true);
             });
             if(it==old.end())return noChange();
             const auto slot=static_cast<std::size_t>(it-old.begin());
@@ -15473,13 +15474,14 @@ private:
         }
         const auto has=[&](const char* id){return std::any_of(old.begin(),old.end(),[&](const auto& fx){return fx.catalog==id;});};
         if(old.size()>=8||!p->allows(*row,"LOAD_INSERT")||has(musicFxCatalog(offer.action))||
+           (offer.action==MusicFxAction::enhancer&&std::any_of(old.begin(),old.end(),[](const auto& fx){return EnhancerProcessor::matchesCatalog(fx.catalog);}))||
            (offer.action==MusicFxAction::enhancer&&has(LimiterProcessor::catalogIdentity)))return noChange();
         const auto* factory=findNativeBuiltInFx(cat);
         if(!factory)return noChange();
         auto preset=*factory;
         if(offer.action==MusicFxAction::enhancer)
             preset.prepare=+[](double rate,int frames,const void*,int)->std::unique_ptr<juce::AudioProcessor>{
-                auto fx=prepareNativeBuiltInFx<EnhancerProcessor>(rate,frames,nullptr,0);
+                auto fx=prepareNativeBuiltInFx<EnhancerV2Processor>(rate,frames,nullptr,0);
                 auto* processor=dynamic_cast<EnhancerProcessor*>(fx.get());
                 enhancer::StateCodec::Bytes bytes{};
                 // All five percentage controls at 100%, but trim is dB.
@@ -15600,7 +15602,7 @@ private:
         bool canEnhance=false;
         if(main&&!musicFxOffered_[0]&&musicFxAttempts_[0]<2){
             const auto& fx=main->effects;
-            const auto it=std::find_if(fx.begin(),fx.end(),[](const auto& v){return v.catalog==EnhancerProcessor::catalogIdentity;});
+            const auto it=std::find_if(fx.begin(),fx.end(),[](const auto& v){return EnhancerProcessor::matchesCatalog(v.catalog);});
             if(it!=fx.end()&&!it->bypassed.value_or(true)&&!it->instance.isEmpty()){
                 const auto owner=engine_.leaseNativeVst3Editor(p->epoch,p->revision,
                     armix::mixer::ChannelId{main->id},static_cast<std::size_t>(it-fx.begin()),it->instance);
@@ -15722,44 +15724,55 @@ private:
         const auto exactFx=juce::String(guidedVocalCatalog[static_cast<unsigned>(step)]);
         const auto source=unpatched?GuidedVocalSource::unpatched:
             stereo?GuidedVocalSource::stereo:GuidedVocalSource::mono;
-        if(explicitGoal&&(operation!="insert"||!guidedGoalVocalEffect(mode=="karaoke",source,step)||
-           (step==GuidedVocalFx::noise&&!mic->effects.empty())))return finish(false);
+        if(explicitGoal&&(operation!="insert"||!guidedGoalVocalEffect(mode=="karaoke",source,step)))return finish(false);
         if(operation=="insert"){
-            if(step==GuidedVocalFx::enhancer||step==GuidedVocalFx::limiter)return finish(false); // MAIN only
-            if(mic->effects.size()>=8||!p.allows(*mic,"LOAD_INSERT")||
-               std::any_of(mic->effects.begin(),mic->effects.end(),[&](const auto& effect){
-                    return isGuidedVocalEffect(step,effect.catalog.toStdString());
+            if(!explicitGoal&&!guidedManualVocalEffect(step))return finish(false);
+            const auto* target=explicitGoal?assistantRecipeTarget(p,snap,*mic,step):mic;
+            if(!target||!exact("targetChannelId",target->id)||target->effects.size()>=8||
+               !p.allows(*target,"LOAD_INSERT")||
+               std::any_of(target->effects.begin(),target->effects.end(),[&](const auto& effect){
+                    return isGuidedVocalEffect(step,effect.catalog.toStdString(),explicitGoal);
                }))return finish(false);
             const auto* factory=findNativeBuiltInFx(exactFx);
             if(!factory)return finish(false);
             auto prepared=*factory;
             juce::String preset;
-            if(step==GuidedVocalFx::compressor){
+            std::vector<unsigned char> authored;
+            if(explicitGoal){
+                const auto* music=assistantRecipeMusicTarget(p,snap);
+                const auto musicId=music?music->id:0;
+                // Portable FX state only. Current graph supplies both
+                // sidechain ChannelIds and the actual device format.
+                authored=assistant_recipe::localState(step,mic->id,musicId);
+                if(authored.empty())return finish(false);
+            }else if(step==GuidedVocalFx::compressor){
                 prepared.prepare=+[](double rate,int frames,const void*,int)->std::unique_ptr<juce::AudioProcessor>{
                     auto fx=prepareNativeBuiltInFx<ChannelCompressorProcessor>(rate,frames,nullptr,0);
                     auto* compressor=dynamic_cast<ChannelCompressorProcessor*>(fx.get());
                     if(!compressor)return {};
                     auto cfg=compressor->acceptedSettings();
-                    // Existing singing starter, no automatic gain boost.
                     cfg.thresholdDb=-18.f;cfg.ratio=2.5f;cfg.attackMs=15.f;
                     cfg.releaseMs=110.f;cfg.kneeDb=8.f;cfg.makeupDb=0.f;
                     if(!compressor->applyUnpublishedSettings(cfg))return {};
                     return fx;
                 };
             }
-            if(step==GuidedVocalFx::delay)preset="Smart Live";
-            // Alosis is prepared by its own catalog factory. Leave its program 0 untouched.
-            if(step==GuidedVocalFx::reverb)preset="Default";
-            const auto result=engine_.installNativeBuiltInFx(prepared,p.epoch,p.revision,p.roster,channel);
+            if(!explicitGoal&&step==GuidedVocalFx::delay)preset="Smart Live";
+            if(!explicitGoal&&step==GuidedVocalFx::reverb)preset="Default";
+            const auto result=engine_.installNativeBuiltInFx(prepared,p.epoch,p.revision,p.roster,
+                    armix::mixer::ChannelId{target->id},std::span<const unsigned char>(authored));
             if(!result.accepted)return finish(false);
             const auto after=approvedNativeSnapshot();
             const auto read=MixerProjection::read(after);
-            const auto* row=read?read->find(mic->id):nullptr;
-            const auto size=mic->effects.size();
-            if(!row||read->epoch!=p.epoch||read->workspace!=p.workspace||
+            const auto* row=read?read->find(target->id):nullptr;
+            const auto* afterMic=read?read->find(mic->id):nullptr;
+            const auto* currentTarget=read&&afterMic?assistantRecipeTarget(*read,after,*afterMic,step):nullptr;
+            const auto size=target->effects.size();
+            if(!row||!currentTarget||row->id!=currentTarget->id||read->epoch!=p.epoch||read->workspace!=p.workspace||
                !sameSource(*read,after,mic->id)||row->effects.size()!=size+1||
-               !std::equal(mic->effects.begin(),mic->effects.end(),row->effects.begin())||
-               row->effects.back().catalog!=exactFx||row->effects.back().instance.isEmpty())
+               !std::equal(target->effects.begin(),target->effects.end(),row->effects.begin())||
+               row->effects.back().catalog!=exactFx||row->effects.back().instance.isEmpty()||
+               row->effects.back().bypassed.value_or(true))
                 return finish(false);
             emitApprovedNativeSnapshot();
             return finish(true,row->effects.back().instance,preset);
