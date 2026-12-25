@@ -1,0 +1,69 @@
+name: Assistant owner recipe (isolated native)
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - '.github/workflows/assistant-owner-recipe.yml'
+      - 'src/native_mixer/AssistantKaraokeRecipe.h'
+      - 'src/native_mixer/AssistantVocalGuide.h'
+      - 'src/native_mixer/NativeMixerPilotWindow.h'
+      - 'src/Main.cpp'
+      - 'src/LiveAudioEngine.h'
+      - 'tests/native_fx_registry_extension_test.cpp'
+permissions:
+  contents: read
+concurrency:
+  group: assistant-recipe-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  native-recipe:
+    if: github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'feature/assistant-owner-karaoke-recipe'
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: masarray/antivals
+          ref: 4737176b35bf287a6ab5abd8292b10421912705a
+          path: av-source
+          persist-credentials: false
+      - name: Stage canonical AntiVals atlas
+        shell: pwsh
+        run: |
+          npm install --prefix av-assets --no-save --ignore-scripts @resvg/resvg-js@2.6.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python av-source/tools/build_ui_assets.py av-source/assets/ui/AntiVals-ui.svg av-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node av-source/tools/rasterize_ui.cjs av-ui av-assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile only recipe test and production Main object
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
+          if (!$vs) { throw 'MSVC_NOT_FOUND' }
+          Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          if ((& git rev-parse HEAD).Trim() -ne $env:EXPECTED_SHA) { throw 'RECIPE_SOURCE_MISMATCH' }
+          cmake -S . -B recipe-build -G Ninja -DCMAKE_BUILD_TYPE=Release -C cmake/NativeWindowsPublicCache.cmake -DBUILD_TESTING=ON -DARMIX_NATIVE_MULTIBAND_CANDIDATE=OFF -DARMIX_ASSISTANT_RECIPE_TEST_PRODUCT_SONKU=ON "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          if ($LASTEXITCODE -ne 0) { throw 'RECIPE_CONFIGURE_FAILED' }
+          cmake --build recipe-build --parallel 2 --target ARMixNativeFxExtensionTests
+          if ($LASTEXITCODE -ne 0) { throw 'RECIPE_TARGET_BUILD_FAILED' }
+          ctest --test-dir recipe-build -V --output-on-failure --no-tests=error -R '^AssistantPortableRecipeNativeSettings$'
+          if ($LASTEXITCODE -ne 0) { throw 'RECIPE_NATIVE_CTEST_FAILED' }
+          cmake --build recipe-build --parallel 2 --target CMakeFiles/ARMixConsole.dir/src/Main.cpp.obj
+          if ($LASTEXITCODE -ne 0) { throw 'RECIPE_PRODUCTION_MAIN_COMPILE_FAILED' }
+          Write-Host "ASSISTANT_RECIPE_NATIVE_PASS exact=$env:EXPECTED_SHA (not full app/FAT)"

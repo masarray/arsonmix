@@ -9,6 +9,36 @@ WIN32_HEADER=(ROOT/"src/NativeFxWin32Owner.h").read_text(encoding="utf-8")
 WIN32=(ROOT/"src/NativeFxWin32Owner.cpp").read_text(encoding="utf-8")
 
 class NativeFxWindowLifecycle(unittest.TestCase):
+    def test_enhancer_v2_peer_created_after_authored_face_size(self):
+        ctor=HOST.split("PluginEditorWindow (const juce::String& title",1)[1].split(
+            "void present (bool centreOnMixer",1)[0]
+        self.assertIn("!isEnhancerV2Faceplate(editorOwner.get())",ctor)
+        self.assertLess(ctor.index("setContentNonOwned (editor, true);"),
+                        ctor.index("mountHardwareFaceplatePeer();"))
+        face=(ROOT/"src/NativeFxFaceplateWindow.h").read_text(encoding="utf-8")
+        mount=face.split("void mountHardwareFaceplatePeer()",1)[1].split("void refreshHardwareFaceplateRegion",1)[0]
+        self.assertLess(mount.index("setOpaque(true)"),mount.index("addToDesktop()"))
+        self.assertIn("enhancerPreferredSize_",HOST)
+        self.assertIn("juce::createSnapshotOfNativeWindow", (ROOT/"tests/native_enhancer_editor_test.cpp").read_text(encoding="utf-8"))
+
+    def test_enhancer_opaque_peer_clips_to_cached_artwork_not_a_generic_round_rect(self):
+        face=(ROOT/"src/NativeFxFaceplateWindow.h").read_text(encoding="utf-8")
+        editor=(ROOT/"engine/builtin_fx/EnhancerNativeEditor.h").read_text(encoding="utf-8")
+        silhouette=(ROOT/"src/NativeArtworkSilhouette.h").read_text(encoding="utf-8")
+        refresh=face.split("void refreshHardwareFaceplateRegion()",1)[1].split("void paint(",1)[0]
+        self.assertIn('return artwork("body_bass_light_apertures_png");',editor)
+        self.assertIn('drawPhoto(g,chassisArtwork(),{0,0,1860,846});',editor)
+        self.assertIn("if(hwnd!=artworkPeer_||pixels!=artworkPixels_)",refresh)
+        self.assertIn("hardwareArtworkRegion(hardwareArtwork_,pixels.width,pixels.height)",refresh)
+        self.assertIn("!artworkApplied_&&!artworkRects_.empty()",refresh)
+        self.assertIn("clipHardwareArtworkWindow(hwnd,pixels,artworkRects_.data()",refresh)
+        self.assertNotIn("clipHardwareWindow(",refresh)
+        self.assertIn("opaqueEdgeCoverage=128",silhouette)
+        self.assertIn("alpha[start+std::size_t(x)]!=exterior",silhouette)
+        self.assertIn("ExtCreateRegion",WIN32)
+        self.assertIn("pixels!=hardwareWindowClientPixels(hwnd)",WIN32)
+        self.assertIn("if(enhancerFaceplate_||benderFaceplate_)benderScale_",HOST)
+
     def test_juce_active_editor_registration_released_before_deletion(self):
         self.assertIn("editor->processor.editorBeingDeleted(editor);",OWNER)
         self.assertLess(OWNER.index("editor->processor.editorBeingDeleted(editor);"),
@@ -36,8 +66,16 @@ class NativeFxWindowLifecycle(unittest.TestCase):
     def test_vendor_editor_initial_size_is_content_owned(self):
         ctor=HOST.split("PluginEditorWindow (const juce::String& title",1)[1].split(
             "void present (bool centreOnMixer",1)[0]
-        self.assertLess(ctor.index("setResizable (!geq&&editor->isResizable(), false);"),
+        self.assertLess(ctor.index("setResizable (!enhancerFaceplate_&&!geq&&editor->isResizable(), false);"),
                         ctor.index("setContentNonOwned (editor, true);"))
+        self.assertIn("if(auto* enhancer=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor))",ctor)
+        self.assertLess(ctor.index("setTransparentFaceplate(enhancer->chassisArtwork());"),
+                        ctor.index("setContentNonOwned (editor, true);"))
+        face=(ROOT/"src/NativeFxFaceplateWindow.h").read_text(encoding="utf-8")
+        self.assertIn("setOpaque(false)",face)
+        self.assertIn("setColour(juce::ResizableWindow::backgroundColourId,juce::Colours::transparentBlack)",face)
+        self.assertIn("if(!transparentFaceplate_)juce::DocumentWindow::paint(g);",face)
+        self.assertIn("if(!transparentFaceplate_)juce::DocumentWindow::paintOverChildren(g);",face)
         self.assertIn("auto* geq=svgFaceSizing?dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor):nullptr;",ctor)
         self.assertIn("}else setContentNonOwned (editor, true);",ctor)
         self.assertLess(ctor.index("if(!editor->isResizable())"),

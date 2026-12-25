@@ -128,7 +128,8 @@ class LandingReleaseContract(unittest.TestCase):
             else:
                 self.assertNotIn("github.com/masarray/arsonmix/issues", html)
                 report = community["origin"] + "/new-topic?category_id=" + str(community["categories"]["feedback"]["id"])
-                self.assertEqual(html.count('href="' + report + '"'), 2)
+                for jenis in ("Laporan%20masalah", "Usulan%20fitur"):
+                    self.assertEqual(html.count('href="' + report + "&amp;jenis=" + jenis + '"'), 1)
                 self.assertIn("Report a problem", html)
                 self.assertIn("Suggest a feature", html)
             self.assertIn("prefers-reduced-motion", css)

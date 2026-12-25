@@ -9,6 +9,7 @@
 #include "../src/SonKuNativeBridgeContract.h"
 #include "../src/NativeOwnedFloatingWindow.h"
 #include "../engine/core/LiveChannelFxGraph.h"
+#include "../engine/core/RealtimeRenderPermit.h"
 #include <cassert>
 #include <limits>
 #include <cmath>
@@ -17,6 +18,7 @@
 #include <cstdio>
 #include <memory>
 #include <array>
+#include <string_view>
 
 using armix::builtin_fx::ImerSipP92Processor;
 using armix::builtin_fx::imersipP92ReferenceScene;
@@ -105,6 +107,40 @@ static void sonkuProductIsolation(int rate) {
     restored.releaseResources();
 #endif
     sonku->releaseResources();
+}
+
+// Actual production-profile spatial owners: save accepted controls while
+// a live callback permit is held, and never serialize an unacknowledged edit.
+template<class Processor> static void liveSpatialPersistence(int rate) {
+    using Owner=armix::mixer::LiveChannelFxGraph::FxInstance;
+    auto processor=std::make_unique<Processor>();
+    auto* spatial=processor.get();
+    spatial->setRateAndBufferSizeDetails(rate,128);
+    spatial->prepareToPlay(rate,128);
+    assert(spatial->isReady());
+    Owner fx(std::move(processor),Processor::catalogIdentity,spatial->getName(),128);
+    assert(fx.supportsLiveStateSnapshot());
+    auto next=spatial->acceptedSettings();next.outputTrim*=.95f;
+    assert(spatial->queueSettings(next,101));
+    juce::MemoryBlock bytes;
+    assert(!fx.captureLiveState(bytes));
+    std::array<float,128> left{},right{};left.fill(.1f);right.fill(.1f);
+    fx.render(left.data(),right.data(),128);
+    assert(!fx.captureLiveState(bytes));
+    armix::builtin_fx::SonKuSpatialProcessor::Completion ack{};
+    assert(spatial->pollCompletion(ack)&&ack.applied&&ack.requestId==101);
+    assert(spatial->acceptedSettings().outputTrim==next.outputTrim);
+    {
+        armix::rt::RealtimeRenderPermit held(fx.processing);assert(held);
+        assert(fx.captureLiveState(bytes)&&!bytes.isEmpty());
+    }
+    auto restored=std::make_unique<Processor>();
+    restored->setRateAndBufferSizeDetails(rate,128);restored->prepareToPlay(rate,128);
+    assert(restored->isReady()&&restored->restoreUnpublishedState(bytes.getData(),static_cast<int>(bytes.getSize())));
+    assert(restored->acceptedSettings().outputTrim==next.outputTrim);
+    juce::MemoryBlock roundtrip;restored->getStateInformation(roundtrip);
+    assert(roundtrip==bytes);
+    restored->releaseResources();
 }
 
 static void nativeParity(int rate) {
@@ -663,8 +699,16 @@ static void verifyOwnedImmerSIBPresentation() {
     std::puts("P0_IMMERSIB_ACTUAL_JUCE_OWNED_REOPEN_PASS cycles=100 owners=2 recreated=10");
 }
 #endif
-int main() {
+int main(int argc,char** argv) {
     juce::ScopedJuceInitialiser_GUI gui;
+    if(argc==2&&std::string_view(argv[1])=="--live-save-regression"){
+        for(int rate:{44100,48000}){
+            liveSpatialPersistence<armix::builtin_fx::SonKuSpatialProcessor>(rate);
+            liveSpatialPersistence<ImerSipP92Processor>(rate);
+        }
+        std::puts("SPATIAL_LIVE_SAVE_RECEIPT_PASS");
+        return 0;
+    }
 #if defined(_WIN32)
     verifyOwnedImmerSIBPresentation();
 #endif

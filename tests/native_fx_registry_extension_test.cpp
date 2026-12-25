@@ -3,11 +3,13 @@
 #undef NDEBUG
 #endif
 #include "../src/NativeBuiltInFx.h"
+#include "../src/native_mixer/AssistantKaraokeRecipe.h"
 #include "../engine/builtin_fx/KeyControlProcessor.h"
 #include "../src/NativeFxControlRequest.h"
 #include "../src/DeEzzerNativeBridgeContract.h"
 #include "../src/EnhancerNativeBridgeContract.h"
 #include "../engine/core/LiveChannelFxGraph.h"
+#include "../engine/core/RealtimeRenderPermit.h"
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -649,15 +651,19 @@ static void verifyDeEzzerNativeInsert() {
         assert(typed->queue(command));
         juce::MemoryBlock captured;
         assert(!fx.tryCaptureState(captured)); // pending command blocks Show capture
+        assert(!fx.captureLiveState(captured));
         fx.bypassFade.prepare(true,rate,0);
         fx.bypassRequested.store(true,std::memory_order_relaxed);
         l.fill(.125f);r.fill(-.125f);a=l;b=r;
         fx.render(l.data(),r.data(),128);
         assert(l==a&&r==b); // audience dry even with continuous detector processing
         assert(!fx.tryCaptureState(captured)); // pending ACK still blocks capture
+        assert(!fx.captureLiveState(captured));
         Ack ack;assert(typed->pollAck(ack)&&ack.code==AckCode::Applied&&ack.sequence==command.sequence);
         assert(!typed->pollAck(ack)); // bypass hook and processBlock never double-consume
         assert(fx.tryCaptureState(captured)&&captured.getSize()==StateCodec::Bytes{}.size());
+        {armix::rt::RealtimeRenderPermit held(fx.processing);assert(held);
+         juce::MemoryBlock live;assert(fx.captureLiveState(live)&&live==captured);}
         auto restored=descriptor->prepare(rate,128,captured.getData(),static_cast<int>(captured.getSize()));
         assert(restored);
         juce::MemoryBlock roundtrip;restored->getStateInformation(roundtrip);
@@ -704,6 +710,8 @@ static void verifyVocalDelayNativeInsert() {
     assert(l[0]==.1f&&r[0]==-.1f&&!fx.tryCaptureState(captured));
     typed->serviceSingerControl();typed->endSingerEditor();
     assert(fx.tryCaptureState(captured)&&captured.getSize()==48);
+    {armix::rt::RealtimeRenderPermit held(fx.processing);assert(held);
+     juce::MemoryBlock live;assert(fx.captureLiveState(live)&&live==captured);}
     auto detached=descriptor->prepare(48000.,128,captured.getData(),48);
     auto* editorOwner=dynamic_cast<vd::JuceVocalDelayProcessor*>(detached.get());
     assert(editorOwner&&editorOwner->isDetached()&&editorOwner->beginSingerEditor());
@@ -946,8 +954,55 @@ static void verifyPerformanceLease(){
     };
     for(int i=0;i<3;++i){if(i%2){run(true);run(false);}else{run(false);run(true);}}
 }
-int main() {
+// Native factory validation: the authored per-effect settings must decode
+// and prepare on the selected device rate, not just parse in the UI.
+static void verifyPortableAssistantRecipe(){
+    using namespace armix::native_mixer;
+    bool allPrepared=true;
+    for(double rate:{44100.,48000.}){
+        unsigned prepared=0;
+        for(unsigned i=0;i<static_cast<unsigned>(GuidedVocalFx::done);++i){
+            const auto step=static_cast<GuidedVocalFx>(i);
+            if(!guidedGoalVocalEffect(true,GuidedVocalSource::mono,step))continue;
+            const auto* factory=armix::builtin_fx::findNativeBuiltInFx(guidedVocalCatalog[i]);
+            if(!factory)continue; // optional/private FX are not in all test profiles
+            auto state=assistant_recipe::localState(step,101,207);
+            assert(!state.empty());
+            auto effect=factory->prepare(rate,128,state.data(),static_cast<int>(state.size()));
+            if(!effect){
+                const auto defaultEffect=factory->prepare(rate,128,nullptr,0);
+                std::fprintf(stderr,"RECIPE_PREPARE_FAIL %s %.0f bytes=%zu defaultReady=%d\n",factory->id,rate,state.size(),int(bool(defaultEffect)));
+                allPrepared=false;
+                continue;
+            }
+            std::printf("RECIPE_PREPARED %s %.0f\n",factory->id,rate);
+            ++prepared;
+        }
+        constexpr unsigned expected=9
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+            +1
+#endif
+#if defined(ARMIX_NATIVE_DYNAMIC_EQ_CANDIDATE)
+            +1
+#endif
+#if defined(ARMIX_NATIVE_ENHANCER_CANDIDATE)
+            +1
+#endif
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+            +1
+#endif
+            ;
+        if(prepared!=expected){std::fprintf(stderr,"RECIPE_COUNT_FAIL %.0f got=%u expected=%u\n",rate,prepared,expected);allPrepared=false;}
+        else std::printf("ASSISTANT_PORTABLE_RECIPE_PASS %.0f %u\n",rate,prepared);
+    }
+    assert(allPrepared);
+}
+int main(int argc,char** argv) {
     juce::ScopedJuceInitialiser_GUI init;
+    if(argc==2&&std::string_view(argv[1])=="--assistant-recipe"){
+        verifyPortableAssistantRecipe();return 0;
+    }
+    verifyPortableAssistantRecipe();
     verifyPerformanceLease();
     verifyKeyControlCandidateLease();
     verifyNativeMidiScalarLease<armix::builtin_fx::ChannelCompressorProcessor>("threshold","ratio");
@@ -982,6 +1037,25 @@ int main() {
         arverb::parameterInfo(arverb::Parameter::Mix).id,arverb::parameterInfo(arverb::Parameter::Size).id);
     verifyVocalDelayNativeInsert();
     verifyDeEzzerNativeInsert();
+    // The previously unsupported native FX (including wet delay return)
+    // must support complete live Save. The processing flag simulates the
+    // active audio owner and proves state capture cannot gate the callback.
+    for(const auto& descriptor:armix::builtin_fx::nativeBuiltInFx){
+        const std::string_view id=descriptor.id;
+        using namespace armix::builtin_fx;
+        if(id!=DeEzzerProcessor::catalogIdentity&&id!=GuitarRigProcessor::catalogIdentity&&
+           id!=vocal_delay::JuceVocalDelayProcessor::catalogIdentity&&
+           id!=vocal_delay::JuceVocalDelayProcessor::wetReturnIdentity)continue;
+        auto processor=descriptor.prepare(48000.,128,nullptr,0);assert(processor);
+        armix::mixer::LiveChannelFxGraph::FxInstance fx(std::move(processor),descriptor.id,descriptor.name,128);
+        juce::MemoryBlock bytes;
+        {armix::rt::RealtimeRenderPermit held(fx.processing);assert(held);
+         assert(fx.supportsLiveStateSnapshot()&&fx.captureLiveState(bytes)&&!bytes.isEmpty());}
+        auto reopened=descriptor.prepare(48000.,128,bytes.getData(),static_cast<int>(bytes.getSize()));
+        assert(reopened);
+        juce::MemoryBlock restored;reopened->getStateInformation(restored);
+        assert(restored==bytes);
+    }
 #if defined(ARMIX_NATIVE_ENHANCER_CANDIDATE)
     verifyEnhancerNativeInsert();
 #else

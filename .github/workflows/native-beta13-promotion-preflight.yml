@@ -1,0 +1,204 @@
+name: Native Beta.13 release custody
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-beta13-promotion-preflight.yml'
+      - 'scripts/verify_native_beta13_receipt.py'
+      - 'scripts/stage_native_beta13_release.py'
+      - 'docs/releases/v0.5.0-beta.13.md'
+      - 'tests/test_release_catalog.py'
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [verify, publish-manual-beta]
+        default: verify
+
+concurrency:
+  group: native-beta13-${{ github.event_name == 'pull_request' && 'preflight' || 'manual' }}
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+
+jobs:
+  verify-candidate:
+    if: >-
+      github.repository == 'masarray/arsonmix' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+        github.head_ref == 'qualification/native-beta13-promotion') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor_id == '258017373' && github.triggering_actor == 'masarray') ||
+       (github.event_name == 'issue_comment' && github.ref == 'refs/heads/main' &&
+       github.actor_id == '258017373' && github.triggering_actor == 'masarray' &&
+       github.event.issue.number == 450 && !github.event.issue.pull_request &&
+       github.event.comment.author_association == 'OWNER' && github.event.comment.user.id == 258017373 &&
+       github.event.comment.body == '/arsonmix-publish-native-beta13 2e0d62ca45c9504869dda0e2594fceca7ba07d61'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SOURCE: 2e0d62ca45c9504869dda0e2594fceca7ba07d61
+      RUN_ID: '51613007878'
+      ARTIFACT_ID: '17780725446'
+      ARTIFACT_SHA: 7b0d16240c68697e334699c77f013ac41202157a131e4ba809730c02592f90c4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify canonical source, exact Actions producer and artifact identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/pulls/1477" |
+            jq -e --arg sha "$SOURCE" '
+              .merged == true and .head.sha == $sha and .base.ref == "main" and
+              .head.repo.full_name == "masarray/arsonmix"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/compare/$SOURCE...main" |
+            jq -e --arg sha "$SOURCE" '.behind_by == 0 and .merge_base_commit.sha == $sha' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" |
+            jq -e --arg sha "$SOURCE" '
+              .head_sha == $sha and .head_branch == "qualification/native-windows-beta13" and
+              .path == ".github/workflows/native-mixer-hardware.yml" and
+              .event == "pull_request" and .conclusion == "success" and
+              .repository.full_name == "masarray/arsonmix" and .head_repository.full_name == "masarray/arsonmix"' >/dev/null
+          UI_SOURCE="$SOURCE"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51613588395" |
+            jq -e --arg sha "$UI_SOURCE" '
+              .head_sha == $sha and .head_branch == "qualification/native-windows-beta13" and
+              .path == ".github/workflows/ui-smoke.yml" and
+              .event == "workflow_dispatch" and .conclusion == "success" and
+              .repository.full_name == "masarray/arsonmix"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51613947167" |
+            jq -e '.head_sha == "e3b99c0972d2a3be2730c7784b593536cf758ca1" and .head_branch == "qualification/beta13-runtime-2e0d62c-av" and .path == ".github/workflows/beta13-runtime-av.yml" and .event == "push" and .conclusion == "success" and .repository.full_name == "masarray/arsonmix"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51613947167/jobs?per_page=100" |
+            jq -e '[.jobs[] | select(.conclusion=="success" and (.id==159532859758))] | length == 1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51615113665" |
+            jq -e '.head_sha == "61ccb45b5076ea72d5f58554f0e047d5e6d367d7" and .head_branch == "qualification/beta13-app-av" and .path == ".github/workflows/beta13-app-av.yml" and .event == "push" and .conclusion == "success" and .repository.full_name == "masarray/arsonmix"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51615113665/jobs?per_page=100" |
+            jq -e '[.jobs[] | select(.conclusion=="success" and (.id==159536807206))] | length == 1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51616024078" |
+            jq -e '.head_sha == "ef6477b15eb3930bd86a122b883dda0e9fac5e1d" and .head_branch == "qualification/beta13-setup-av" and .path == ".github/workflows/beta13-setup-av.yml" and .event == "push" and .conclusion == "success" and .repository.full_name == "masarray/arsonmix"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51616024078/jobs?per_page=100" |
+            jq -e '[.jobs[] | select(.conclusion=="success" and (.id==159539816451))] | length == 1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51280980975" |
+            jq -e '.head_sha == "0d8d72cf689ed3f36a1fe6ad539d4f3e59744e69" and .head_branch == "qualification/standard-cef-candidate-av" and .path == ".github/workflows/standard-cef-candidate-av.yml" and .event == "push" and .conclusion == "success" and .repository.full_name == "masarray/arsonmix"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51280980975/jobs?per_page=100" |
+            jq -e '[.jobs[] | select(.conclusion=="success" and (.id==158408301693))] | length == 1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51281391148" |
+            jq -e '.head_sha == "00ed12eb14e836352dd2cbcabe36b8b589c3f3b3" and .head_branch == "qualification/standard-release-input-av" and .path == ".github/workflows/standard-release-input-av.yml" and .event == "push" and .conclusion == "success" and .repository.full_name == "masarray/arsonmix"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51281391148/jobs?per_page=100" |
+            jq -e '[.jobs[] | select(.conclusion=="success" and (.id==158409694305))] | length == 1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51284803142" |
+            jq -e '.head_sha == "0094c2223c0a5f40ff6b7a0218f3808d9bec870d" and .head_branch == "qualification/standard-release-input-av" and .path == ".github/workflows/standard-release-input-av.yml" and .event == "push" and .conclusion == "success" and .repository.full_name == "masarray/arsonmix"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51284803142/jobs?per_page=100" |
+            jq -e '[.jobs[] | select(.conclusion=="success" and (.id==158420993074))] | length == 1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" |
+            jq -e --arg sha "$SOURCE" '[.artifacts[] | select(.id==17779786964 and .name==("ArSonMix-BrowserRuntime-FIELD-"+$sha) and .digest=="sha256:6d5d7b892b2aa25431af6d767647eb817f9f62fa097b4612a55f94609995bc0e")] | length == 1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" |
+            jq -e --arg sha "$SOURCE" '[.artifacts[] | select(.id==17780360928 and .name==("ArSonMix-NativeSVG-JUCE-FIELD-"+$sha) and .digest=="sha256:b802fd31b336aa44175b9cfd05d52e527c658319418d4722fd1788adefc00551")] | length == 1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51613588395/jobs?per_page=100" |
+            jq -e '[.jobs[] | select(.name == "Full Chromium /preview/ visual and interaction qualification" and .conclusion == "success")] | length == 1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" |
+            jq -e --arg id "$ARTIFACT_ID" --arg sha "$SOURCE" --arg digest "sha256:$ARTIFACT_SHA" '
+              [.artifacts[] | select((.id | tostring) == $id and
+                .name == ("ArSonMix-NativeSVG-Setup-PREVIEW-" + $sha) and
+                .expired == false and .digest == $digest)] | length == 1' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/native-beta13-candidate.zip"
+      - name: Verify exact Setup and installed migration evidence
+        run: python3 scripts/verify_native_beta13_receipt.py "$RUNNER_TEMP/native-beta13-candidate.zip"
+      - name: Report scope
+        run: |
+          printf '%s\n' "Verified candidate $SOURCE" "Read-only qualification; no release, tag, update feed or full physical FAT claim." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Assemble single-Setup release and source custody sidecars
+        run: python3 scripts/stage_native_beta13_release.py stage "$RUNNER_TEMP/native-beta13-candidate.zip" "$RUNNER_TEMP/native-beta13-stage"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'issue_comment' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'publish-manual-beta')
+        with:
+          name: native-beta13-verified-stage
+          path: ${{ runner.temp }}/native-beta13-stage/*
+          if-no-files-found: error
+          retention-days: 2
+
+  publish:
+    needs: verify-candidate
+    if: >-
+      github.repository == 'masarray/arsonmix' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.actor_id == '258017373' && github.triggering_actor == 'masarray' &&
+      inputs.mode == 'publish-manual-beta') ||
+      (github.event_name == 'issue_comment' && github.ref == 'refs/heads/main' &&
+       github.actor_id == '258017373' && github.triggering_actor == 'masarray' &&
+       github.event.issue.number == 450 && !github.event.issue.pull_request &&
+       github.event.comment.author_association == 'OWNER' && github.event.comment.user.id == 258017373 &&
+       github.event.comment.body == '/arsonmix-publish-native-beta13 2e0d62ca45c9504869dda0e2594fceca7ba07d61'))
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      TAG: v0.5.0-beta.13
+      SOURCE: 2e0d62ca45c9504869dda0e2594fceca7ba07d61
+      INSTALLER: ArSonMix-v0.5.0-beta.13-Windows-x64-Setup.exe
+      PREDICATE: https://github.com/masarray/arsonmix/vocab/native-release-custody/v1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: native-beta13-verified-stage
+          path: release
+      - name: Recheck transferred installer and sidecars
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cd release
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 6
+          sha256sum --strict --check SHA256SUMS.txt
+          printf '%s  %s\n' '4350b8beaffb38e4101d34723812a5cf0872205505ebe5cdab1b5e4a60bad1e9' "$INSTALLER" | sha256sum --check
+      - name: Attest custody, not a new build or physical qualification
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: release/*
+          predicate-type: ${{ env.PREDICATE }}
+          predicate-path: release/RELEASE_CUSTODY.json
+      - name: Verify signer and every remotely uploaded byte before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for subject in release/*; do
+            gh attestation verify "$subject" --repo "$GITHUB_REPOSITORY" \
+              --predicate-type "$PREDICATE" --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
+              --signer-digest "$GITHUB_SHA" --deny-self-hosted-runners \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/native-beta13-promotion-preflight.yml"
+          done
+          remote_main="$(git ls-remote origin refs/heads/main)"
+          test "${remote_main%%$'\t'*}" = "$GITHUB_SHA"
+          existing_tag="$(git ls-remote --tags origin "refs/tags/$TAG" "refs/tags/$TAG^{}")"
+          test -z "$existing_tag"
+          get_releases() { gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100"; }
+          get_releases | jq -se --arg tag "$TAG" '[flatten[]|select(.tag_name==$tag)]|length==0' >/dev/null
+          gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" --target "$SOURCE" \
+            --title "ArSonMix $TAG · Native Windows" --notes-file "docs/releases/$TAG.md" --prerelease --latest=false --draft
+          get_releases | jq -se --arg tag "$TAG" '[flatten[]|select(.tag_name==$tag)]|if length==1 then .[0] else error("release identity") end' > "$RUNNER_TEMP/native-draft.json"
+          python3 scripts/stage_native_beta13_release.py check-remote release "$RUNNER_TEMP/native-draft.json" draft
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/native-public.json"
+          python3 scripts/stage_native_beta13_release.py check-remote release "$RUNNER_TEMP/native-public.json" public
+          tag_ref="$(git ls-remote origin "refs/tags/$TAG")"
+          test "${tag_ref%%$'\t'*}" = "$SOURCE"
+          jq -r .html_url "$RUNNER_TEMP/native-public.json" >> "$GITHUB_STEP_SUMMARY"

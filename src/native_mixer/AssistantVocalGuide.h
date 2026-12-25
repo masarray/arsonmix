@@ -7,27 +7,46 @@
 #include <string_view>
 
 namespace armix::native_mixer {
-enum class GuidedVocalFx : unsigned { noise, compressor, eq, reverb, delay, enhancer, limiter, done };
+// Ordered, portable karaoke recipe. EQ remains available to the manual vocal guide,
+// not an extra insert on top of the owner's reference rack.
+enum class GuidedVocalFx : unsigned {
+    noise, compressor, eq, pitch, reverb, delay, reverbSis, deEzzer,
+    browserDucker, browser8D, mainDynamicEq, mainDeEzzer, enhancer, limiter, done
+};
+enum class GuidedFxTarget { mic, browser, main };
 inline constexpr std::array guidedVocalCatalog{
     "armix.builtin.anti-noiz.v1","armix.builtin.channel-compressor.v1",
-    "armix.builtin.channel-eq.v1","armix.builtin.alosis-reverb.v2",
-    "armix.builtin.vocal-delay.v2","armix.builtin.enhancer.v1","armix.builtin.limiter.v1"};
-constexpr bool isGuidedVocalEffect(GuidedVocalFx step,std::string_view catalog) noexcept {
+    "armix.builtin.channel-eq.v1","armix.builtin.antivals.v1",
+    "armix.builtin.alosis-reverb.v2","armix.builtin.vocal-delay.v2",
+    "armix.builtin.vocal-reverb.v1","armix.builtin.de-ezzer.v1",
+    "armix.builtin.auto-ducker.v1","armix.builtin.8d-sonku.v1",
+    "armix.builtin.dynamic-eq.v1","armix.builtin.de-ezzer.v1",
+    "armix.builtin.enhancer.v2","armix.builtin.limiter.v1"};
+constexpr GuidedFxTarget guidedFxTarget(GuidedVocalFx fx) noexcept {
+    return fx>=GuidedVocalFx::mainDynamicEq?GuidedFxTarget::main:
+           fx>=GuidedVocalFx::browserDucker?GuidedFxTarget::browser:GuidedFxTarget::mic;
+}
+constexpr bool isGuidedVocalEffect(GuidedVocalFx step,std::string_view catalog,bool exactRecipe=false) noexcept {
     const auto i=static_cast<unsigned>(step);
     if(i>=guidedVocalCatalog.size())return false;
     return catalog==guidedVocalCatalog[i]||
-        (step==GuidedVocalFx::reverb&&catalog=="armix.builtin.vocal-reverb.v1")||
-        (step==GuidedVocalFx::delay&&catalog=="armix.builtin.vocal-throw.v1");
+        (!exactRecipe&&step==GuidedVocalFx::reverb&&catalog=="armix.builtin.vocal-reverb.v1")||
+        (step==GuidedVocalFx::delay&&catalog=="armix.builtin.vocal-throw.v1")||
+        (step==GuidedVocalFx::enhancer&&catalog=="armix.builtin.enhancer.v1");
 }
-// Karaoke extends the starter without copying physical pins, user settings,
-// or routing the example's private player decks. An empty strip can be
-// prepared before the mic arrives; time-based delay needs a confirmed source.
 enum class GuidedVocalSource { unpatched, mono, stereo };
 constexpr bool guidedGoalVocalEffect(bool karaoke,GuidedVocalSource source,GuidedVocalFx fx) noexcept {
-    return fx==GuidedVocalFx::compressor||
-        (karaoke&&(fx==GuidedVocalFx::reverb||
-            (fx==GuidedVocalFx::delay&&source!=GuidedVocalSource::unpatched)||
-            (fx==GuidedVocalFx::noise&&source==GuidedVocalSource::mono)));
+    if(fx==GuidedVocalFx::done||fx==GuidedVocalFx::eq)return false;
+    // An empty mic strip may be set up before the microphone is connected.
+    // A pre-existing stereo physical source is preserved; don't tune or
+    // noise-gate a stereo line/music input as if it were a mono microphone.
+    if(source==GuidedVocalSource::stereo&&(fx==GuidedVocalFx::noise||fx==GuidedVocalFx::pitch))return false;
+    if(karaoke)return true;
+    return fx==GuidedVocalFx::noise||fx==GuidedVocalFx::compressor||fx==GuidedVocalFx::deEzzer;
+}
+constexpr bool guidedManualVocalEffect(GuidedVocalFx fx) noexcept {
+    return fx==GuidedVocalFx::noise||fx==GuidedVocalFx::compressor||fx==GuidedVocalFx::eq||
+           fx==GuidedVocalFx::reverb||fx==GuidedVocalFx::delay||fx==GuidedVocalFx::deEzzer;
 }
 // CONTROL only: prove changing signal on the accepted mic strip, not speech
 // recognition. The caller rejects stale route, meters and other incoming WIRE.

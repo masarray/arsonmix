@@ -55,6 +55,8 @@ public:
     bool requiresContinuousBypassProcessing() const noexcept override {return true;}
     void onRealtimeBypass(bool requested,bool fully) noexcept override {fullyBypassed_=fully;if(requested||fully)insert_.cancelInlineAudio();}
     void sealForRealtime() noexcept override {insert_.seal();}
+    // acceptedState() is CONTROL-owned; no lock or DSP access during live Save.
+    bool supportsLiveStateSnapshot() const noexcept override {return true;}
     bool stateSnapshotQuiescent() const noexcept override {return insert_.stateSnapshotQuiescent();}
     bool isReady() const noexcept {return ready_;}
     bool queue(const de_ezzer::Command& cmd) noexcept {if(midiPending()||!ready_||!insert_.submit(cmd))return false;

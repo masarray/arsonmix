@@ -1264,8 +1264,21 @@ if(BUILD_TESTING)
       juce::juce_audio_processors juce::juce_recommended_config_flags)
   target_link_libraries(ARMixNativeFxExtensionTests PRIVATE ARMixArVerbCore)
   target_compile_features(ARMixNativeFxExtensionTests PRIVATE cxx_std_20)
+  if(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+    armix_enable_native_antivals(ARMixNativeFxExtensionTests)
+  endif()
+  # Isolated recipe lane tests the exact shipping SonKu state schema; normal M4
+  # retains its historical v1/v2 coverage. No global research flags or publish identity.
+  option(ARMIX_ASSISTANT_RECIPE_TEST_PRODUCT_SONKU "Use approved product SonKu flags in isolated recipe test" OFF)
+  if(ARMIX_ASSISTANT_RECIPE_TEST_PRODUCT_SONKU AND ARMIX_SONKU_APPROVED_P99_MAIN)
+    get_target_property(assistant_sonku_flags ARMixConsole COMPILE_DEFINITIONS)
+    list(FILTER assistant_sonku_flags INCLUDE REGEX "^(ARMIX_SONKU_EXPERIMENTAL_|SONKU_P)")
+    target_compile_definitions(ARMixNativeFxExtensionTests PRIVATE ${assistant_sonku_flags})
+  endif()
   add_test(NAME M4NativeFxCatalogExtensionAndStatePreparation
       COMMAND ARMixNativeFxExtensionTests)
+  add_test(NAME AssistantPortableRecipeNativeSettings
+      COMMAND ARMixNativeFxExtensionTests --assistant-recipe)
   # Vocal Delay uses the same JUCE build and native editor regression in production.
   juce_add_console_app(ARMixNativeVocalDelayTests PRODUCT_NAME "ArSonMix Vocal Delay native editor")
   target_sources(ARMixNativeVocalDelayTests PRIVATE tests/vocal_delay_v2_juce_test.cpp)
@@ -1329,6 +1342,8 @@ if(BUILD_TESTING)
         PRIVATE ${IMMERSIB_RC_DEFINES})
     add_test(NAME NativeImmerSIBJucePresetACKStateAndBypass
         COMMAND ARMixImerSipP92NativeTests)
+    add_test(NAME NativeSpatialLiveSaveReceipt
+        COMMAND ARMixImerSipP92NativeTests --live-save-regression)
     add_executable(ARMixImmerSIBP99NativeSonicGate
         tests/immersib_p98_native_sonic_gate.cpp)
     target_compile_features(ARMixImmerSIBP99NativeSonicGate PRIVATE cxx_std_20)
@@ -2407,6 +2422,8 @@ if(BUILD_TESTING)
     target_link_libraries(ARMixDurableMixerSessionTests PRIVATE ARMixReverbInterFont)
   endif()
   add_test(NAME P0DynamicMixerSessionDocumentAndCrashSafeRecovery COMMAND ARMixDurableMixerSessionTests)
+  add_test(NAME P0LivePortableMixerSaveOverwriteAndRecovery
+      COMMAND ARMixDurableMixerSessionTests --live-save-regression)
   # H1 OS-global shortcut registration and stable identity are control-only.
   juce_add_console_app(ARMixNativeHotkeyTests PRODUCT_NAME "ArSonMix Native Hotkey Registry Tests")
   target_sources(ARMixNativeHotkeyTests PRIVATE tests/native_hotkey_registry_test.cpp

@@ -229,7 +229,8 @@ def browser_check(page):
     else:
         assert page.locator('a[href*="github.com/masarray/arsonmix/issues"]').count() == 0
         report = community["origin"] + "/new-topic?category_id=" + str(community["categories"]["feedback"]["id"])
-        assert page.locator(f'a[href="{report}"]').count() == 2
+        assert page.locator(f'a[href="{report}&jenis=Laporan%20masalah"]').count() == 1
+        assert page.locator(f'a[href="{report}&jenis=Usulan%20fitur"]').count() == 1
         snapshot = json.loads((ROOT / "dist-pages/community-topics.json").read_text("utf-8"))
         assert page.locator("#community-topics .community-topic-row").count() == min(3,len(snapshot["topics"]))
         assert page.locator("#community-topics iframe").count() == 0

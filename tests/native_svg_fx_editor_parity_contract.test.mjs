@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const read=f=>readFileSync(new URL('../'+f, import.meta.url),'utf8').replace(/\r\n/g,'\n');
 const main=read('src/Main.cpp');
-test('only caption background can start host drag for the four unhandled native FX',()=>{
+test('only noninteractive faceplate background can start host drag',()=>{
   const window=main.split('class PluginEditorWindow final')[1].split('class BuiltinFxDesktopWindow')[0];
   assert.match(window,/event\.eventComponent==ownedEditor_\.get\(\)&&event\.y>=0&&event\.y<unhandledCaptionHeight\(\)/);
   assert.equal((window.match(/event\.source\.getScreenPosition\(\)\.roundToInt\(\)/g)||[]).length,2);
-  for(const [name,height] of [['de_ezzer::NativeEditor',38],['AutoDuckerNativeEditor',39],['LimiterNativeEditor',39],['EnhancerNativeEditor',51]])
+  for(const [name,height] of [['de_ezzer::NativeEditor',38],['AutoDuckerNativeEditor',39],['LimiterNativeEditor',39],['LegacyEnhancerNativeEditor',51]])
     assert.ok(window.includes(name+'*>(editor))return '+height));
+  assert.match(window,/if\(enhancerFaceplate_&&editor\)return editor->getHeight\(\)/);
+  assert.match(window,/if\(enhancerFaceplate_\)\{[\s\S]*?nativeCaptionDrag_\.end\(\);[\s\S]*?postPopupCaptionMove[\s\S]*?return;/);
+  assert.doesNotMatch(window,/void moved\(\) override \{[^\n]*enhancerFaceplate_/);
   assert.match(window,/mouseUp\(const juce::MouseEvent& event\) override \{\s*nativeCaptionDrag_\.end\(\)/);
   const eq=read('engine/builtin_fx/dynamic_eq/DynamicEqEditor.h');
   assert.match(eq,/rect\(9,9,942,36\)\.contains\(p\)&&!headerCommandAt\(p\)/);
@@ -46,7 +49,10 @@ test('native splash waits for the real mixer workspace and PFL still paints with
   assert.match(source,/nativeStartupWorkspaceStaged_ = mixerSessionStartupInspected_[^;]*visibleStrips\(\) > 0/);
   assert.match(source,/nativeGuiReady_&&nativeMixerHost_&&mixerWindowPresented_/);
   assert.match(bank,/pfl\.setAcceptedFace\(p\.pflRequested==c\.id\?KeyFace::on:KeyFace::off\)/);
-  assert.match(bank,/pfl\.setIntentAvailable\(p\.allows\(c,"SET_PFL"\)\)/);
+  assert.match(bank,/pfl\.setIntentAvailable\(p\.allows\(c,"SET_PFL"\),holdMissingPflFace&&sameChannel&&c\.known\)/);
+  assert.match(bank,/holdMissingPflFaces=pending&&MixerIntentGate::sendFaceEdit\(pending->op\)&&\s*projection\.admitted&&p->admitted&&!p->pflSelectable/);
+  assert.match(bank,/if\(op=="SET_PFL"\)\{\s*const auto\* c=projection\.find\(id\);\s*if\(!c\|\|!projection\.allows\(\*c,op\)\)return;/);
+  assert.match(read('src/native_mixer/MixerHardwareArtwork.h'),/void setIntentAvailable\(bool available,bool holdRestingFace=false\)\s*\{[^}]*holdRestingFace_[^}]*\}[\s\S]*?setEnabled\(available\)/);
 });
 
 test('8D SonKu and default native FX captions use the same accepted Power face',()=>{

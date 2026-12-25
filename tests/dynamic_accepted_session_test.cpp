@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/core/DynamicAcceptedSession.h"
+#include "../engine/core/NativeSourceStatusIndex.h"
 #include "auto_ducker_core_cases.h"
 #include "../engine/core/RealtimeSlew64.h"
 #include <array>
@@ -2073,7 +2074,33 @@ static void verifySameEpochExternalPublication() {
     std::puts("SAME_EPOCH_EXTERNAL_PUBLICATION_PCM_PASS");
 }
 
+static void nativeSourceReadbackIndexRegression() {
+    std::vector<DynamicSourcePatch> sources;
+    sources.reserve(305);
+    for(std::uint64_t i=0;i<300;++i)
+        sources.push_back({{9007199254740993ULL+7*i},0,-1,false});
+    sources.push_back({{17},-1,-1,true,DynamicSourceKind::playerDeck,parkedApplicationPcmSourceId});
+    sources.push_back({{17},-1,-1,true,DynamicSourceKind::playerDeck,applicationPcmSourceId});
+    sources.push_back({{17},4,-1,false}); // retain physical evidence, not the second face
+    sources.push_back({{19},-1,-1,true,DynamicSourceKind::playerDeck,parkedApplicationPcmSourceId});
+    const NativeSourceStatusIndex index(sources);
+    for(const auto& candidate:sources){
+        const auto id=candidate.id;
+        const auto first=std::find_if(sources.begin(),sources.end(),[&](const auto& source){
+            return source.id==id&&!(source.kind==DynamicSourceKind::playerDeck&&source.deckId==parkedApplicationPcmSourceId);
+        });
+        const bool physical=std::any_of(sources.begin(),sources.end(),[&](const auto& source){
+            return source.id==id&&source.kind==DynamicSourceKind::physical;
+        });
+        assert(index.visible(id)==(first==sources.end()?nullptr:&*first));
+        assert(index.hasPhysical(id)==physical);
+    }
+    assert(!index.visible({19})&&!index.hasPhysical({19}));
+    assert(!index.visible({21})&&!index.hasPhysical({21}));
+}
+
 int main() {
+    nativeSourceReadbackIndexRegression();
     verifySameEpochExternalPublication();
     verifyLateTopologyPublicationGate();
     verifyLiveWireAdditionContinuity();
@@ -2180,6 +2207,16 @@ int main() {
     assert(render(16)&&render(32)&&render(12));
     assert(near(l[11],(.4f+.4f)*center));
     assert(near(ml[11],(.4f*.2f+.4f*.25f)*center));
+    // Shared hardware input is intentionally legal. Both lanes receive the
+    // same capture buffer independently, including their independent MON sends.
+    const auto& shared=session.acceptedPhysicalRequest().sources;
+    assert(shared.size()==2&&shared[0].id==micA&&shared[1].id==micB&&
+           shared[0].inputL==1&&shared[1].inputL==1);
+    assert(session.setLiveMix(epoch,2,micA,.5f,0.f)&&render());
+    assert(near(l[63],(.4f*.5f+.4f)*center));
+    assert(session.setLiveMix(epoch,2,micA,1.f,0.f)&&render());
+    assert(near(l[63],(.4f+.4f)*center));
+    std::puts("SHARED_HARDWARE_INPUT_PCM_PASS stable ChannelIds, independent gains and monitor sends");
     // A last-target-wins reverse retains the same PCM and plugin graph.
     assert(session.setLivePhysicalSource(epoch,2,micA,0,-1,false));
     assert(render());

@@ -1299,6 +1299,63 @@ static void probeReceiverWireLevel(const char* evidence){
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
     const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
+    if(argc>2&&juce::String::fromUTF8(argv[1])=="--gain-well"){
+        // Both metal tones receive exactly the same neutral optical layer.
+        // A synthetic swatch is only a material contract; the actual strip
+        // below renders using the installed skin and full GAIN controls.
+        for(const auto tone:{juce::Colour(0xff303336),juce::Colour(0xff828487)}){
+            juce::Image plate(juce::Image::RGB,124,112,true);
+            juce::Graphics g(plate);g.fillAll(tone);
+            const juce::Rectangle<int> b{4,4,116,104};
+            HardwareArtwork::drawGainWell(g,b);
+            const auto c=plate.getPixelAt(30,40);
+            check(c.getRed()<tone.getRed()&&c.getGreen()<tone.getGreen()&&
+                  c.getBlue()<tone.getBlue(),"neutral inset floor is slightly darker than underlying material");
+            check(plate.getPixelAt(30,4).getRed()+12<c.getRed()&&
+                  plate.getPixelAt(4,40).getRed()+10<c.getRed()&&
+                  plate.getPixelAt(30,107).getRed()>c.getRed()&&
+                  plate.getPixelAt(119,40).getRed()>c.getRed(),
+                  "directional contact shadows oppose restrained grazing lip highlights");
+            check(plate.getPixelAt(3,40)==tone&&plate.getPixelAt(30,3)==tone,
+                  "GAIN relief does not touch adjacent hardware rows");
+        }
+        NativeMixerBank gainBank;
+        gainBank.setViewportSize(740,920,0,4);gainBank.setVisible(true);
+        gainBank.acceptSnapshot(snapshot);
+        gainBank.setFold({true,true,true,ProcessingView::gain},false);
+        const auto measure=[&](auto& view,bool silver){
+            // The skin-enabled ArSonLink integration can exercise both real
+            // materials through the same test, without a second painter.
+            if constexpr(requires { view.setSilverSkin(silver); }) {
+                (void)view.setSilverSkin(silver);
+            } else if(silver)return;
+            NativeMixerStrip* voice=nullptr;
+            for(auto* child:view.getChildren())
+                if(auto* strip=dynamic_cast<NativeMixerStrip*>(child);
+                   strip&&strip->identity()==9007199254740993ULL){voice=strip;break;}
+            check(voice,"actual native GAIN strip exists");
+            auto b=voice->row(Row::effects).reduced(4,3);
+            b.removeFromTop(27);
+            const auto image=voice->createComponentSnapshot(voice->getLocalBounds(),true,1.f);
+            const auto x=b.getX()+12,middle=b.getCentreY();
+            const auto red=[&](int u,int v){return int(image.getPixelAt(u,v).getRed());};
+            check(red(x,b.getY())+8<red(x,b.getY()+10)&&
+                  red(b.getX(),middle)+8<red(x,middle)&&
+                  red(x,b.getBottom()-1)>red(x,b.getBottom()-5)+2,
+                  "actual strip GAIN panel has directional depth without a bright border");
+            const auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2]))
+                        .getChildFile(silver?"native-gain-recess-silver.png":"native-gain-recess-dark.png");
+            check(!file.exists()||file.deleteFile(),"replace existing GAIN raster");
+            const auto rendered=view.createComponentSnapshot(view.getLocalBounds(),true,1.f);
+            juce::FileOutputStream stream(file);
+            check(rendered.isValid()&&stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(rendered,stream),
+                  "actual GAIN mixer raster saved");
+        };
+        measure(gainBank,false);
+        measure(gainBank,true);
+        std::cout<<"PASS: GAIN directional recessed metal, shared neutral optical layer, actual strip raster\n";
+        return 0;
+    }
     if(argc>1 && juce::String::fromUTF8(argv[1])=="--input-polarity"){
         NativeMixerBank bank;bank.setSize(1453,968);
         auto model=snapshot.clone();
@@ -1339,6 +1396,99 @@ int runBankProbe(int argc,char** argv){
               "next click returns the same channel to normal polarity");
         std::cout<<"PASS: Phase control bound to exact ChannelId, ACK and authoritative readback\n";
         return 0;
+    }
+    if(argc>2&&juce::String::fromUTF8(argv[1])=="--send-face-stability"){
+        // Exact owner regression: existing ON/POST must not dim the
+        // routing ribbon or the physical MUTE/SOLO/PFL key row.
+        {
+            NativeMixerBank sendBank;
+            sendBank.setViewportSize(555,1032,0,3);sendBank.setVisible(true);
+            std::vector<juce::var> commands;bool trackAvailable=false;
+            sendBank.onIntent=[&](juce::var q){commands.push_back(std::move(q));};
+            sendBank.onRoutingState=[&](bool track,bool,bool){trackAvailable=track;};
+            auto state=juce::JSON::parse(juce::JSON::toString(snapshot,true));
+            state.getDynamicObject()->setProperty("mixerSession",juce::JSON::parse(R"({"authority":"CHANNEL_ID","deviceEpoch":"91","routeRevision":"25","rosterRevision":"9"})"));
+            auto* ops=state.getProperty("graph",{}).getProperty("capabilities",{}).getProperty("supportedOps",{}).getArray();
+            ops->add("CREATE_CHANNEL");ops->add("CREATE_GROUP");
+            auto graph=state.getProperty("graph",{});
+            auto* sendEdge=graph.getProperty("edges",{}).getArray()->getReference(0).getDynamicObject();
+            const auto cue=juce::JSON::parse(R"({"deviceEpoch":"91","graphRevision":"25","requested":"","applied":"","settled":true,"selectable":true,"available":false,"eligible":["9007199254740993","12"]})");
+            state.getDynamicObject()->setProperty("nativePfl",cue);
+            sendBank.acceptSnapshot(state);
+            for(auto* child:sendBank.getChildren())if(auto* wire=dynamic_cast<NativeWireLayer*>(child))
+                if(wire->onSelect)wire->onSelect(9223372036854775808ull);
+            sendBank.toggleSendsOnFaders(nullptr);
+            NativeMixerStrip* source=nullptr;
+            for(auto* child:sendBank.getChildren())if(auto* strip=dynamic_cast<NativeMixerStrip*>(child))
+                if(strip->identity()==9007199254740993ull)source=strip;
+            check(source,"SOF source strip remains visible");
+            auto* on=dynamic_cast<juce::Button*>(source->findChildWithID("mixer.sof.send"));
+            auto* post=dynamic_cast<juce::Button*>(source->findChildWithID("mixer.sof.tap"));
+            juce::Button *mute=nullptr,*solo=nullptr,*pfl=nullptr;
+            for(auto* child:source->getChildren())if(auto* key=dynamic_cast<juce::Button*>(child)){
+                if(key->getName()=="Mute")mute=key;
+                if(key->getName()=="Solo")solo=key;
+                if(key->getName()=="PFL")pfl=key;
+            }
+            check(on&&post&&mute&&solo&&pfl&&trackAvailable&&on->isEnabled()&&post->isEnabled()&&
+                  mute->isEnabled()&&solo->isEnabled()&&pfl->isEnabled(),"all resting send/roster/key capabilities ready");
+            const auto keyRaster=[&]{return source->createComponentSnapshot(source->row(Row::keys),true,1.f);};
+            const auto before=keyRaster();
+            const auto sameKeys=[&]{
+                const auto after=keyRaster();
+                if(before.getBounds()!=after.getBounds())return false;
+                for(int y=0;y<before.getHeight();++y)for(int x=0;x<before.getWidth();++x)
+                    if(before.getPixelAt(x,y)!=after.getPixelAt(x,y))return false;
+                return true;
+            };
+            const auto stable=[&]{return trackAvailable&&mute->isEnabled()&&solo->isEnabled()&&pfl->isEnabled()&&sameKeys();};
+            auto ack=juce::JSON::parse(R"({"status":"ACCEPTED","deviceEpoch":"91","graphRevision":"25","rosterRevision":"9"})");
+            on->onClick();
+            check(commands.size()==1&&commands.back().getProperty("operation",{})==juce::var("SET_SEND_ENABLED")&&stable(),
+                  "ON pending keeps Add Track and all unrelated key pixels stable");
+            ack.getDynamicObject()->setProperty("requestId",commands.back().getProperty("requestId",{}));
+            check(sendBank.acceptAck(ack)&&stable(),"ON ACK alone leaves resting faces stable");
+            sendEdge->setProperty("sendEnabled",false);
+            sendBank.acceptSnapshot(state);
+            check(on->getButtonText()=="OFF"&&stable(),"ON readback changes only its accepted send");
+            post->onClick();
+            check(commands.size()==2&&commands.back().getProperty("operation",{})==juce::var("APPLY_WIRE_TRANSACTION")&&stable(),
+                  "POST pending keeps Add Track and keys stable");
+            // Simulate an independently arriving graph/cue receipt. No
+            // new PFL command may use a missing cue, but its resting paint
+            // must not flash for this same authorized send transaction.
+            state.getDynamicObject()->removeProperty("nativePfl");
+            sendBank.acceptSnapshot(state);
+            check(trackAvailable&&mute->isEnabled()&&solo->isEnabled()&&!pfl->isEnabled()&&sameKeys(),
+                  "temporary missing PFL receipt preserves neutral appearance, not action authority");
+            pfl->onClick();
+            check(commands.size()==2,"no stale PFL action admitted");
+            ack.getDynamicObject()->setProperty("requestId",commands.back().getProperty("requestId",{}));
+            ack.getDynamicObject()->setProperty("graphRevision","26");
+            check(sendBank.acceptAck(ack),"POST ACK is matched");
+            graph.getDynamicObject()->setProperty("revision","26");
+            state.getProperty("mixerSession",{}).getDynamicObject()->setProperty("routeRevision","26");
+            cue.getDynamicObject()->setProperty("graphRevision","26");
+            state.getDynamicObject()->setProperty("nativePfl",cue);
+            sendEdge->setProperty("tap","PRE_FADER");
+            sendBank.acceptSnapshot(state);
+            check(post->getButtonText()=="PRE"&&stable(),"accepted tap readback changes only affected send");
+            post->onClick();
+            check(commands.size()==3&&stable(),"second send tap remains responsive");
+            sendBank.createWorkflowStrip(MixerStripKind::audio);
+            check(commands.size()==3&&trackAvailable,"Add Track clicks defer rather than dim during send edit");
+            ack.getDynamicObject()->setProperty("requestId",commands.back().getProperty("requestId",{}));
+            ack.getDynamicObject()->setProperty("graphRevision","27");
+            check(sendBank.acceptAck(ack),"second send ACK");
+            graph.getDynamicObject()->setProperty("revision","27");
+            state.getProperty("mixerSession",{}).getDynamicObject()->setProperty("routeRevision","27");
+            cue.getDynamicObject()->setProperty("graphRevision","27");
+            sendEdge->setProperty("tap","POST_FADER");
+            sendBank.acceptSnapshot(state);
+            check(commands.size()==4&&commands.back().getProperty("action",{})==juce::var("routingNativeTrackCreate"),
+                  "deferred Add Track uses fresh accepted graph exactly once");
+        }
+        std::cout<<"NATIVE_SOF_SEND_FACE_STABILITY_PASS\n";return 0;
     }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--player-prism"){
         probePrismPlayer(argv[2]);
@@ -1906,6 +2056,69 @@ int runBankProbe(int argc,char** argv){
             inputRequest.getProperty("left",{})==juce::var(1),"enabled Line pin dispatches Mono by accepted physical index");
 
 
+
+        // Hardware patch: a single column represents one physical pin,
+        // not the processing width or an inferred adjacent stereo pair.
+        receipt=std::make_unique<juce::DynamicObject>();
+        receipt->setProperty("requestId",inputRequest.getProperty("requestId",{}));
+        receipt->setProperty("channelId","9007199254740993");receipt->setProperty("ok",true);
+        check(bank.acceptAck(juce::var(receipt.release())),"settle first physical input request");
+        rows[0].getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"Line","sourceFormat":"MONO","portId":"in:1"})"));
+        rows[1].getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"None","sourceFormat":"NONE"})"));
+        d->setProperty("enabledInputs",juce::JSON::parse("[0,1,2]"));
+        d->setProperty("inputEndpoints",juce::JSON::parse(R"([{"port":0,"label":"Mic","active":true},{"port":1,"label":"Line","active":true},{"port":2,"label":"Line 2","active":true}])"));
+        bank.acceptSnapshot(state);
+        check(!bank.inputMatrixPending(ch)&&bank.routingProjection().find(12)->stereo,
+              "second strip is stereo processing, first strip already uses Line");
+        check(bank.commitMatrixInput(12,1,91,4,25,9,true)&&
+            inputRequest.getProperty("channelId",{})==juce::var("12")&&
+            inputRequest.getProperty("mode",{})==juce::var("MONO")&&
+            inputRequest.getProperty("left",{})==juce::var(1)&&
+            inputRequest.getProperty("right",{})==juce::var(-1)&&!bank.inputMatrixPending(ch),
+            "Hardware Patch CH2 assigns same physical pin as CH1 directly, despite ambiguous adjacent stereo pairs");
+        receipt=std::make_unique<juce::DynamicObject>();
+        receipt->setProperty("requestId",inputRequest.getProperty("requestId",{}));
+        receipt->setProperty("channelId","12");receipt->setProperty("ok",true);
+        check(bank.acceptAck(juce::var(receipt.release())),"settle second direct input request");
+        rows[1].getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"Line","sourceFormat":"MONO","portId":"in:1"})"));
+        bank.acceptSnapshot(state);
+        const auto grid=pinRows(bank.routingProjection(),state,false,{0,1,2},true);
+        check(grid[0].cells[1].face=="M"&&grid[1].cells[1].face=="M",
+              "accepted hardware pin is shown on both distinct strips");
+        check(bank.commitMatrixInput(12,1,91,4,25,9,true)&&
+              inputRequest.getProperty("mode",{})==juce::var("NONE")&&
+              rows[0].getProperty("source",{}).getProperty("portId",{})==juce::var("in:1"),
+              "clicking assigned pin removes only that strip, not the shared physical source");
+        receipt=std::make_unique<juce::DynamicObject>();
+        receipt->setProperty("requestId",inputRequest.getProperty("requestId",{}));
+        receipt->setProperty("channelId","12");receipt->setProperty("ok",true);
+        check(bank.acceptAck(juce::var(receipt.release())),"settle CH2 unassign");
+        rows[1].getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"None","sourceFormat":"NONE"})"));
+        bank.acceptSnapshot(state);
+        check(!bank.inputMatrixPending(12),"NONE readback settles direct unassignment");
+        rows[1].getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"Music Player","sourceFormat":"PLAYER","playerDeckId":"1"})"));
+        bank.acceptSnapshot(state);
+        {
+            // Exercise the actual Hardware Patch click entry with a real
+            // visible JUCE peer; a former PLAYER source must not open a menu.
+            MixerProbeWindow window;window.setSize(744,620);
+            juce::TextButton anchor{"Line 2"};
+            window.addAndMakeVisible(bank);bank.setBounds(window.getLocalBounds());
+            window.addAndMakeVisible(anchor);anchor.setBounds(0,0,84,32);
+            window.addToDesktop(juce::ComponentPeer::windowIsTemporary);
+            window.setVisible(true);
+            check(bank.isShowing()&&anchor.isShowing(),"hardware crosspoint has a real JUCE peer");
+            inputRequest=juce::var{};
+            bank.openPinCrosspoint(12,false,2,{},anchor,91,4,25,9);
+            check(inputRequest.getProperty("channelId",{})==juce::var("12")&&
+                  inputRequest.getProperty("mode",{})==juce::var("MONO")&&
+                  inputRequest.getProperty("left",{})==juce::var(2)&&
+                  inputRequest.getProperty("right",{})==juce::var(-1)&&
+                  bank.inputMatrixPending(12),
+                  "actual Hardware Patch click replaces PLAYER with exact physical pin without a popup");
+            window.removeChildComponent(&anchor);window.removeChildComponent(&bank);
+            window.removeFromDesktop();
+        }
         return 0;
     }
     if(argc>2 && juce::String::fromUTF8(argv[1])=="--player-ribbon"){
@@ -4188,18 +4401,26 @@ int runBankProbe(int argc,char** argv){
             const juce::Rectangle<int> slot{436,156,124,28};
             const auto fit=fxPickerFitArea(owner.getLocalBounds(),slot);
             NativeFxCatalogPicker panel("MAIN - FX 4",choices,false,[](auto){});
-            panel.setSize(NativeFxCatalogPicker::preferredWidth,
-                          juce::jmin(NativeFxCatalogPicker::preferredHeight,fit.getHeight()-30));
+            const auto size=fxPickerContentSize(fit);
+            panel.setSize(size.x,size.y);
             NativeAnchoredCalloutLook look{true,&HardwareArtwork::drawPopupChassis};
             juce::CallOutBox box(panel,slot,&owner);
             box.setLookAndFeel(&look);box.setArrowSize(12.f);box.updatePosition(slot,fit);
             const auto body=owner.getLocalArea(&panel,panel.getLocalBounds());
             auto* search=panel.findChildWithID("fx.picker.search");
             auto* list=dynamic_cast<juce::ListBox*>(panel.findChildWithID("fx.picker.list"));
-            auto* favorites=panel.findChildWithID("fx.picker.favorites");
-            auto* topRow=list?list->getComponentForRowNumber(0):nullptr;
-            check(favorites&&favorites->isVisible()&&topRow&&topRow->getTitle()=="R Vox",
-                  "the actual picker renders the accepted favorite before non-favorite rows");
+            auto rowTitle=[&](int row){auto* c=list?list->getComponentForRowNumber(row):nullptr;return c?c->getTitle():juce::String{};};
+            check(list&&list->getModel()->getNumRows()==4&&rowTitle(0)=="Internal FX"&&rowTitle(1)=="Parametric EQ"&&
+                  rowTitle(2)=="External VST3"&&rowTitle(3)=="R Vox"&&list->getSelectedRow()==1,
+                  "external favorite cannot displace the internal group or its first selectable effect");
+            auto* header=dynamic_cast<juce::Button*>(list->getComponentForRowNumber(0));
+            check(header&&!header->isEnabled()&&!header->onClick,"internal section heading is not an insert button");
+            panel.keyPressed(juce::KeyPress(juce::KeyPress::downKey));
+            check(list->getSelectedRow()==3,"picker arrow skips external section heading");
+            panel.keyPressed(juce::KeyPress(juce::KeyPress::upKey));
+            check(list->getSelectedRow()==1,"picker arrow skips back to internal effect");
+            list->selectRow(2);
+            check(list->getSelectedRow()==3,"native ListBox selection cannot stop on a section heading");
             const auto tip=box.getLocalPoint(&owner,juce::Point<int>{slot.getCentreX(),slot.getBottom()+4});
             check(fit.contains(box.getBounds())&&body.getY()>slot.getBottom()&&body.getRight()<=owner.getWidth(),
                   "FX callout stays below the clicked Add FX row and inside the mixer");
@@ -4209,30 +4430,77 @@ int runBankProbe(int argc,char** argv){
             box.setLookAndFeel(nullptr);
             const auto narrow=fxPickerFitArea({0,0,336,280},{214,46,102,28});
             const auto cramped=fxPickerFitArea({0,0,336,210},{214,158,102,28});
-            check(narrow.getY()==68&&cramped.getY()==5,
-                  "narrow views prefer below; insufficient vertical room uses the visible mixer area");
+            const auto lowSlot=juce::Rectangle<int>{436,628,124,28};
+            const auto above=fxPickerFitArea({0,0,580,800},lowSlot);
+            check(narrow.getY()==68&&cramped.getY()==5&&above.getBottom()==lowSlot.getY()+6,
+                  "prefer below or the taller above side, with a visible-area fallback");
+            const auto narrowSize=fxPickerContentSize(narrow);
+            check(narrowSize.x+2*NativeFxCatalogPicker::calloutBorder<narrow.getWidth()&&
+                  narrowSize.y+2*NativeFxCatalogPicker::calloutBorder<narrow.getHeight(),
+                  "reserve placement freedom inside a narrow clip for a correct native arrow");
+            {
+                juce::Component upperOwner;upperOwner.setSize(580,800);
+                NativeFxCatalogPicker upper("MAIN - FX 4",choices,false,[](auto){});
+                const auto upperSize=fxPickerContentSize(above);
+                upper.setSize(upperSize.x,upperSize.y);
+                NativeAnchoredCalloutLook upperLook{true,&HardwareArtwork::drawPopupChassis};
+                juce::CallOutBox upperBox(upper,lowSlot,&upperOwner);
+                upperBox.setLookAndFeel(&upperLook);upperBox.setArrowSize(12.f);upperBox.updatePosition(lowSlot,above);
+                const auto upperBody=upperOwner.getLocalArea(&upper,upper.getLocalBounds());
+                const auto upperTip=upperBox.getLocalPoint(&upperOwner,juce::Point<int>{lowSlot.getCentreX(),lowSlot.getY()-4});
+                check(above.contains(upperBox.getBounds())&&upperBody.getBottom()<lowSlot.getY()&&
+                      upperBox.hitTest(upperTip.x,upperTip.y),"low slot places a tall callout above with its pointer still attached");
+                upperBox.setLookAndFeel(nullptr);
+            }
         }
         {
             auto many=choices;
+            // Starred built-ins rank only within their own group.
+            many.push_back({"internal-favorite","ZZ Favorite internal",{},"Dynamics",true,true});
+            many.push_back({"internal-8d","8D-SonKu",{},"Spatial",true});
+            many.push_back({"external-early","Abbey Road Chambers","Waves","Reverb"});
             for(int i=0;i<60;++i)
                 many.push_back({"extra-"+juce::String(i),"ZZ Effect "+juce::String(i),{},"VST3"});
+            juce::Component owner;owner.setSize(580,800);
+            const juce::Rectangle<int> slot{436,248,124,28};
+            const auto fit=fxPickerFitArea(owner.getLocalBounds(),slot);
             NativeFxCatalogPicker panel("MAIN - FX 4",many,false,[](auto){},[]{});
+            const auto size=fxPickerContentSize(fit);
+            panel.setSize(size.x,size.y);
+            NativeAnchoredCalloutLook look{true,&HardwareArtwork::drawPopupChassis};
+            juce::CallOutBox box(panel,slot,&owner);
+            box.setLookAndFeel(&look);box.setArrowSize(12.f);box.updatePosition(slot,fit);
+            const auto body=owner.getLocalArea(&panel,panel.getLocalBounds());
             auto* list=dynamic_cast<juce::ListBox*>(panel.findChildWithID("fx.picker.list"));
             auto* search=dynamic_cast<juce::TextEditor*>(panel.findChildWithID("fx.picker.search"));
             auto* manage=panel.findChildWithID("fx.picker.manage");
             check(list&&manage&&search&&list->getVerticalScrollBar().isVisible(),
                   "large native FX catalog exposes a visible vertical scrollbar");
+            check(fit.contains(box.getBounds())&&body.getY()>slot.getBottom()&&body.getHeight()>=460&&
+                  list->getHeight()/list->getRowHeight()>=11,
+                  "1184 x 890 split-view scale fits a much taller picker with eleven or more visible list rows");
+            auto titleAt=[&](int row){auto* c=list->getComponentForRowNumber(row);return c?c->getTitle():juce::String{};};
+            check(titleAt(0)=="Internal FX"&&titleAt(1)=="ZZ Favorite internal"&&titleAt(2)=="8D-SonKu"&&
+                  titleAt(3)=="Parametric EQ"&&titleAt(4)=="External VST3"&&titleAt(5)=="R Vox"&&
+                  titleAt(6)=="Abbey Road Chambers","favorites sort only inside each visibly separated section");
             const auto initial=manage->getBounds();
             check(initial.getHeight()==28&&initial.getY()>list->getBottom(),
                   "footer has a full-height shared key outside the list clip");
-            const int last=int(many.size())-1;
+            const int last=list->getModel()->getNumRows()-1;
             list->scrollToEnsureRowIsOnscreen(last);
             check(list->getVerticalScrollBar().getCurrentRangeStart()>0.&&
                   list->getComponentForRowNumber(last)&&manage->getBounds()==initial,
                   "last FX is reachable without moving the footer");
             search->setText("Parametric EQ",false);search->onTextChange();
-            check(!list->getVerticalScrollBar().isVisible()&&manage->getBounds()==initial,
-                  "the rail disappears when results fit without displacing the footer");
+            check(list->getModel()->getNumRows()==2&&titleAt(0)=="Internal FX"&&titleAt(1)=="Parametric EQ"&&
+                  list->getSelectedRow()==1&&!list->getVerticalScrollBar().isVisible()&&manage->getBounds()==initial,
+                  "internal search removes the external group and keeps the footer fixed");
+            search->setText("Abbey Road",false);search->onTextChange();
+            check(list->getModel()->getNumRows()==2&&titleAt(0)=="External VST3"&&titleAt(1)=="Abbey Road Chambers"&&
+                  list->getSelectedRow()==1&&manage->getBounds()==initial,"external-only search is still directly selectable");
+            search->setText("no such effect",false);search->onTextChange();
+            check(list->getModel()->getNumRows()==0&&list->getSelectedRow()<0,"unmatched search has no ghost section");
+            box.setLookAndFeel(nullptr);
         }
         {
             bool busy=true;
@@ -4241,19 +4509,39 @@ int runBankProbe(int argc,char** argv){
                 [&](auto id){chosen=id;},{},[&] {return busy?juce::String("Mixer is updating"):juce::String{};});
             auto* status=dynamic_cast<juce::Label*>(picker.findChildWithID("fx.picker.status"));
             auto* list=dynamic_cast<juce::ListBox*>(picker.findChildWithID("fx.picker.list"));
-            check(status&&list&&list->getSelectedRow()==0,"picker selection after single open");
+            check(status&&list&&list->getSelectedRow()==1,"picker selects the first effect, never a header");
             check(status->getText()==juce::String::fromUTF8("VST3 scanning\xE2\x80\xA6"),
                   "scanner status uses Unicode text, not ANSI mojibake");
             list->getListBoxModel()->returnKeyPressed(0);
-            check(chosen.isEmpty()&&list->getSelectedRow()==0&&status->getText()=="Mixer is updating",
-                  "pending audio receipt leaves picker and selected row actionable");
-            busy=false;list->getListBoxModel()->returnKeyPressed(0);
+            check(chosen.isEmpty()&&status->getText().startsWith("VST3 scanning"),"header enter never dispatches");
             list->getListBoxModel()->returnKeyPressed(1);
-            check(chosen=="waves","accepted ready insert is sent exactly once");
+            check(chosen.isEmpty()&&list->getSelectedRow()==1&&status->getText()=="Mixer is updating",
+                  "pending audio receipt leaves picker and selected effect actionable");
+            busy=false;list->getListBoxModel()->returnKeyPressed(1);
+            list->getListBoxModel()->returnKeyPressed(3);
+            check(chosen=="eq","accepted ready insert sends exactly one canonical effect ID");
         }
         if(argc>1){
-            NativeFxCatalogPicker picker(juce::String::fromUTF8("Host \xC2\xB7 Slot 1"),choices,false,[](auto){});
-            auto image=picker.createComponentSnapshot(picker.getLocalBounds(),true,1.f);
+            auto visual=choices;
+            visual.push_back({"8d","8D-SonKu",{},"Spatial",true});
+            visual.push_back({"anti","Anti Noiz",{},"Dynamics",true});
+            visual.push_back({"antivals","AntiVals",{},"Utility",true});
+            visual.push_back({"comp","Compressor",{},"Dynamics",true});
+            visual.push_back({"de-ezzer","de-Ezzer",{},"Dynamics",true});
+            visual.push_back({"enhancer","Enhancer V2",{},"Utility",true,true});
+            visual.push_back({"limiter","Limiter",{},"Dynamics",true});
+            visual.push_back({"abbey","Abbey Road Chambers","Waves","Reverb"});
+            NativeFxCatalogPicker picker("MAIN - FX 4",visual,false,[](auto){},[]{});
+            juce::Component owner;owner.setSize(580,800);
+            const juce::Rectangle<int> slot{436,248,124,28};
+            const auto fit=fxPickerFitArea(owner.getLocalBounds(),slot);
+            const auto size=fxPickerContentSize(fit);
+            picker.setSize(size.x,size.y);
+            NativeAnchoredCalloutLook look{true,&HardwareArtwork::drawPopupChassis};
+            juce::CallOutBox box(picker,slot,&owner);
+            box.setLookAndFeel(&look);box.setArrowSize(12.f);box.updatePosition(slot,fit);
+            auto image=box.createComponentSnapshot(box.getLocalBounds(),true,1.f);
+            box.setLookAndFeel(nullptr);
             auto output=juce::File(argv[1]).getSiblingFile("native-mixer-catalog-picker.png");
             check(!output.exists()||output.deleteFile(),"stale picker capture");
             juce::FileOutputStream stream(output);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"catalog picker capture");
@@ -4757,6 +5045,13 @@ int runBankProbe(int argc,char** argv){
               "explicit setup can prepare CH 01 before any microphone is routed");
         check(!assistantAutomaticVocalPin(current,state),"a generic pin is never an autonomous mic");
         state.getDynamicObject()->setProperty("device",juce::JSON::parse(R"JSON({
+          "epoch":"7","backend":"Windows Audio","captureDevice":"Microphone (USB Audio)","playbackDevice":"Speakers",
+          "enabledInputs":[4],"inputEndpoints":[{"port":4,"label":"Input 5","active":true}]
+        })JSON"));
+        const auto usb=assistantAutomaticVocalPin(current,state);
+        check(usb&&usb->first==4,"single verified named non-ASIO mic uses its own active pin, not the reference pin");
+
+        state.getDynamicObject()->setProperty("device",juce::JSON::parse(R"JSON({
           "epoch":"7","backend":"ASIO","captureDevice":"Maono ASIO","playbackDevice":"Maono ASIO",
           "enabledInputs":[0,1,2,3,4,5,6,7],"inputEndpoints":[
           {"port":0,"label":"Maono MIC In 1","active":true},{"port":1,"label":"Maono MIC In 2","active":true},
@@ -4766,6 +5061,13 @@ int runBankProbe(int argc,char** argv){
         })JSON"));
         auto& sibling=*(*rows.getArray())[1].getDynamicObject();
         sibling.setProperty("source",juce::JSON::parse(R"({"sourceFormat":"BROWSER","sourceId":"3"})"));
+        current.channels[2].rackBypassed=false;
+        check(assistantRecipeTarget(current,state,current.channels[0],GuidedVocalFx::browserDucker)==&current.channels[1]&&
+              assistantRecipeTarget(current,state,current.channels[0],GuidedVocalFx::mainDeEzzer)==&current.channels[2],
+              "recipe uses verified Browser ChannelId 11, not ordinal/id 2, and actual MAIN");
+        check(assistantRecipeTarget(current,state,current.channels[0],GuidedVocalFx::pitch)==&current.channels[0],
+              "vocal effects stay on the mic");
+
         current.channels[0].effects.push_back({"Compressor","lease",false,"armix.builtin.channel-compressor.v1"});
         const auto mic=assistantAutomaticVocalPin(current,state);
         check(mic&&mic->first==0&&mic->second=="Maono MIC In 1",

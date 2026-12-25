@@ -164,3 +164,8 @@ The first candidate `a194434` failed at MSVC because two DirectSound open-error 
 ## 24 December 2026 — Enhancer V1/V2 native FIELD request
 
 Owner-requested Windows portable: canonical main `a629d8fc64a7a06a458c6f74e7cc7f8e0bfdf755` after #1465. Product source is identical to that main; packaging-only documentation delta. Enhancer and Enhancer V2 retain independent catalog identities. Exact product tree matched PR head `a6b311a2f5cba28237a9a86735e47ce616b9d03d`, whose native JUCE raster and foundation suites passed in run 51489750675 (artifact 17729066704); active and bypass corners verified alpha 0 at 100/150%. Build app-only, external compatible BrowserRuntime, no installer or public release. Windows physical listening and HWND visual acceptance remain open.
+
+
+## 25 December 2026 — cumulative native FIELD request
+
+Owner requested a fast Windows x64 portable after integrating the device-aware autonomous karaoke recipe (#1484), exact live Save/overwrite (#1480), grouped adaptive Add FX (#1482), and Enhancer V2 transparent edges (#1483). Product sources use canonical main `eab9c9b6997369dd54f6c51017c41da1e6365702` without rollback; earlier Beta13 hardware, skin, routing, audio recovery and AntiVals improvements remain. Native recipe settings at 44.1/48 kHz, production Main object and native bank probe passed (runs 51696710737 and 51696710694). This request is app-only FIELD, not RC/FAT, installer or public release. Use the compatible official clean BrowserRuntime; no quarantined or unqualified Shields DLL. ArSonLink experimental draft #1445 and Browser network privacy draft #1456 remain independent, not silently promoted. Only this documentation changes in the package branch; verify exact executable provenance and native startup.

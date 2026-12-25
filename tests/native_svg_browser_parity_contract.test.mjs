@@ -192,10 +192,12 @@ test('Patch Matrix axes are presentation-only and share the approved gray chassi
  assert.match(route,/armix::ui::FloatingCloseButton close/);
 });
 
-test('SVG hardware patch commits only an unambiguous input to the canonical source owner',()=>{
+test('SVG hardware patch commits the exact selected input pin directly to the canonical source owner',()=>{
  const nativeBank=read('src/native_mixer/NativeMixerBank.h');
- assert.match(nativeBank,/if\(!output&&commitMatrixInput\(id,pin,epoch,workspace,revision,roster,true\)\)return;\s*showPhysicalMenu/);
- assert.match(nativeBank,/uniquePhysicalPick&&!remove&&std::find_if\(std::next\(it\),choices\.end\(\),matchPin\)!=choices\.end\(\)/);
+ assert.match(nativeBank,/if\(!output\)\{[\s\S]*?\(void\)commitMatrixInput\(id,pin,epoch,workspace,revision,roster,true\);\s*return;\s*\}\s*showPhysicalMenu\(id,true/);
+ assert.match(nativeBank,/const bool stereo=!singlePhysicalPin&&/);
+ assert.match(nativeBank,/c\.mode==\(stereo\?"STEREO":"MONO"\)/);
+ assert.doesNotMatch(nativeBank,/uniquePhysicalPick/);
  assert.match(nativeBank,/physical\.begin\(projection,physicalSnapshot,id,false,choice,now\(\)\)/);
  assert.match(nativeBank,/if\(!output\|\|\(bus!="MAIN"&&bus!="MONITOR"\)\)return;/);
  assert.match(main,/engine_\.patchNativeInputSource\(/);
@@ -535,20 +537,21 @@ test('assistant offers ad filtering from the saved OFF preference without openin
 
 test('an explicit vocal mode installs after verified routing without waiting for microphone activity',()=>{
   const result=native.split('void guidedVocalResult(')[1].split('juce::String assistantCopy')[0];
-  assert.match(result,/!success\|\|!liveGuidedVocalTarget\(\)/);
+  assert.match(result,/!liveGuidedVocalTarget\(\)/);
+  assert.match(result,/if\(!success\)\{[\s\S]*?\+\+guidedVocal_->unavailable;\s*advanceGuidedVocal\(\)/);
   assert.match(result,/if\(guidedVocal_->goal\)\{\s*guidedVocal_->phase=GuidePhase::chooseEffect;[\s\S]*?return;\s*\}\s*guidedVocal_->phase=GuidePhase::signal;/);
   const service=native.split('void serviceGuidedVocal(){')[1].split('void highlightAssistant(')[0];
   assert.match(service,/if\(goal\)\{\s*submitGuidedVocal\("insert",GuidePhase::installing\);\s*return;/);
   assert.match(native,/assistantUnpatchedVocalTarget\(p,bank.routingSnapshot\(\)\)/);
   assert.match(main,/unpatched\?assistantUnpatchedVocalTarget\(\*projection,snap\)/);
-  assert.match(native,/Efek vokal siap di CH 01\. Mic belum tersambung\./);
+  assert.match(native,/Efek yang tersedia sudah saya siapkan\. Mic belum tersambung\./);
   const toast=read('src/native_mixer/NativeSmartIoToast.h');
   assert.match(toast,/if\(isNarration\(phase\)\|\|idleInfoCanExpire\(\)\)closeChatBubble\(\);[\s\S]*?phase=Stage::standby;/);
 });
 
 
 test('explicit vocal setup follows the prepared FX with a single verified mic patch',()=>{
-  const done=native.split('if(guidedVocal_->step==GuidedVocalFx::done){').at(-1).split('if(row->effects.size()')[0];
+  const done=native.split('if(guidedVocal_->step==GuidedVocalFx::done){').at(-1).split('if(!goal&&row->effects.size()')[0];
   assert.ok(done.includes('currentAssistantInput(true)'));
   assert.ok(done.indexOf('stopGuidedVocal(nullptr,nullptr)')<done.indexOf('applyAssistantInput(input,goal,true)'));
   const ack=native.split('void serviceAssistantMicSetup(){')[1].split('void requestAssistantVocal')[0];

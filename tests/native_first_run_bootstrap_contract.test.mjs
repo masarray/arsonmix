@@ -262,7 +262,14 @@ test('floating assistant has an idle state, drag-and-close hit targets and a man
   assert.match(main,/!endpointLost[\s\S]*?state\.getProperty\("outputDevice"/);
   assert.match(toast,/g.setOpacity\(1.f\);\s*g.drawImage\(product/);
   assert.match(host,/menu.addItem\(22,"Show Audio Asistant"\)/);
-  assert.match(host,/result==22\)\{\s*safe->smartIoToast.showAssistant\(\);/);
+  assert.match(host,/result==22\)\{\s*safe->resized\(\);[^\n]*\s*safe->smartIoToast.showAssistant\(true\);/);
+  assert.match(host,/preferredPetArea.getWidth\(\)>=NativeSmartIoToast::minimumWidth[\s\S]*?preferredPetArea:safeBody/);
+  const availability=toast.split('void setOverlayAvailable(bool available)')[1].split('void showAssistant(')[0];
+  assert.doesNotMatch(availability,/clearStatus|speechQueue.clear/);
+  assert.match(toast,/if\(!hasPresented\)\{hasPresented=true;clearStatus\(\);\}/);
+  assert.match(toast,/if\(overlayAvailable&&!dismissed&&desktopOwner&&isOnDesktop\(\)\)startTimer\(500\)/);
+  assert.match(toast,/if\(recoverPosition\)\{[\s\S]*?if\(isOnDesktop\(\)&&fallbackParent\)restoreEmbeddedAssistant\(\)/);
+  assert.match(toast,/void restoreEmbeddedAssistant\(\)[\s\S]*?removeFromDesktop\(\)[\s\S]*?parent->addChildComponent\(\*this\)/);
   assert.match(toast,/close.onClick=\[this\]\{closeChatBubble\(\);\}/);
   const dismiss=toast.split('void closeChatBubble()')[1].split('void resized()')[0];
   assert.match(dismiss,/bubbleDismissed=true;/);
@@ -364,6 +371,8 @@ test('Windows Assistant owns a nonmodal native peer, no system-wide topmost or m
   assert.match(toast,/attachOwnedPopup[\s\S]*?installPassivePopupInput/);
   assert.match(toast,/audio-assistant-desktop-v1\.txt/);
   assert.match(toast,/desktopPosition=\*position/);
+  assert.match(toast,/desktopSafeInOwner.translated\(desktopOwnerBounds.getX\(\),desktopOwnerBounds.getY\(\)\)/);
+  assert.match(toast,/anchored\?armix::ui::popup::fit\(work,desired,\{anchor.getRight\(\)-desired.w,anchor.getBottom\(\)-desired.h\}\)/);
   assert.match(toast,/popup::firstPlacement\(work,desired\)/);
   assert.match(toast,/logicalBounds\.contains\(desktopPosition->toFloat\(\)\)/);
   assert.match(read('src/NativePopupPlacement.h'),/tray and its controls/);
@@ -389,7 +398,7 @@ test('Assistant drag selects the pointer monitor, clamps on motion and saves nat
   assert.match(toast,/getPopupWindowPosition[\s\S]*?getDisplayForPoint\(physical,true\)[\s\S]*?physicalToLogical\(physical,display\)/);
   assert.match(toast,/if\(dragHeld\|\|desktopOwnerMoving\)return/);
   assert.match(script,/SetWindowPos\(owner[\s\S]*?SameRect\(candidate,start\)/);
-  assert.match(script,/AssistantDefaultWorkArea\(\$assistant\)/);
+  assert.match(script,/AssistantDefaultWorkArea\(\$assistant,\$h\)/);
   assert.doesNotMatch(toast,/peer->setVisible\(false\)/);
   assert.match(script,/AssistantHit\(\$assistant,0\)[\s\S]*?AssistantHit\(\$assistant,1\)[\s\S]*?\$corner -ne -1[\s\S]*?\$body -ne 1[\s\S]*?AssistantStationaryDuringOwnerMove\(\$h,\$assistant\)/);
 });
@@ -575,7 +584,7 @@ test('each guided vocal mutation is a fresh exact-scope, opt-in channel action',
  assert.match(host,/if\(yes\)[\s\S]*?submitGuidedVocal\("insert",GuidePhase::installing\)/);
  assert.match(handler,/assistantMicRouteMatches[\s\S]*?exact\("channelId"[\s\S]*?exact\("deviceEpoch"[\s\S]*?exact\("workspaceGeneration"[\s\S]*?exact\("graphRevision"/);
  assert.match(handler,/installNativeBuiltInFx[\s\S]*?row->effects.size\(\)!=size\+1[\s\S]*?row->effects.back\(\).instance/);
- assert.match(handler,/auto prepared=\*factory;[\s\S]*?if\(step==GuidedVocalFx::reverb\)preset="Default";/);
+ assert.match(handler,/auto prepared=\*factory;[\s\S]*?assistant_recipe::localState\(step,mic->id,musicId\)[\s\S]*?if\(!explicitGoal&&step==GuidedVocalFx::reverb\)preset="Default";/);
  assert.doesNotMatch(handler,/Live Ballad|reverb->queueSettings/);
  assert.match(handler,/MIC VOCAL[\s\S]*?queueSettings[\s\S]*?desktopAntiNoiz_.push_back/);
  assert.doesNotMatch(handler,/setMonitorEnabled|setOutputMute|applyRackFile|requestAutomaticMain/);
@@ -723,10 +732,12 @@ test('chosen goal claims a fresh device recommendation and stages voice FX throu
   const recipe=read('src/native_mixer/AssistantVocalGuide.h');
   assert.match(host,/guidedGoalVocalEffect\(goal==AssistantGoal::karaoke,source,fx\)/);
   assert.match(main,/!guidedGoalVocalEffect\(mode=="karaoke",source,step\)/);
-  assert.match(recipe,/fx==GuidedVocalFx::delay&&source!=GuidedVocalSource::unpatched/);
+  assert.match(recipe,/source==GuidedVocalSource::stereo&&\(fx==GuidedVocalFx::noise\|\|fx==GuidedVocalFx::pitch\)/);
+  assert.match(recipe,/if\(karaoke\)return true/);
   assert.match(host,/if\(goal\)\{\s*submitGuidedVocal\("insert",GuidePhase::installing\)/);
-  assert.match(host,/if\(guidedVocal_->goal\)return;[^\n]*one success notice/);
-  assert.match(host,/Efek vokalnya siap\. Coba mic dulu sebelum mulai siaran/);
+  assert.match(host,/if\(guidedVocal_->goal\)\{guidedEffectAppliedSpeech\(fx\);return;\}/);
+  assert.match(host,/if\(goal==AssistantGoal::karaoke&&karaokeStarter_\)return/);
+  assert.match(host,/Efek vokal yang tersedia sudah saya siapkan\. Coba mic sebelum siaran/);
 });
 
 test('Assistant keeps main effects out of MIC and advertises filters outside Mixer bank',()=>{
@@ -737,7 +748,11 @@ test('Assistant keeps main effects out of MIC and advertises filters outside Mix
   const legacy=main.split('constexpr std::array<const char*,3> fxIds{')[1].split('};')[0];
   const ad=host.split('bool offerBrowserAdFilter(){')[1].split('bool browserAdFilterOfferVisible')[0];
   assert.doesNotMatch(mode,/enhancer|limiter/);
-  assert.match(guide,/if\(step==GuidedVocalFx::enhancer\|\|step==GuidedVocalFx::limiter\)return finish\(false\)/);
+  assert.match(guide,/assistantRecipeTarget\(p,snap,\*mic,step\)[\s\S]*?exact\("targetChannelId",target->id\)/);
+   const recipe=read('src/native_mixer/AssistantVocalGuide.h');
+   assert.match(recipe,/fx>=GuidedVocalFx::mainDynamicEq\?GuidedFxTarget::main/);
+   const rack=read('src/native_mixer/AssistantVocalRack.h');
+   assert.match(rack,/GuidedFxTarget::main\?p.find\(p.main\):assistantRecipeMusicTarget/);
   assert.doesNotMatch(legacy,/Enhancer|Limiter/);
   assert.match(main,/MusicFxAction::loudness\)\s*return row->id==p.main\?row:nullptr/);
   assert.doesNotMatch(host,/^\s*refreshAssistantInputOffer\(\);/m);

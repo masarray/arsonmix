@@ -6316,6 +6316,11 @@
         status(file?"Saving "+file+"…":"Saving mixer…");
         return;
       }
+      if(save&&ack.recoveryCopy===true){
+        const message="Recovery copy: "+file+String(ack.detail||" · previous FX settings might differ");
+        status(message);nativeToast(message);
+        return;
+      }
       if(ack.ok!==true){
         const error=(file?"Not saved ("+file+"): ":"")+String(ack.error||"Mixer file operation failed");
         status(error);nativeToast(error);

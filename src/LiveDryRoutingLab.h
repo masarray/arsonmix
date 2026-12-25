@@ -15,6 +15,7 @@
 #include "../engine/core/LiveChannelFxGraph.h"
 #include "../engine/core/DynamicChannelFxLeaseBank.h"
 #include "../engine/core/NativeMusicTempoMonitor.h"
+#include "../engine/core/NativeSourceStatusIndex.h"
 #include "../engine/device/DeviceSessionTransitionPolicy.h"
 #include "../engine/core/NativeFxRackTransaction.h"
 #include "../engine/builtin_fx/VocalReverbProcessor.h"
@@ -5240,11 +5241,10 @@ public:
                              "NATIVE_OPEN_INSERT_EDITOR"})
             allowed.add(juce::var(juce::String(op)));
         state->setProperty("supportedOps",juce::var(allowed));
+        // Index once per CONTROL status snapshot, not once per channel.
+        const armix::mixer::NativeSourceStatusIndex sourceIndex(nativeAccepted_.graph.request.sources);
         const auto logicalInputState=[&](armix::mixer::ChannelId channel) {
-            if(retained||std::none_of(nativeAccepted_.graph.request.sources.begin(),
-                nativeAccepted_.graph.request.sources.end(),[&](const auto& source){
-                    return source.id==channel&&source.kind==armix::mixer::DynamicSourceKind::physical;
-                }))return "NEEDS_REMAP";
+            if(retained||!sourceIndex.hasPhysical(channel))return "NEEDS_REMAP";
             const auto requested=nativePublisher_.requestedPhysicalSourceTicket(
                 nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,channel);
             return requested&&requested!=nativePublisher_.appliedPhysicalSourceTicket(
@@ -5318,6 +5318,7 @@ public:
             state->setProperty("logicalOutputRegistry",juce::var(output.release()));
         }
         juce::Array<juce::var> rows;
+        rows.ensureStorageAllocated(static_cast<int>(routing->channels.size()));
         // Meter taps come from the SAME realtime ChannelId renderer, in
         // accepted roster order. No JS guesses or second DSP render.
         const bool pcmMeterValid=!retained &&
@@ -5367,6 +5368,7 @@ public:
                 juce::String(std::to_string(ch.primaryOutput.value)));
             juce::Array<juce::var> liveInserts;
             const auto fxCount=nativeAccepted_.fxOwners->insertCount(ch.id);
+            liveInserts.ensureStorageAllocated(static_cast<int>(fxCount));
             for(std::size_t slot=0;slot<fxCount;++slot) {
                 const auto* lease=nativeAccepted_.fxOwners->ownerForControl(
                     ch.id,slot);
@@ -5455,8 +5457,8 @@ public:
             ++meterIndex;
             // Actual committed physical patches. Expose the verified original
             // physical pin, not the reordered callback ordinal.
-            for(const auto& source:nativeAccepted_.graph.request.sources) {
-                if(source.id!=ch.id)continue;
+            if(const auto* visibleSource=sourceIndex.visible(ch.id)) {
+                const auto& source=*visibleSource;
                 auto physical=std::make_unique<juce::DynamicObject>();
                 if(retained)physical->setProperty("bindingState","NEEDS_REMAP");
                 if(!retained && source.inputL>=0 &&
@@ -5471,9 +5473,6 @@ public:
                     const auto right=enabledPorts_[source.inputR].load(std::memory_order_relaxed);
                     physical->setProperty("portIdRight","in:"+juce::String(right));
                 }
-                if(source.kind==armix::mixer::DynamicSourceKind::playerDeck&&
-                   source.deckId==armix::mixer::parkedApplicationPcmSourceId)
-                    continue; // NONE, private tail lane only
                 if(source.kind==armix::mixer::DynamicSourceKind::playerDeck) {
                     // Never mislabel an internal PCM decoder as physical
                     // STEREO with no pin. The browser must verify deck ID.
@@ -5495,7 +5494,6 @@ public:
                         juce::String(std::to_string(ticket)));
                 }
                 row->setProperty("source",juce::var(physical.release()));
-                break;
             }
             // The canonical source is absent after a fast detach; project
             // its bounded RT ticket only as an explicit NONE receipt.
@@ -5520,6 +5518,7 @@ public:
                 row->setProperty("logicalInputState",logicalInputState(ch.id));
             }
             juce::Array<juce::var> sends;
+            sends.ensureStorageAllocated(static_cast<int>(ch.parallelSends.size()));
             for(const auto& send:ch.parallelSends) {
                 auto edge=std::make_unique<juce::DynamicObject>();
                 edge->setProperty("target",juce::String(
@@ -5535,6 +5534,7 @@ public:
         }
         state->setProperty("channels",juce::var(rows));
         juce::Array<juce::var> edges;
+        edges.ensureStorageAllocated(static_cast<int>(routing->edges.size()));
         for(const auto& accepted:routing->edges) {
             auto edge=std::make_unique<juce::DynamicObject>();
             edge->setProperty("edgeId",juce::String(

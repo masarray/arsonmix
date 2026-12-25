@@ -10,6 +10,8 @@
 #include <commctrl.h>
 #include <windowsx.h>
 #include <new>
+#include <memory>
+#include <limits>
 #if defined(_MSC_VER)
 #pragma comment(lib,"Comctl32.lib")
 #endif
@@ -59,9 +61,7 @@ bool hardwareWindowRegionMatches(void* nativeWindow,int logicalWidth,int logical
     if(actual)::DeleteObject(actual);
     ::DeleteObject(expected);return ok;
 }
-bool clipHardwareWindow(void* nativeWindow,int logicalWidth,int logicalRadius) noexcept {
-    const auto hwnd=static_cast<HWND>(nativeWindow);
-    HRGN region=makeHardwareWindowRegion(hwnd,logicalWidth,logicalRadius);
+static bool applyHardwareWindowRegion(HWND hwnd,HRGN region) noexcept {
     if(!region)return false;
     HRGN previous=::CreateRectRgn(0,0,0,0);
     const bool same=previous&&::GetWindowRgn(hwnd,previous)!=ERROR&&::EqualRgn(previous,region);
@@ -73,6 +73,61 @@ bool clipHardwareWindow(void* nativeWindow,int logicalWidth,int logicalRadius) n
     const DWORD noBorder=0xfffffffeu;
     (void)::DwmSetWindowAttribute(hwnd,borderColorAttribute,&noBorder,sizeof(noBorder));
     return true;
+}
+bool clipHardwareWindow(void* nativeWindow,int logicalWidth,int logicalRadius) noexcept {
+    const auto hwnd=static_cast<HWND>(nativeWindow);
+    return applyHardwareWindowRegion(hwnd,makeHardwareWindowRegion(hwnd,logicalWidth,logicalRadius));
+}
+HardwareClientPixels hardwareWindowClientPixels(void* nativeWindow) noexcept {
+    const auto hwnd=static_cast<HWND>(nativeWindow);
+    RECT wr{},cr{};POINT origin{};
+    if(!hwnd||!::IsWindow(hwnd)||!::GetWindowRect(hwnd,&wr)||
+       !::GetClientRect(hwnd,&cr)||!::ClientToScreen(hwnd,&origin))return {};
+    return {int(origin.x-wr.left),int(origin.y-wr.top),
+            int(cr.right-cr.left),int(cr.bottom-cr.top)};
+}
+static HRGN makeHardwareArtworkRegion(HWND hwnd,HardwareClientPixels pixels,
+                                      const ArtworkRegionRect* rects,unsigned count) noexcept {
+    if(!rects||!count||pixels.width<=0||pixels.height<=0||
+       pixels!=hardwareWindowClientPixels(hwnd)||
+       count>(std::numeric_limits<DWORD>::max()-sizeof(RGNDATAHEADER))/sizeof(RECT))return nullptr;
+    const auto payload=std::size_t(count)*sizeof(RECT);
+    const auto total=sizeof(RGNDATAHEADER)+payload;
+    const std::unique_ptr<BYTE[]> memory(new(std::nothrow) BYTE[total]);
+    if(!memory)return nullptr;
+    auto* data=reinterpret_cast<RGNDATA*>(memory.get());
+    data->rdh={sizeof(RGNDATAHEADER),RDH_RECTANGLES,count,DWORD(payload),
+        {pixels.x,pixels.y,pixels.x+pixels.width,pixels.y+pixels.height}};
+    auto* native=reinterpret_cast<RECT*>(data->Buffer);
+    RECT bounds={pixels.x+pixels.width,pixels.y+pixels.height,pixels.x,pixels.y};
+    for(unsigned i=0;i<count;++i){
+        const auto& r=rects[i];
+        if(r.left<0||r.top<0||r.right>pixels.width||r.bottom>pixels.height||
+           r.left>=r.right||r.top>=r.bottom)return nullptr;
+        native[i]={pixels.x+r.left,pixels.y+r.top,pixels.x+r.right,pixels.y+r.bottom};
+        if(native[i].left<bounds.left)bounds.left=native[i].left;
+        if(native[i].top<bounds.top)bounds.top=native[i].top;
+        if(native[i].right>bounds.right)bounds.right=native[i].right;
+        if(native[i].bottom>bounds.bottom)bounds.bottom=native[i].bottom;
+    }
+    data->rdh.rcBound=bounds;
+    return ::ExtCreateRegion(nullptr,DWORD(total),data);
+}
+bool clipHardwareArtworkWindow(void* nativeWindow,HardwareClientPixels pixels,
+                               const ArtworkRegionRect* rects,unsigned count) noexcept {
+    const auto hwnd=static_cast<HWND>(nativeWindow);
+    return applyHardwareWindowRegion(hwnd,makeHardwareArtworkRegion(hwnd,pixels,rects,count));
+}
+bool hardwareArtworkRegionMatches(void* nativeWindow,HardwareClientPixels pixels,
+                                  const ArtworkRegionRect* rects,unsigned count) noexcept {
+    const auto hwnd=static_cast<HWND>(nativeWindow);
+    auto expected=makeHardwareArtworkRegion(hwnd,pixels,rects,count);
+    if(!expected)return false;
+    const auto actual=::CreateRectRgn(0,0,0,0);
+    const bool same=actual&&::GetWindowRgn(hwnd,actual)!=ERROR&&::EqualRgn(actual,expected);
+    if(actual)::DeleteObject(actual);
+    ::DeleteObject(expected);
+    return same;
 }
 // UI thread only. GWLP_HWNDPARENT means owner for top-level WS_POPUP/
 // WS_OVERLAPPED windows. Do NOT SetParent(), create WS_CHILD, or set TOPMOST.

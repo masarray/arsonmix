@@ -29,7 +29,7 @@ Mix your microphone, music and instruments in one place. Balance volume, add eff
 
 
 
-**Windows Native Beta.12** ships with 23 built-in effects, including Harmony V2 and Multiband Dynamics, and an Audio Assistant that can offer to switch back to a preferred device when it returns. The built-in browser uses the updated standard CEF runtime; experimental Shields is not included in this release. [Release notes](https://github.com/masarray/arsonmix/releases/tag/v0.5.0-beta.12).
+**Windows Native Beta.13** improves audio routing and recovery, adds separate Enhancer V1/V2, refines AntiVals pitch-correction continuity, and lets you choose Dark Graphite or Silver Chrome. Audio Assistant helps connect your devices and set up your mix. The built-in browser uses the updated standard CEF runtime; experimental Shields is not included in this release. [Release notes](https://github.com/masarray/arsonmix/releases/tag/v0.5.0-beta.13).
 
 ## Learn with ArSonMix Academy
 
@@ -114,7 +114,7 @@ Sample rate and buffer size are configurable in Audio Setup according to the aud
 <details>
 <summary>Compatibility and release information</summary>
 
-Windows is the primary release platform; earlier Linux/macOS builds have their own feature sets. Native Windows Beta.12 uses the bundled BrowserRuntime and does not require Microsoft Edge WebView2. Older WebView releases have separate requirements. For updates, keep a backup of saved `.smix` sessions. Current ASIO operation uses one primary ASIO audio interface. See [release notes](https://github.com/masarray/arsonmix/releases) for version-specific details.
+Windows is the primary release platform; earlier Linux/macOS builds have their own feature sets. Native Windows Beta.13 uses the bundled BrowserRuntime and does not require Microsoft Edge WebView2. Older WebView releases have separate requirements. For updates, keep a backup of saved `.smix` sessions. Current ASIO operation uses one primary ASIO audio interface. See [release notes](https://github.com/masarray/arsonmix/releases) for version-specific details.
 
 </details>
 
@@ -122,11 +122,11 @@ Windows is the primary release platform; earlier Linux/macOS builds have their o
 
 Tried a mix? We'd love to hear what you created, which FX you enjoyed and what would make the console even easier to use. Suggestions and bug reports both help prioritize the next release.
 
-- [Report a problem](https://arsonmix.discourse.group/new-topic?category_id=7) — describe what happened; version and audio device details are optional if you know them.
-- [Suggest a feature or workflow improvement](https://arsonmix.discourse.group/new-topic?category_id=7) — explain what you would like to do.
+- [Report a problem](https://arsonmix.discourse.group/new-topic?category_id=7&jenis=Laporan%20masalah) — describe what happened; version and audio device details are optional if you know them.
+- [Suggest a feature or workflow improvement](https://arsonmix.discourse.group/new-topic?category_id=7&jenis=Usulan%20fitur) — explain what you would like to do.
 - [Browse community discussions](https://arsonmix.discourse.group/latest) — ask for help, share presets, and find existing answers. Sign in to the forum to post; never share passwords or private remote-help codes.
 
-You can download ArSonMix without a GitHub account. Posting an issue requires GitHub sign-in.
+You can download ArSonMix without a GitHub account. Sign in to the community forum to report a problem or suggest an improvement.
 
 ## Free and open source
 

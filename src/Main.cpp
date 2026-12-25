@@ -449,10 +449,19 @@ public:
 
 class PluginEditorWindow final : public armix::ui::NativeFxFaceplateWindow, private juce::AsyncUpdater
 {
+    static bool isEnhancerV2Faceplate(juce::AudioProcessorEditor* editor) noexcept {
+#if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
+        return dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor)!=nullptr;
+#else
+        juce::ignoreUnused(editor);
+        return false;
+#endif
+    }
 public:
     PluginEditorWindow (const juce::String& title, armix::ui::HostedAudioEditor editorOwner,
                         juce::Component& mixer,bool svgFaceSizing=false)
-        : NativeFxFaceplateWindow (title, juce::Colour (0xff14212a), allButtons),
+        : NativeFxFaceplateWindow (title, juce::Colour (0xff14212a), allButtons,
+                                    !isEnhancerV2Faceplate(editorOwner.get())),
           mixer_ (mixer), ownedEditor_(std::move(editorOwner))
     {
         auto* editor=ownedEditor_.get();
@@ -538,9 +547,12 @@ public:
         const bool alosisFaceplate=vocalEditor&&vocalEditor->isAlosis();
         auto* geq=svgFaceSizing?dynamic_cast<armix::builtin_fx::GraphicEq31Editor*>(editor):nullptr;
 #if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
-        enhancerFaceplate_=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor)!=nullptr;
+        if(auto* enhancer=dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor)){
+            enhancerFaceplate_=true;
+            enhancerPreferredSize_={editor->getWidth(),editor->getHeight()};
+            setTransparentFaceplate(enhancer->chassisArtwork());
+        }
 #endif
-        if(enhancerFaceplate_){setOpaque(false);setBackgroundColour(juce::Colours::transparentBlack);setDropShadowEnabled(false);}
         setContentOwnsChrome(enhancerFaceplate_||opticFaceplate||antiValsFaceplate||benderFaceplate_||alosisFaceplate||geq!=nullptr);
         if(alosisFaceplate){
             const auto prefs=machineSettingsDirectory().getChildFile("alosis-editor-scale-v1.txt");
@@ -555,7 +567,7 @@ public:
                 [prefs](float scale){if(prefs.getParentDirectory().createDirectory())
                     (void)prefs.replaceWithText(juce::String(scale,5));});
         }
-        if(benderFaceplate_)benderScale_=std::make_unique<juce::NativeScaleFactorNotifier>(this,[this](float){triggerAsyncUpdate();});
+        if(enhancerFaceplate_||benderFaceplate_)benderScale_=std::make_unique<juce::NativeScaleFactorNotifier>(this,[this](float){triggerAsyncUpdate();});
         if(editorHasClose||benderFaceplate_||guitarFaceplate) {
             setUsingNativeTitleBar(false);
             setTitleBarButtonsRequired(0,false);
@@ -574,7 +586,7 @@ public:
         // Configure host frame BEFORE installing content. JUCE fits the
         // window to the plugin's requested client size, including borders.
         // Never resize a fixed VST3 just to satisfy an arbitrary host minimum.
-        setResizable (!geq&&editor->isResizable(), false);
+        setResizable (!enhancerFaceplate_&&!geq&&editor->isResizable(), false);
         // The owning window controls layout, not the audio processor.
         if(geq){
             fixedFace_=std::make_unique<armix::ui::FixedFxFace>(*geq);
@@ -591,7 +603,11 @@ public:
             });
         }else setContentNonOwned (editor, true);
         editor->addMouseListener(this,true); // descendant JUCE controls, not a new editor owner
+        if(enhancerFaceplate_)setSize(enhancerPreferredSize_.x,enhancerPreferredSize_.y);
         centreWithSize(getWidth(),getHeight());
+        // Enhancer V2's authored face is fitted before the first HWND.
+        // Avoid creating/reconfiguring a tiny empty layered peer.
+        if(enhancerFaceplate_)mountHardwareFaceplatePeer();
         // A Win32-owned floating editor stays above THIS mixer, not every app.
         // Attach after bounds are set (JUCE 8 native owned-popup coordinates).
         (void) armix::ui::attachOwnedFloatingWindow (*this, mixer);
@@ -630,7 +646,7 @@ public:
         if(event.eventComponent==this)juce::DocumentWindow::mouseDown(event);
         if(!event.mods.isLeftButtonDown())return;
         (void)armix::ui::raiseOwnedFloatingWindow(*this,mixer_);
-        // Only the explicitly mapped, noninteractive editor-owned caption.
+        // V2 exposes the entire noninteractive faceplate as a move handle.
         // Descendant controls and editors with their own drag retain ownership.
         if(event.eventComponent==ownedEditor_.get()&&event.y>=0&&event.y<unhandledCaptionHeight()){
             const auto pointer=event.source.getScreenPosition().roundToInt();
@@ -642,8 +658,23 @@ public:
         if(event.eventComponent==this){juce::DocumentWindow::mouseDrag(event);return;}
         if(!isShowing()||!event.mods.isLeftButtonDown()){nativeCaptionDrag_.end();return;}
         const auto pointer=event.source.getScreenPosition().roundToInt();
-        if(const auto next=nativeCaptionDrag_.move({pointer.x,pointer.y}))
+        if(const auto next=nativeCaptionDrag_.move({pointer.x,pointer.y})){
+#if defined(_WIN32)
+            if(enhancerFaceplate_){
+                // Hand the first real drag to the OS compositor once. Do not
+                // run JUCE setTopLeftPosition in parallel with native moving.
+                nativeCaptionDrag_.end();
+                const juce::Component::SafePointer<PluginEditorWindow> safe(this);
+                juce::MessageManager::callAsync([safe]{
+                    if(!safe||!safe->isShowing()||!armix::ui::win32::isPopupPrimaryButtonDown())return;
+                    if(auto* peer=safe->getPeer())
+                        (void)armix::ui::win32::postPopupCaptionMove(peer->getNativeHandle());
+                });
+                return;
+            }
+#endif
             setTopLeftPosition(next->x,next->y);
+        }
     }
     void mouseUp(const juce::MouseEvent& event) override {
         nativeCaptionDrag_.end();
@@ -673,7 +704,22 @@ public:
         ownedEditor_.reset(); // unregister active editor before the lease is released
     }
     bool presentationConfirmed() {
-        return armix::ui::verifyOwnedFloatingPresentation(*this,mixer_);
+        const bool shown=armix::ui::verifyOwnedFloatingPresentation(*this,mixer_);
+        if(!shown||!enhancerFaceplate_)return shown;
+        // A visible HWND alone can be a tiny stale client. Recover the
+        // authored V2 size once at the same position, never during painting.
+        const auto matches=[this]{
+            const auto* peer=getPeer();
+            const auto bounds=peer?peer->getBounds():juce::Rectangle<int>{};
+            return getWidth()==enhancerPreferredSize_.x&&getHeight()==enhancerPreferredSize_.y
+                &&std::abs(bounds.getWidth()-enhancerPreferredSize_.x)<=1
+                &&std::abs(bounds.getHeight()-enhancerPreferredSize_.y)<=1;
+        };
+        if(matches())return true;
+        setSize(enhancerPreferredSize_.x,enhancerPreferredSize_.y);
+        armix::ui::placeFloatingEditor(*this,mixer_,false);
+        refreshHardwareFaceplateRegion();
+        return matches();
     }
     void visibilityChanged() override {
         if(!isShowing())nativeCaptionDrag_.end();
@@ -744,7 +790,7 @@ private:
         if(dynamic_cast<armix::builtin_fx::LimiterNativeEditor*>(editor))return 39;
 #endif
 #if defined(ARMIX_NATIVE_ENHANCER_EDITOR)
-        if(dynamic_cast<armix::builtin_fx::EnhancerNativeEditor*>(editor))return 51;
+        if(enhancerFaceplate_&&editor)return editor->getHeight();
         if(dynamic_cast<armix::builtin_fx::LegacyEnhancerNativeEditor*>(editor))return 51;
 #endif
         juce::ignoreUnused(editor);
@@ -773,8 +819,7 @@ private:
     }
     void handleAsyncUpdate() override {
 #if defined(_WIN32) && defined(ARMIX_NATIVE_ENHANCER_EDITOR)
-        if(enhancerFaceplate_&&isShowing())if(auto* peer=getPeer())
-            (void)armix::ui::win32::clipHardwareWindow(peer->getNativeHandle(),1860,70);
+        if(enhancerFaceplate_&&isShowing())refreshHardwareFaceplateRegion();
 #endif
         if(fixedFace_&&isShowing())
             (void)fixedFace_->applyHostCorner(*this,armix::builtin_fx::GraphicEq31Editor::chassisCornerRadius);
@@ -784,6 +829,7 @@ private:
 #endif
     }
     bool enhancerFaceplate_=false,benderFaceplate_=false;
+    juce::Point<int> enhancerPreferredSize_;
     std::unique_ptr<juce::NativeScaleFactorNotifier> benderScale_;
     juce::Component& mixer_; // ConsoleWindow outlives all editor windows.
     armix::ui::HostedAudioEditor ownedEditor_;
@@ -13486,16 +13532,21 @@ private:
     // Never confuse durable logical ChannelId state with a physical device
     // authorization. This message-thread report is status only, not PCM.
     void emitMixerSessionAck(const juce::String& operation,
-                             const juce::String& error={},const juce::File& file={},bool pending=false) {
+                             const juce::String& error={},const juce::File& file={},bool pending=false,
+                             const juce::String& recoveryDetail={}) {
         auto ack=std::make_unique<juce::DynamicObject>();
         ack->setProperty("operation",operation);
-        ack->setProperty("ok",!pending&&error.isEmpty());
+        ack->setProperty("ok",!pending&&error.isEmpty()&&recoveryDetail.isEmpty());
         ack->setProperty("error",error);
         if(file!=juce::File{}) {
             ack->setProperty("fileName",file.getFileName());
             ack->setProperty("filePath",file.getFullPathName());
         }
         if(pending)ack->setProperty("pending",true);
+        if(recoveryDetail.isNotEmpty()) {
+            ack->setProperty("recoveryCopy",true);
+            ack->setProperty("detail",recoveryDetail);
+        }
         ack->setProperty("state",mixerSessionStatus_);
         ack->setProperty("saved",mixerSessionId_.isNotEmpty());
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
@@ -13504,7 +13555,9 @@ private:
                 (file==juce::File{}?juce::String("Preparing mixer file…"):
                     juce::String(operation=="OPEN"?"Opening ":"Saving ")+file.getFileName()+"…"):
                 error.isNotEmpty()?operation+": "+error:
-                operation=="SAVE"&&file!=juce::File{}?juce::String("Saved ")+file.getFileName():
+                operation=="SAVE"&&file!=juce::File{}?
+                    (recoveryDetail.isNotEmpty()?juce::String("Recovery copy: ")+file.getFileName()+recoveryDetail:
+                        juce::String("Saved ")+file.getFileName()):
                     "Session "+operation+" complete";
             nativeMixerHost_->notice(message,error.isNotEmpty());
         }
@@ -14188,15 +14241,19 @@ private:
             },[safe,receipt,requestedFile](juce::String failure){
                 if(!safe)return;
                 if(failure.isNotEmpty()){safe->finishMixerFileSave(requestedFile,failure);return;}
-                const auto detail=receipt->omittedFx?
-                    juce::String(" · controls saved, FX not included"):
-                    receipt->usedVerifiedFx?" · last verified FX settings":" · current controls";
-                safe->lastMixerFile_=requestedFile; // subsequent Save suggests the same confirmed name
+                if(!receipt->omittedFx&&!receipt->usedVerifiedFx) {
+                    safe->finishMixerFileSave(requestedFile,{}); // current complete no-FX snapshot
+                    return;
+                }
+                const juce::String detail=receipt->omittedFx?
+                    " · mixer controls only, FX not included":" · previous FX settings, not current FX";
+                // A new recovery copy is intentionally distinct from a
+                // complete Save of the active mixer. Do not close the mixer
+                // or silently adopt it as the next project filename.
                 safe->portableMixerSaveTarget_.reset();
-                safe->portableQuitAfterSave_=false; // a fallback is not permission to close
-                safe->diagnostics_.record("MIXER_LIVE_SNAPSHOT_SAVED",requestedFile.getFileName()+detail);
-                safe->emitMixerSessionAck("SAVE",{},requestedFile);
-                safe->emitNotice("Saved "+requestedFile.getFileName()+detail);
+                safe->portableQuitAfterSave_=false;
+                safe->diagnostics_.record("MIXER_LIVE_SNAPSHOT_RECOVERY_COPY",requestedFile.getFileName()+detail);
+                safe->emitMixerSessionAck("SAVE",{},requestedFile,false,detail);
             }))return "Mixer snapshot worker unavailable";
         return {};
     }
@@ -15294,7 +15351,7 @@ private:
     static const char* musicFxCatalog(MusicFxAction action){
         using namespace armix::builtin_fx;
         switch(action){
-            case MusicFxAction::enhancer:return EnhancerProcessor::catalogIdentity;
+            case MusicFxAction::enhancer:return EnhancerV2Processor::catalogIdentity;
             case MusicFxAction::limiter:case MusicFxAction::loudness:return LimiterProcessor::catalogIdentity;
             default:return SonKuSpatialProcessor::catalogIdentity;
         }
@@ -15351,7 +15408,8 @@ private:
         if(offer.action==MusicFxAction::loudness||
            (offer.action==MusicFxAction::enhancer&&offer.instance.isNotEmpty())){
             const auto it=std::find_if(old.begin(),old.end(),[&](const auto& fx){
-                return fx.catalog==cat&&fx.instance==offer.instance&&!fx.bypassed.value_or(true);
+                return (fx.catalog==cat||(offer.action==MusicFxAction::enhancer&&EnhancerProcessor::matchesCatalog(fx.catalog)))&&
+                       fx.instance==offer.instance&&!fx.bypassed.value_or(true);
             });
             if(it==old.end())return noChange();
             const auto slot=static_cast<std::size_t>(it-old.begin());
@@ -15416,13 +15474,14 @@ private:
         }
         const auto has=[&](const char* id){return std::any_of(old.begin(),old.end(),[&](const auto& fx){return fx.catalog==id;});};
         if(old.size()>=8||!p->allows(*row,"LOAD_INSERT")||has(musicFxCatalog(offer.action))||
+           (offer.action==MusicFxAction::enhancer&&std::any_of(old.begin(),old.end(),[](const auto& fx){return EnhancerProcessor::matchesCatalog(fx.catalog);}))||
            (offer.action==MusicFxAction::enhancer&&has(LimiterProcessor::catalogIdentity)))return noChange();
         const auto* factory=findNativeBuiltInFx(cat);
         if(!factory)return noChange();
         auto preset=*factory;
         if(offer.action==MusicFxAction::enhancer)
             preset.prepare=+[](double rate,int frames,const void*,int)->std::unique_ptr<juce::AudioProcessor>{
-                auto fx=prepareNativeBuiltInFx<EnhancerProcessor>(rate,frames,nullptr,0);
+                auto fx=prepareNativeBuiltInFx<EnhancerV2Processor>(rate,frames,nullptr,0);
                 auto* processor=dynamic_cast<EnhancerProcessor*>(fx.get());
                 enhancer::StateCodec::Bytes bytes{};
                 // All five percentage controls at 100%, but trim is dB.
@@ -15543,7 +15602,7 @@ private:
         bool canEnhance=false;
         if(main&&!musicFxOffered_[0]&&musicFxAttempts_[0]<2){
             const auto& fx=main->effects;
-            const auto it=std::find_if(fx.begin(),fx.end(),[](const auto& v){return v.catalog==EnhancerProcessor::catalogIdentity;});
+            const auto it=std::find_if(fx.begin(),fx.end(),[](const auto& v){return EnhancerProcessor::matchesCatalog(v.catalog);});
             if(it!=fx.end()&&!it->bypassed.value_or(true)&&!it->instance.isEmpty()){
                 const auto owner=engine_.leaseNativeVst3Editor(p->epoch,p->revision,
                     armix::mixer::ChannelId{main->id},static_cast<std::size_t>(it-fx.begin()),it->instance);
@@ -15665,44 +15724,55 @@ private:
         const auto exactFx=juce::String(guidedVocalCatalog[static_cast<unsigned>(step)]);
         const auto source=unpatched?GuidedVocalSource::unpatched:
             stereo?GuidedVocalSource::stereo:GuidedVocalSource::mono;
-        if(explicitGoal&&(operation!="insert"||!guidedGoalVocalEffect(mode=="karaoke",source,step)||
-           (step==GuidedVocalFx::noise&&!mic->effects.empty())))return finish(false);
+        if(explicitGoal&&(operation!="insert"||!guidedGoalVocalEffect(mode=="karaoke",source,step)))return finish(false);
         if(operation=="insert"){
-            if(step==GuidedVocalFx::enhancer||step==GuidedVocalFx::limiter)return finish(false); // MAIN only
-            if(mic->effects.size()>=8||!p.allows(*mic,"LOAD_INSERT")||
-               std::any_of(mic->effects.begin(),mic->effects.end(),[&](const auto& effect){
-                    return isGuidedVocalEffect(step,effect.catalog.toStdString());
+            if(!explicitGoal&&!guidedManualVocalEffect(step))return finish(false);
+            const auto* target=explicitGoal?assistantRecipeTarget(p,snap,*mic,step):mic;
+            if(!target||!exact("targetChannelId",target->id)||target->effects.size()>=8||
+               !p.allows(*target,"LOAD_INSERT")||
+               std::any_of(target->effects.begin(),target->effects.end(),[&](const auto& effect){
+                    return isGuidedVocalEffect(step,effect.catalog.toStdString(),explicitGoal);
                }))return finish(false);
             const auto* factory=findNativeBuiltInFx(exactFx);
             if(!factory)return finish(false);
             auto prepared=*factory;
             juce::String preset;
-            if(step==GuidedVocalFx::compressor){
+            std::vector<unsigned char> authored;
+            if(explicitGoal){
+                const auto* music=assistantRecipeMusicTarget(p,snap);
+                const auto musicId=music?music->id:0;
+                // Portable FX state only. Current graph supplies both
+                // sidechain ChannelIds and the actual device format.
+                authored=assistant_recipe::localState(step,mic->id,musicId);
+                if(authored.empty())return finish(false);
+            }else if(step==GuidedVocalFx::compressor){
                 prepared.prepare=+[](double rate,int frames,const void*,int)->std::unique_ptr<juce::AudioProcessor>{
                     auto fx=prepareNativeBuiltInFx<ChannelCompressorProcessor>(rate,frames,nullptr,0);
                     auto* compressor=dynamic_cast<ChannelCompressorProcessor*>(fx.get());
                     if(!compressor)return {};
                     auto cfg=compressor->acceptedSettings();
-                    // Existing singing starter, no automatic gain boost.
                     cfg.thresholdDb=-18.f;cfg.ratio=2.5f;cfg.attackMs=15.f;
                     cfg.releaseMs=110.f;cfg.kneeDb=8.f;cfg.makeupDb=0.f;
                     if(!compressor->applyUnpublishedSettings(cfg))return {};
                     return fx;
                 };
             }
-            if(step==GuidedVocalFx::delay)preset="Smart Live";
-            // Alosis is prepared by its own catalog factory. Leave its program 0 untouched.
-            if(step==GuidedVocalFx::reverb)preset="Default";
-            const auto result=engine_.installNativeBuiltInFx(prepared,p.epoch,p.revision,p.roster,channel);
+            if(!explicitGoal&&step==GuidedVocalFx::delay)preset="Smart Live";
+            if(!explicitGoal&&step==GuidedVocalFx::reverb)preset="Default";
+            const auto result=engine_.installNativeBuiltInFx(prepared,p.epoch,p.revision,p.roster,
+                    armix::mixer::ChannelId{target->id},std::span<const unsigned char>(authored));
             if(!result.accepted)return finish(false);
             const auto after=approvedNativeSnapshot();
             const auto read=MixerProjection::read(after);
-            const auto* row=read?read->find(mic->id):nullptr;
-            const auto size=mic->effects.size();
-            if(!row||read->epoch!=p.epoch||read->workspace!=p.workspace||
+            const auto* row=read?read->find(target->id):nullptr;
+            const auto* afterMic=read?read->find(mic->id):nullptr;
+            const auto* currentTarget=read&&afterMic?assistantRecipeTarget(*read,after,*afterMic,step):nullptr;
+            const auto size=target->effects.size();
+            if(!row||!currentTarget||row->id!=currentTarget->id||read->epoch!=p.epoch||read->workspace!=p.workspace||
                !sameSource(*read,after,mic->id)||row->effects.size()!=size+1||
-               !std::equal(mic->effects.begin(),mic->effects.end(),row->effects.begin())||
-               row->effects.back().catalog!=exactFx||row->effects.back().instance.isEmpty())
+               !std::equal(target->effects.begin(),target->effects.end(),row->effects.begin())||
+               row->effects.back().catalog!=exactFx||row->effects.back().instance.isEmpty()||
+               row->effects.back().bypassed.value_or(true))
                 return finish(false);
             emitApprovedNativeSnapshot();
             return finish(true,row->effects.back().instance,preset);
@@ -16190,7 +16260,7 @@ private:
             });
     }
 
-    void chooseMixerFile(bool save,bool archived=false) {
+    void chooseMixerFile(bool save,bool archived=false,juce::File suggested={}) {
         if(archived && (!canCreateOfflineSession() ||
             !armix::session::NativeMixerSessionStore(settingsDirectory()).archiveDirectory().isDirectory()))
             return emitMixerSessionAck("ARCHIVE","No offline session archive available");
@@ -16204,7 +16274,8 @@ private:
         if(portableMixerSaveTarget_)return; // the original operation owns the one terminal notice
         if((archived&&mixerSessionWorker_.busy())||nativeShowBusy_||studioBackupBusy_)
             return emitMixerSessionAck(operation,"Mixer file operation already in progress");
-        auto start=archived?armix::session::NativeMixerSessionStore(settingsDirectory()).archiveDirectory():lastMixerFile_;
+        auto start=suggested!=juce::File{}?suggested:
+            archived?armix::session::NativeMixerSessionStore(settingsDirectory()).archiveDirectory():lastMixerFile_;
         if(start==juce::File{}) {
             start=juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
             if(save)start=start.getChildFile("Mixer.smix");
@@ -16215,7 +16286,7 @@ private:
         using BrowserFlags=juce::FileBrowserComponent;
         mixerFileChooser_->launchAsync(BrowserFlags::canSelectFiles |
             (save?(BrowserFlags::saveMode|BrowserFlags::warnAboutOverwriting):BrowserFlags::openMode),
-            [safe=juce::Component::SafePointer<ConsoleWindow>(this),save,operation,archived,archiveToken,archiveRevision]
+            [safe=juce::Component::SafePointer<ConsoleWindow>(this),save,operation,archived,archiveToken,archiveRevision,suggested]
             (const juce::FileChooser& picker) {
                 if(safe==nullptr)return;
                 safe->mixerFileDialogOpen_=false;
@@ -16224,25 +16295,40 @@ private:
                 if(!save)return safe->openMixerFile(file,archived,archiveToken,archiveRevision);
                 if(file.getFileExtension().isEmpty()){
                     file=file.withFileExtension(".smix");
-                    // The OS confirmed the raw name, not a different existing file.
-                    if(file.exists())
-                        return safe->emitMixerSessionAck(operation,"Select the existing .smix file explicitly to overwrite it");
+                    // A platform chooser may return the raw name without
+                    // a suffix. Confirm the ACTUAL .smix target through its
+                    // existing native overwrite dialog. Reopen once at that
+                    // filename (no stock JUCE popups or audio gate).
+                    if(file.exists()){
+                        if(suggested!=juce::File{})
+                            return safe->emitMixerSessionAck(operation,
+                                "Select "+file.getFileName()+" to confirm replacing it");
+                        juce::MessageManager::callAsync([safe,file]{
+                            if(safe&&!safe->sessionLifecycleShuttingDown_)
+                                safe->chooseMixerFile(true,false,file);
+                        });
+                        return;
+                    }
                 }
                 if(!file.hasFileExtension(".smix"))
                     return safe->emitMixerSessionAck(operation,"Use the .smix file extension");
-                safe->portableMixerSaveTarget_=file;
-                safe->emitMixerSessionAck("SAVE",{},file,true);
-#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-                if(LiveAudioEngine::runtimeVst3IsolationRequired()){
-                    safe->pendingRuntimeSave_.emplace(PendingRuntimeSave{file,
-                        safe->engine_.dryRoutingLabEpoch(),safe->engine_.sessionCheckpointStamp().graph,
-                        safe->workspaceGeneration_,std::chrono::steady_clock::now()+std::chrono::seconds(12)});
-                    return;
-                }
-#endif
-                const auto error=safe->saveMixerSession(false,file);
-                if(error.isNotEmpty())safe->finishMixerFileSave(file,error);
+                safe->startPortableMixerSave(file);
             });
+    }
+    void startPortableMixerSave(const juce::File& file) {
+        if(portableMixerSaveTarget_||sessionLifecycleShuttingDown_)return;
+        portableMixerSaveTarget_=file;
+        emitMixerSessionAck("SAVE",{},file,true);
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(LiveAudioEngine::runtimeVst3IsolationRequired()){
+            pendingRuntimeSave_.emplace(PendingRuntimeSave{file,
+                engine_.dryRoutingLabEpoch(),engine_.sessionCheckpointStamp().graph,
+                workspaceGeneration_,std::chrono::steady_clock::now()+std::chrono::seconds(12)});
+            return;
+        }
+#endif
+        const auto error=saveMixerSession(false,file);
+        if(error.isNotEmpty())finishMixerFileSave(file,error);
     }
 
     // Versioned setlist v3. Song paths remain external and are NEVER moved,

@@ -18,6 +18,7 @@
 #include "NativeSmartIoToast.h"
 #include "AssistantVocalRack.h"
 #include "AssistantVocalGuide.h"
+#include "AssistantKaraokeRecipe.h"
 #include "NativeWorkflowTab.h"
 #include "PlayerPrismArtwork.h"
 // The isolated raster target has no application version/titlebar.
@@ -52,14 +53,11 @@ public:
             const auto view=saved.getProperty("view",{}).toString();
             if(route.isBool()&&effects.isBool()&&wire.isBool()&&(view=="fx"||view=="gain"))
                 bank.setFold({bool(route),bool(effects),bool(wire),view=="gain"?ProcessingView::gain:ProcessingView::effects},false);
+            // Older local layout documents have no skin and retain graphite.
+            bank.setSilverSkin(saved.getProperty("skin",{}).toString()=="silver-chrome");
         }
         bank.onFoldChanged=[this](FoldState fold){
-            layoutViewport();
-            if(layoutPreferences.getFullPathName().isEmpty())return;
-            auto saved=std::make_unique<juce::DynamicObject>();
-            saved->setProperty("route",fold.route);saved->setProperty("effects",fold.effects);
-            saved->setProperty("wire",fold.wire);saved->setProperty("view",fold.view==ProcessingView::gain?"gain":"fx");
-            layoutPreferences.replaceWithText(juce::JSON::toString(juce::var(saved.release()),true));
+            layoutViewport();saveLayoutPreferences(fold);
         };
     }
     ~NativeMixerSurface()override{viewport.setViewedComponent(nullptr);}
@@ -132,6 +130,11 @@ public:
     }
     void closeRouting(){closeNavigator();hideRoutingWindows();}
     void setMixerRibbonVisible(bool enabled){bank.setMixerRibbonVisible(enabled);}
+    bool setSilverSkin(bool enabled){
+        if(!bank.setSilverSkin(enabled))return false;
+        saveLayoutPreferences(bank.foldState());repaint();return true;
+    }
+    bool silverSkin()const noexcept{return bank.routingArtwork().silverSkin();}
     void setOpenAudioIo(std::function<void()> fn){bank.onOpenAudioIo=std::move(fn);}
     void toggleFxManager(){bank.toggleFxManager();}
     void setWorkflowGlobalFxFace(juce::Button& face){bank.setWorkflowGlobalFxFace(face);}
@@ -164,6 +167,16 @@ public:
     }
     std::optional<ProjectIntent> readProjectIntent(ProjectAction action)const{return bank.readProjectIntent(action);}
 private:
+    void saveLayoutPreferences(FoldState fold){
+        if(layoutPreferences.getFullPathName().isEmpty()||layoutPreferences.getParentDirectory().createDirectory().failed())return;
+        auto saved=std::make_unique<juce::DynamicObject>();
+        saved->setProperty("route",fold.route);saved->setProperty("effects",fold.effects);
+        saved->setProperty("wire",fold.wire);saved->setProperty("view",fold.view==ProcessingView::gain?"gain":"fx");
+        saved->setProperty("skin",silverSkin()?"silver-chrome":"dark-graphite");
+        juce::TemporaryFile temp(layoutPreferences);
+        if(temp.getFile().replaceWithText(juce::JSON::toString(juce::var(saved.release()),true)))
+            (void)temp.overwriteTargetFileWithTemporary();
+    }
     void layoutViewport(){bank.setViewportSize(viewport.getWidth(),viewport.getHeight(),
         viewport.getScrollBarThickness(),viewportBankCapacity,dockedSoundPad,viewportDeckTop);}
     int viewportDeckTop=NativeMixerBank::workflowRibbonHeight;
@@ -595,6 +608,10 @@ private:
             menu.addSubMenu("Project",projectMenu);
             menu.addItem(1,juce::String::fromUTF8("Open mixer (.smix)…"));
             menu.addItem(2,juce::String::fromUTF8("Save mixer (.smix)…"));
+            auto skinMenu=makeApplicationSvgMenu(true);
+            skinMenu.addItem(23,"Dark Graphite",true,!native.silverSkin());
+            skinMenu.addItem(24,"Silver Chrome",true,native.silverSkin());
+            menu.addSubMenu("Mixer Skin",skinMenu);
             menu.addSeparator();menu.addSectionHeader("Native auxiliary tools");
             menu.addItem(3,"Performance Monitor");menu.addItem(4,"ArSon SoundPad");menu.addItem(5,"ArSon Player");menu.addItem(6,"MIDI & Control Surfaces");
             menu.addItem(8,"Plugin Manager");
@@ -618,9 +635,11 @@ private:
             }
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&file),
                 [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
-                    if(!safe||!safe->nativeActive()||result<1||result>22)return;
+                    if(!safe||!safe->nativeActive()||result<1||result>24)return;
+                    if(result>=23){safe->setMixerSilverSkin(result==24);return;}
                     if(result==22){
-                        safe->smartIoToast.showAssistant();
+                        safe->resized(); // recover the live owner and safe placement first
+                        safe->smartIoToast.showAssistant(true);
                         if(safe->smartIoStartup&&safe->smartIoRequest.isEmpty())safe->showStartupAudioChoices();
                         return;
                     }
@@ -713,6 +732,9 @@ public:
     }
     bool nativeActive()const{return initialized&&nativeSelected&&native.isShowing()&&native.bankShowing()&&(!legacy||!legacy->isShowing());}
     NativeMixerSurface& nativeSurface(){return native;}
+    void setMixerSilverSkin(bool silver){
+        if(native.setSilverSkin(silver))repaint();
+    }
      NativeSoundPadStrip& showSoundPad(){
         if(!soundPad){
             soundPad=std::make_unique<NativeSoundPadStrip>(native.artwork());
@@ -1141,6 +1163,7 @@ public:
     void serviceStarterMixer(bool verifiedMain){
         // The file worker can finish without a graph notification.
         if(guidedVocal_&&guidedVocal_->goal)serviceGuidedVocal();
+        if(karaokeStarter_)scheduleKaraokeStarter();
         if(!verifiedMain||!nativeActive()||outputHeld||assistantDriverStalled_||
            audioPanel.isVisible()||assistantMicSetup||guidedVocal_||karaokeStarter_||
            assistantGoalWaiting()||assistantGoalChosen_||starterGoalPresented_||
@@ -1316,9 +1339,19 @@ public:
         if(!guidedVocal_||guidedVocal_->token!=token)return;
         const auto was=guidedVocal_->phase;
         guidedVocal_->token.clear();
-        if(!success||!liveGuidedVocalTarget()){
-            stopGuidedVocal("I couldn't confirm that change. Nothing else will be changed.",
-                            "Perubahan terakhir belum bisa saya pastikan. Setelan lainnya tetap utuh.");
+        if(!liveGuidedVocalTarget()){
+            stopGuidedVocal("Your routing changed. I kept the remaining settings untouched.",
+                            "Jalur audio berubah. Setelan lainnya tetap saya jaga.");
+            return;
+        }
+        if(!success){
+            if(guidedVocal_->goal&&was==GuidePhase::installing){
+                ++guidedVocal_->unavailable;
+                advanceGuidedVocal();
+                return;
+            }
+            stopGuidedVocal("I couldn't confirm that change. Your existing settings are safe.",
+                            "Perubahan terakhir belum bisa saya pastikan. Setelan lama tetap utuh.");
             return;
         }
         guidedVocal_->started=juce::Time::getMillisecondCounter();
@@ -1343,7 +1376,7 @@ public:
                 guidedVocal_->antiInstance=instance;
                 guidedVocal_->phase=GuidePhase::chooseNoisePreset;
             }else advanceGuidedVocal();
-            if(guidedVocal_->goal)return; // one success notice for the setup, not one per effect
+            if(guidedVocal_->goal){guidedEffectAppliedSpeech(fx);return;}
             auto message=guidedEffectName(fx)+smartIoToast.local(" is on your mic channel."," sudah terpasang di channel mic.");
             if(preset.isNotEmpty())message+=smartIoToast.local(" Preset: "," Preset: ")+preset+".";
             if(fx==GuidedVocalFx::eq)message+=smartIoToast.local(" I left it flat so you can shape your tone.",
@@ -1475,10 +1508,15 @@ public:
             safeBody.getX(),safeBody.getRight()));
         const auto leftDock=safeBody.withRight(std::clamp(mixerArea.getX()-edge,
             safeBody.getX(),safeBody.getRight()));
-        const auto leftOfMain=safeBody.withRight(std::clamp((mainColumn.isEmpty()?mixerArea.getX():mainColumn.getX())-edge,
-            safeBody.getX(),safeBody.getRight()));
-        const auto petArea=rightDock.getWidth()>=NativeSmartIoToast::minimumWidth?rightDock:
+        const auto leftOfMain=mainColumn.isEmpty()?safeBody:
+            safeBody.withRight(std::clamp(mainColumn.getX()-edge,safeBody.getX(),safeBody.getRight()));
+        const auto preferredPetArea=rightDock.getWidth()>=NativeSmartIoToast::minimumWidth?rightDock:
             leftDock.getWidth()>=NativeSmartIoToast::minimumWidth?leftDock:leftOfMain;
+        // A changing/temporarily absent MAIN column must not take the
+        // independent assistant away. Prefer its safe dock; only then use
+        // the actual mixer body as a transient fallback.
+        const auto petArea=preferredPetArea.getWidth()>=NativeSmartIoToast::minimumWidth&&
+            preferredPetArea.getHeight()>=NativeSmartIoToast::preferredHeight?preferredPetArea:safeBody;
         const int toastWidth=std::min(NativeSmartIoToast::preferredWidth,petArea.getWidth());
         assistantSafeArea=petArea;
         const bool floating=syncOwnedAssistant();
@@ -1853,7 +1891,9 @@ private:
            juce::Time::getMillisecondCounter()-job.started>=15000u){
             karaokeStarter_.reset();return;
         }
-        if(guidedVocal_||assistantMicSetup||!bank.routingReady()||!vocalSetupCanSpeak())return;
+        // Establish local media routes before binding pitch/ducker keys.
+        if((guidedVocal_&&!guidedVocal_->token.isEmpty())||assistantMicSetup||
+           !bank.routingReady()||!vocalSetupCanSpeak())return;
         const PhysicalChoice browser{"Browser Audio","BROWSER",-1,-1};
         const PhysicalChoice pads{"SoundPad","PLAYER",-1,-1,"2"};
         // Advance before dispatch: accepting an intent can reenter snapshot
@@ -1942,6 +1982,7 @@ private:
         GuidedMicSignal meter;
         juce::String token,antiInstance;
         juce::uint32 started=0;
+        unsigned unavailable=0;
         std::optional<AssistantGoal> goal;
     };
     std::optional<GuidedVocalSession> guidedVocal_;
@@ -1970,9 +2011,15 @@ private:
             case GuidedVocalFx::noise:return "Anti Noiz";
             case GuidedVocalFx::compressor:return "Compressor";
             case GuidedVocalFx::eq:return "Parametric EQ";
+            case GuidedVocalFx::pitch:return "AntiVals";
             case GuidedVocalFx::reverb:return "Alosis";
             case GuidedVocalFx::delay:return "Vocal Delay";
-            case GuidedVocalFx::enhancer:return "Enhancer";
+            case GuidedVocalFx::reverbSis:return "Reverb-Sis";
+            case GuidedVocalFx::deEzzer:case GuidedVocalFx::mainDeEzzer:return "de-Ezzer";
+            case GuidedVocalFx::browserDucker:return "Auto Ducker";
+            case GuidedVocalFx::browser8D:return "8D-SonKu";
+            case GuidedVocalFx::mainDynamicEq:return "Dynamic EQ";
+            case GuidedVocalFx::enhancer:return "Enhancer V2";
             case GuidedVocalFx::limiter:return "Limiter";
             case GuidedVocalFx::done:return "";
         }
@@ -1985,11 +2032,37 @@ private:
             case GuidedVocalFx::eq:return smartIoToast.local("Add EQ to shape your vocal tone?","Mau saya rapikan warna suaranya supaya vokal lebih jelas?");
             case GuidedVocalFx::reverb:return smartIoToast.local("Try Alosis with its default preset?","Mau saya beri sedikit suasana ruang supaya vokal nggak terdengar kering?");
             case GuidedVocalFx::delay:return smartIoToast.local("Add Vocal Delay for an echo at the ends of phrases?","Mau saya tambahkan gema tipis di akhir frasa?");
-            case GuidedVocalFx::enhancer:return smartIoToast.local("Add a gentle Enhancer to bring your voice forward?","Mau saya pasang Enhancer ringan supaya vokal lebih jelas?");
+            case GuidedVocalFx::deEzzer:return smartIoToast.local("Add de-Ezzer to soften sharp S sounds?","Mau saya lembutkan suara S yang tajam?");
+            case GuidedVocalFx::pitch:case GuidedVocalFx::reverbSis:case GuidedVocalFx::browserDucker:
+            case GuidedVocalFx::browser8D:case GuidedVocalFx::mainDynamicEq:case GuidedVocalFx::mainDeEzzer:
+            case GuidedVocalFx::enhancer:return {};
             case GuidedVocalFx::limiter:return smartIoToast.local("Add a limiter to tame sudden peaks?","Mau saya pasang Limiter untuk menahan puncak suara?");
             case GuidedVocalFx::done:return {};
         }
         return {};
+    }
+    // Receipt narration is presentation only, never an audio/operation gate.
+    void guidedEffectAppliedSpeech(GuidedVocalFx fx){
+        const char* en="";const char* id="";
+        switch(fx){
+            case GuidedVocalFx::noise:en="I've set Anti Noiz to reduce background noise.";id="Anti Noiz sudah saya setel untuk mengurangi suara bising.";break;
+            case GuidedVocalFx::compressor:en="Compressor is set for a fuller, steadier voice.";id="Kompresor sudah saya setel agar suara mic lebih tebal dan stabil.";break;
+            case GuidedVocalFx::pitch:en="AntiVals is ready to help keep your pitch natural.";id="AntiVals siap membantu menjaga nada tetap natural.";break;
+            case GuidedVocalFx::reverb:en="I've added a rich vocal space with Alosis.";id="Reverb Alosis sudah saya setel supaya vokal terasa lebih hidup.";break;
+            case GuidedVocalFx::delay:en="Vocal Delay is ready for musical echoes.";id="Vocal Delay sudah saya setel agar nyanyian lebih memukau.";break;
+            case GuidedVocalFx::reverbSis:en="I've set the second reverb to soften vocal space.";id="Reverb-Sis sudah saya setel untuk melengkapi ruang vokal.";break;
+            case GuidedVocalFx::deEzzer:en="I've set de-Ezzer to soften sharp S sounds.";id="de-Ezzer sudah saya setel untuk melembutkan suara S yang tajam.";break;
+            case GuidedVocalFx::browserDucker:en="The music can now duck gently when you sing.";id="Auto Ducker siap menurunkan musik dengan lembut saat mic berbunyi.";break;
+            case GuidedVocalFx::browser8D:en="8D-SonKu is ready on your music channel.";id="8D-SonKu sudah saya setel agar musik terasa lebih luas.";break;
+            case GuidedVocalFx::mainDynamicEq:en="Dynamic EQ is ready to keep the mix balanced.";id="Dynamic EQ sudah saya setel agar warna suara lebih seimbang.";break;
+            case GuidedVocalFx::mainDeEzzer:en="I've softened sharp sound on the MAIN mix.";id="de-Ezzer MAIN sudah saya setel agar suara tidak terlalu tajam.";break;
+            case GuidedVocalFx::enhancer:en="Enhancer V2 is set for a rich, premium sound.";id="Enhancer V2 sudah saya setel agar suara terasa mewah dan premium.";break;
+            case GuidedVocalFx::limiter:en="Limiter is set to catch sudden peaks.";id="Limiter sudah saya setel untuk menahan puncak suara berlebih.";break;
+            default:return;
+        }
+        const auto* endpoint=guidedFxTarget(fx)==GuidedFxTarget::main?"MAIN":
+                             guidedFxTarget(fx)==GuidedFxTarget::browser?"Musik":"MIC / CH 01";
+        showSmartIoToast(NativeSmartIoToast::Stage::setupReceipt,endpoint,smartIoToast.local(en,id));
     }
     static bool assistantGoalUsesEffect(AssistantGoal goal,const AssistantInputOffer& scope,GuidedVocalFx fx)noexcept{
         const auto source=scope.pin<0?GuidedVocalSource::unpatched:
@@ -2004,10 +2077,12 @@ private:
     }
     void stopGuidedVocal(const char* en,const char* id){
         const bool stereo=guidedVocal_&&guidedVocal_->scope.rightPin>=0;
+        const bool goal=guidedVocal_&&guidedVocal_->goal.has_value();
         guidedVocal_.reset();
         smartIoToast.setGuidedVocalQuestion({});
         if(en&&id&&vocalSetupCanSpeak())
-            showSmartIoToast(NativeSmartIoToast::Stage::speech,stereo?"CH 01":"MIC / CH 01",smartIoToast.local(en,id));
+            showSmartIoToast(goal?NativeSmartIoToast::Stage::setupReceipt:NativeSmartIoToast::Stage::speech,
+                              goal?"Mixer":stereo?"CH 01":"MIC / CH 01",smartIoToast.local(en,id));
     }
     bool beginGuidedVocalFromCurrentInput(std::optional<AssistantGoal> goal={}){
         const auto& bank=native.routingBank();
@@ -2035,7 +2110,7 @@ private:
         guidedVocal_.emplace();
         guidedVocal_->scope=scope;
         guidedVocal_->goal=goal;
-        if(goal&&(*goal!=AssistantGoal::karaoke||scope.pin<0||scope.rightPin>=0))
+        if(goal&&scope.rightPin>=0)
             guidedVocal_->step=GuidedVocalFx::compressor;
         smartIoToast.setVocalOffer(false);
         smartIoToast.setQuietMicOffer(false);
@@ -2057,6 +2132,10 @@ private:
         if(!row||!dispatchFile){stopGuidedVocal(nullptr,nullptr);return;}
         auto& guide=*guidedVocal_;
         const auto& p=native.routingBank().routingProjection();
+        const auto& snap=native.routingBank().routingSnapshot();
+        const auto* target=guide.goal&&pending==GuidePhase::installing?
+            assistantRecipeTarget(p,snap,*row,guide.step):row;
+        if(!target)return;
         const auto token="voice-guide-"+juce::Uuid().toDashedString();
         guide.token=token;guide.phase=pending;guide.started=juce::Time::getMillisecondCounter();
         auto rq=std::make_unique<juce::DynamicObject>();
@@ -2065,7 +2144,8 @@ private:
         if(guide.goal)rq->setProperty("mode",*guide.goal==AssistantGoal::karaoke?"karaoke":"host");
         rq->setProperty("instanceId",guide.antiInstance);rq->setProperty("pin",guide.scope.pin);
         rq->setProperty("rightPin",guide.scope.rightPin);
-        rq->setProperty("channelId",decimalText(row->id));rq->setProperty("deviceEpoch",decimalText(p.epoch));
+        rq->setProperty("channelId",decimalText(row->id));rq->setProperty("targetChannelId",decimalText(target->id));
+        rq->setProperty("deviceEpoch",decimalText(p.epoch));
         rq->setProperty("graphRevision",decimalText(p.revision));rq->setProperty("rosterRevision",decimalText(p.roster));
         rq->setProperty("workspaceGeneration",decimalText(p.workspace));
         const juce::var args(rq.release());
@@ -2124,15 +2204,28 @@ private:
                                                                  "Mau saya setel pengurang bisingnya khusus untuk suara kamu?"));
             return;
         }
-        // Skip matching effects, including equivalent reverb/delay. Never
-        // re-order, reconfigure, unbypass or replace existing inserts.
-        while(guidedVocal_->step!=GuidedVocalFx::done&&
-              (guidedVocal_->step==GuidedVocalFx::enhancer||guidedVocal_->step==GuidedVocalFx::limiter||
-               (goal&&(!assistantGoalUsesEffect(*goal,guidedVocal_->scope,guidedVocal_->step)||
-                   (guidedVocal_->step==GuidedVocalFx::noise&&!row->effects.empty())))||
-               std::any_of(row->effects.begin(),row->effects.end(),[&](const auto& effect){
-                  return isGuidedVocalEffect(guidedVocal_->step,effect.catalog.toStdString());
-              })))advanceGuidedVocal();
+        // Wait for local media assignment, never for a bubble to expire.
+        if(goal==AssistantGoal::karaoke&&karaokeStarter_)return;
+        const auto& snap=native.routingBank().routingSnapshot();
+        // Existing FX are retained in order. Missing/full targets don't
+        // stop steps on other healthy channels.
+        while(guidedVocal_->step!=GuidedVocalFx::done){
+            const auto step=guidedVocal_->step;
+            if(goal?!assistantGoalUsesEffect(*goal,guidedVocal_->scope,step):!guidedManualVocalEffect(step)){
+                advanceGuidedVocal();continue;
+            }
+            const auto* target=goal?assistantRecipeTarget(p,snap,*row,step):row;
+            if(!target){++guidedVocal_->unavailable;advanceGuidedVocal();continue;}
+            const auto existing=std::find_if(target->effects.begin(),target->effects.end(),[&](const auto& effect){
+                return isGuidedVocalEffect(step,effect.catalog.toStdString(),goal.has_value());
+            });
+            if(existing!=target->effects.end()){
+                if(goal&&existing->bypassed.value_or(true))++guidedVocal_->unavailable;
+                advanceGuidedVocal();continue;
+            }
+            if(goal&&target->effects.size()>=8){++guidedVocal_->unavailable;advanceGuidedVocal();continue;}
+            break;
+        }
         if(guidedVocal_->step==GuidedVocalFx::done){
             if(goal&&guidedVocal_->scope.pin==-1){
                 const auto input=currentAssistantInput(true);
@@ -2149,33 +2242,27 @@ private:
                     });
                     return;
                 }
-                return stopGuidedVocal("Vocal effects are ready on CH 1. The mic is not connected yet.",
-                                       "Efek vokal siap di CH 01. Mic belum tersambung.");
+                return stopGuidedVocal("I prepared the available effects. The mic is not connected yet.",
+                                       "Efek yang tersedia sudah saya siapkan. Mic belum tersambung.");
             }
             if(goal&&guidedVocal_->scope.rightPin>=0)
-                return stopGuidedVocal("CH 01 effects are ready. I kept your stereo input.",
-                                       "Efek CH 01 siap. Input stereo tetap seperti semula.");
+                return stopGuidedVocal("I prepared the available effects and kept your stereo input.",
+                                       "Efek yang tersedia sudah saya siapkan. Input stereo tetap seperti semula.");
             if(goal==AssistantGoal::host)
-                return stopGuidedVocal("Your vocal effects are ready. Try your mic before going live.",
-                                       "Efek vokalnya siap. Coba mic dulu sebelum mulai siaran.");
+                return stopGuidedVocal("I checked the available vocal effects. Try your mic before going live.",
+                                       "Efek vokal yang tersedia sudah saya siapkan. Coba mic sebelum siaran.");
             if(goal==AssistantGoal::karaoke){
-                const auto enabled=[row](GuidedVocalFx kind){
-                    return std::any_of(row->effects.begin(),row->effects.end(),[kind](const auto& e){
-                        return !e.bypassed.value_or(true)&&isGuidedVocalEffect(kind,e.catalog.toStdString());
-                    });
-                };
-                if(p.globalFxBypassed==false&&enabled(GuidedVocalFx::compressor)&&
-                   enabled(GuidedVocalFx::reverb)&&enabled(GuidedVocalFx::delay))
-                    return stopGuidedVocal("Compressor, reverb and delay are on CH 01. Try singing a line.",
-                                           "Kompresor, reverb, dan delay aktif di CH 01. Coba nyanyi satu baris, ya.");
-                return stopGuidedVocal("I checked the vocal rack and kept your existing effects.",
-                                       "Rack vokal sudah saya cek. Efek yang sudah ada tetap seperti semula.");
+                if(guidedVocal_->unavailable)
+                    return stopGuidedVocal("The mix is prepared, but some effects could not be added. Existing settings are safe.",
+                                           "Mixer sudah saya siapkan. Beberapa efek belum bisa dipasang; setelan lama tetap aman.");
+                return stopGuidedVocal("Vocal, music and MAIN effects are set. Try singing a line.",
+                                       "Efek vokal, musik, dan MAIN sudah saya siapkan. Coba nyanyi satu baris, ya.");
             }
             stopGuidedVocal("That's the vocal walkthrough. Try a line and listen to the difference.",
                             "Panduan vokalnya selesai. Coba nyanyi satu baris dan dengarkan bedanya.");
             return;
         }
-        if(row->effects.size()>=8){
+        if(!goal&&row->effects.size()>=8){
             stopGuidedVocal("Your mic rack is full. I kept your effects.",
                             "Rack efek mic sudah penuh. Efek lama tetap utuh.");
             return;
