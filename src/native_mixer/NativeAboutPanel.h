@@ -15,8 +15,8 @@ public:
     NativeAboutPanel(const HardwareArtwork& artwork,juce::String version,
                      juce::String source,juce::String information):
         art(artwork),buildInfo(std::move(information)),
-        logo(juce::ImageCache::getFromMemory(NativeMixerArtworkBinary::arsonmix_128_png,
-                                              NativeMixerArtworkBinary::arsonmix_128_pngSize)){
+        logo(juce::ImageCache::getFromMemory(NativeMixerArtworkBinary::arsonmix128_png,
+                                              NativeMixerArtworkBinary::arsonmix128_pngSize)){
         setOpaque(true);setWantsKeyboardFocus(true);
         prepare(brand,"ArSonMiX",30.f,true,0xffeef8fa);
         prepare(tagline,"Digital Mixer",14.f,false,0xffb9cbd1);
