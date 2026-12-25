@@ -1,0 +1,135 @@
+name: Browser playback longevity qualification (stock CEF, evidence only)
+on:
+  push:
+    branches: ['qualification/browser-playback-soak']
+    paths: ['.github/workflows/browser-playback-soak-qualification.yml']
+permissions:
+  contents: read
+concurrency:
+  group: browser-playback-soak-qualification
+  cancel-in-progress: false
+env:
+  CEF_SDK: cef_binary_156.0.35+gee5e2fa+chromium-156.0.8078.149_windows64_minimal
+  CEF_SDK_SHA256: 4220c0606d745d0b1e2f0e268dedb98843137e22466efde4e190094d9ea89699
+jobs:
+  sdk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify official stock CEF SDK and manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 15 --max-time 150 --speed-time 20 --speed-limit 16384 \
+            --output cef-sdk.tar.xz "https://cef-builds.spotifycdn.com/${CEF_SDK}.tar.xz"
+          printf '%s  cef-sdk.tar.xz\n' "$CEF_SDK_SHA256" | sha256sum -c
+          mkdir stage
+          timeout 120s tar -xf cef-sdk.tar.xz -C stage
+          mv "stage/$CEF_SDK" stage/sdk
+          python3 tools/browser-source-probe/sdk_manifest.py write stage/sdk stage/transport.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: official-cef-sdk-transport
+          path: stage/
+          include-hidden-files: true
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+  playback:
+    name: Exact stock CEF native renderer and 30-minute playback
+    needs: sdk
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: official-cef-sdk-transport
+          path: ${{ runner.temp }}/official-cef-sdk
+      - name: Build only isolated stock CEF broker and exact native test
+        id: build
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne $env:GITHUB_SHA) { throw 'SOURCE_SHA_MISMATCH' }
+          $transport = Join-Path $env:RUNNER_TEMP 'official-cef-sdk'
+          $cef = Join-Path $transport 'sdk'
+          python tools/browser-source-probe/sdk_manifest.py verify $cef (Join-Path $transport 'transport.json')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake -S tools/browser-source-probe -B build-cef -G 'Visual Studio 17 2022' -A x64 "-DCEF_ROOT=$cef" "-DARMIX_BROWSER_AD_FILTER_LIB=" -DARMIX_BROWSER_DOCUMENT_FILTER=OFF -DARMIX_BROWSER_BRAVE_STANDARD=OFF -DARMIX_CEF_PREARM_QUALIFICATION=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cache = Get-Content build-cef/CMakeCache.txt
+          foreach ($flag in @('ARMIX_BROWSER_AD_FILTER_LIB:FILEPATH=','ARMIX_BROWSER_DOCUMENT_FILTER:BOOL=OFF','ARMIX_BROWSER_BRAVE_STANDARD:BOOL=OFF','ARMIX_CEF_PREARM_QUALIFICATION:BOOL=OFF')) {
+            if ($flag -cnotin $cache) { throw "STOCK_CEF_MISMATCH: $flag" }
+          }
+          cmake --build build-cef --config Release --parallel 2 --target browser_workspace browser_workspace_smoke browser_viewport_resources_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dir = Join-Path $PWD 'build-cef/Release'
+          & (Join-Path $dir 'browser_viewport_resources_test.exe')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force evidence | Out-Null
+          @{
+            sourceCommit = $env:GITHUB_SHA
+            parentProductCommit = (git rev-parse HEAD^).Trim()
+            cefSdkSha256 = $env:CEF_SDK_SHA256
+            brokerSha256 = (Get-FileHash (Join-Path $dir 'ArSonBrowser.dll') -Algorithm SHA256).Hash.ToLowerInvariant()
+            stockCef = $true
+            distribution = 'NONE_TEST_ONLY'
+          } | ConvertTo-Json | Set-Content evidence/build-receipt.json
+      - name: Native CEF normal smoke
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $dir = Join-Path $PWD 'build-cef/Release'
+          $out = Join-Path $PWD 'evidence/normal'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $p = Start-Process -FilePath (Join-Path $dir 'browser_workspace_smoke.exe') -ArgumentList ('"' + (Join-Path $dir 'ArSonBrowser.exe') + '"') -WorkingDirectory $out -PassThru
+          if (!$p.WaitForExit(100000)) { $p.Kill($true); throw 'NORMAL_SMOKE_TIMEOUT' }
+          if ($p.ExitCode -ne 0) { if(Test-Path "$out/browser-workspace-failure.json"){Get-Content "$out/browser-workspace-failure.json"}; throw "NORMAL_SMOKE_EXIT $($p.ExitCode)" }
+          $receipt = Get-Content "$out/browser-workspace-receipt.json" -Raw | ConvertFrom-Json
+          if (!$receipt.pcmCaptured -or !$receipt.hiddenPcmContinued -or $receipt.adFilterBraveStandardProfile -ne $false -or $receipt.adFilterTogglePreservedPcm -ne $false) { throw 'NORMAL_RECEIPT_MISMATCH' }
+          Write-Host 'STOCK_CEF_NORMAL_SMOKE_PASS'
+      - name: Actual renderer fault with healthy broker heartbeat
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $dir = Join-Path $PWD 'build-cef/Release'
+          $out = Join-Path $PWD 'evidence/renderer'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $p = Start-Process -FilePath (Join-Path $dir 'browser_workspace_smoke.exe') -ArgumentList ('"' + (Join-Path $dir 'ArSonBrowser.exe') + '" --renderer-hang') -WorkingDirectory $out -PassThru
+          if (!$p.WaitForExit(100000)) { $p.Kill($true); throw 'RENDERER_HANG_TIMEOUT' }
+          if ($p.ExitCode -ne 0) { if(Test-Path "$out/browser-workspace-failure.json"){Get-Content "$out/browser-workspace-failure.json"}; throw "RENDERER_HANG_EXIT $($p.ExitCode)" }
+          Write-Host 'RENDERER_HANG_FIXTURE_EXIT_ZERO'
+      - name: Thirty-minute visible and hidden playback continuity
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        timeout-minutes: 34
+        shell: pwsh
+        run: |
+          $dir = Join-Path $PWD 'build-cef/Release'
+          $out = Join-Path $PWD 'evidence/soak'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $p = Start-Process -FilePath (Join-Path $dir 'browser_workspace_smoke.exe') -ArgumentList ('"' + (Join-Path $dir 'ArSonBrowser.exe') + '" --soak') -WorkingDirectory $out -PassThru
+          if (!$p.WaitForExit(1900000)) { $p.Kill($true); throw 'SOAK_TIMEOUT' }
+          if ($p.ExitCode -ne 0) { if(Test-Path "$out/browser-workspace-failure.json"){Get-Content "$out/browser-workspace-failure.json"}; throw "SOAK_EXIT $($p.ExitCode)" }
+          $receipt = Get-Content "$out/browser-viewport-soak-receipt.json" -Raw | ConvertFrom-Json
+          if ($receipt.seconds -ne 1800 -or $receipt.verifiedWindows -ne 360 -or !$receipt.micContinued) { throw 'SOAK_RECEIPT_MISMATCH' }
+          Get-Content "$out/browser-viewport-soak-receipt.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() }}
+        with:
+          name: Browser-playback-evidence-${{ github.sha }}
+          path: |
+            evidence/**/*.json
+            evidence/**/*.log
+          if-no-files-found: warn
+          retention-days: 7
