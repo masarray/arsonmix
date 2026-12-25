@@ -221,17 +221,19 @@ public:
     void resized()override{
         if(inBank){
             const auto w=getWidth();
-            // Same authored two-column × five-row CSS grid: distribute every
-            // extra body pixel among the rows, not between pad 10 and the pager.
-            const int gridWidth=std::max(0,w-12-4);
-            const int gridTop=28;
+            // A single centered square-key module, not vertically stretched
+            // across the available body. Keep equal breathing room from the
+            // header and pager while preserving the shared channel key/fader rows.
+            constexpr int bodyTop=25,margin=10,gap=6;
             const int pagerTop=keysY-24;
-            const int gridHeight=std::max(0,pagerTop-gridTop-2-16);
+            const int bodyHeight=std::max(0,pagerTop-bodyTop);
+            const int side=std::max(0,std::min((w-2*margin-gap)/2,
+                                               (bodyHeight-2*margin-4*gap)/5));
+            const int gridLeft=(w-(2*side+gap))/2;
+            const int gridTop=bodyTop+(bodyHeight-(5*side+4*gap))/2;
             for(int i=0;i<10;++i){
                 const int col=i%2,row=i/2;
-                const int x1=gridWidth*col/2,x2=gridWidth*(col+1)/2;
-                const int y1=gridHeight*row/5,y2=gridHeight*(row+1)/5;
-                caps[std::size_t(i)].setBounds(5+x1+4*col,gridTop+y1+4*row,x2-x1,y2-y1);
+                caps[std::size_t(i)].setBounds(gridLeft+col*(side+gap),gridTop+row*(side+gap),side,side);
             }
             layoutPager(pagerTop);
             auto r=juce::Rectangle<int>(0,keysY,w,levelY-keysY).reduced(5,5);
