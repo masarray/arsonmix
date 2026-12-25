@@ -25,7 +25,7 @@ jobs:
       CEF_SDK: cef_binary_156.0.35+gee5e2fa+chromium-156.0.8078.149_windows64_minimal
       CEF_SDK_SHA256: 4220c0606d745d0b1e2f0e268dedb98843137e22466efde4e190094d9ea89699
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Download and verify official SDK
@@ -47,7 +47,7 @@ jobs:
           mv "stage/$CEF_SDK" stage/sdk
           python3 tools/browser-source-probe/sdk_manifest.py write stage/sdk stage/transport.json
       - name: Transfer verified SDK to Windows
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: native-cef-sdk-transport
           path: stage/
@@ -62,10 +62,10 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 24
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: native-cef-sdk-transport
           path: ${{ runner.temp }}/native-cef-sdk

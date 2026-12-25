@@ -19,7 +19,7 @@ jobs:
     env:
       FIELD_PREVIEW: ${{ github.ref == 'refs/heads/qualification/webview-full-fx-field-multiband' && 'true' || '' }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -34,13 +34,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/verify_immersib_approved_pcm_sources.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: juce-framework/JUCE
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
           path: third_party/JUCE
           persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: masarray/antivals
           ref: 91fc3db70b5ba1d628a1979965f3864937f241d0
@@ -173,7 +173,7 @@ jobs:
             if (!$child.HasExited) { $child.Kill() }
             $child.Dispose()
           }
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ArSonMix-WebView-FullFX-Portable-${{ github.sha }}
           path: dist/

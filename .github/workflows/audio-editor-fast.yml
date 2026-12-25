@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Compile and execute deterministic native editor core
         run: |
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -pthread tests/audio_editor_core_test.cpp -o "$RUNNER_TEMP/audio-editor-core"

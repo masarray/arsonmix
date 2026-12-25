@@ -58,7 +58,7 @@ jobs:
       native_rc: ${{ steps.cutover.outputs.native_rc }}
       native_rc_version: ${{ steps.cutover.outputs.native_rc_version }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
@@ -172,11 +172,11 @@ jobs:
       GAIN_RASTER_ONLY: ${{ github.head_ref == 'fix/native-gain-recess' }}
       SOF_SEND_RASTER_ONLY: ${{ github.head_ref == 'fix/native-sof-send-face-stability' || github.head_ref == 'fix/native-hardware-patch-direct-shared-input' }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: juce-framework/JUCE
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
@@ -190,7 +190,7 @@ jobs:
       - name: Restore scoped native mixer compiler cache
         id: mixer-compiler-cache
         continue-on-error: true
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/arsonmix-native-mixer-ccache
           key: native-mixer-ccache-v1-${{ runner.os }}-${{ runner.arch }}-91ad83ae-${{ github.event.pull_request.head.sha }}
@@ -263,13 +263,13 @@ jobs:
       - name: Save compiler cache after verified native tests
         if: ${{ success() && steps.mixer-compiler-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/arsonmix-native-mixer-ccache
           key: native-mixer-ccache-v1-${{ runner.os }}-${{ runner.arch }}-91ad83ae-${{ github.event.pull_request.head.sha }}
       - name: Store native component evidence (partial on failure)
         if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: native-mixer-hardware-${{ github.event.pull_request.head.sha }}
           path: |
@@ -342,7 +342,7 @@ jobs:
       ARMIX_NATIVE_BETA7_RC: ${{ needs.cutover-request.outputs.native_rc }}
       ARMIX_NATIVE_RC_VERSION: ${{ needs.cutover-request.outputs.native_rc_version }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
@@ -358,13 +358,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test tests/approved_native_m2_contract.test.cjs tests/fx_drag_reorder_contract_test.mjs tests/main_v08_native_integration_test.mjs tests/native_svg_browser_parity_contract.test.mjs tests/native_svg_fx_editor_parity_contract.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: juce-framework/JUCE
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
           path: third_party/JUCE
           persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: masarray/antivals
           ref: 01f175289d82bb00a3b325c1d8de8159623015cd
@@ -458,7 +458,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Store actual Windows native startup receipt and raster
         if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: native-primary-startup-${{ github.event.pull_request.head.sha }}
           path: |
@@ -469,7 +469,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
       - name: Upload private-to-repository pilot FIELD evidence (no release)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ArSonMix-NativeSVG-JUCE-FIELD-${{ github.event.pull_request.head.sha }}
           path: dist/
@@ -489,7 +489,7 @@ jobs:
       CEF_SDK: cef_binary_156.0.35+gee5e2fa+chromium-156.0.8078.149_windows64_minimal
       CEF_SDK_SHA256: 4220c0606d745d0b1e2f0e268dedb98843137e22466efde4e190094d9ea89699
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
@@ -512,7 +512,7 @@ jobs:
           mv "stage/$CEF_SDK" stage/sdk
           python3 tools/browser-source-probe/sdk_manifest.py write stage/sdk stage/transport.json
       - name: Transfer verified SDK to Windows
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: native-cef-sdk-transport
           path: stage/
@@ -532,7 +532,7 @@ jobs:
       EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
       CEF_SDK_SHA256: 4220c0606d745d0b1e2f0e268dedb98843137e22466efde4e190094d9ea89699
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
@@ -542,7 +542,7 @@ jobs:
           if ((git rev-parse HEAD).Trim() -cne $env:EXPECTED_SOURCE_SHA) { throw 'BROWSER_FIELD_SOURCE_MISMATCH' }
           node --test tests/browser_webview_source_contract.test.cjs tests/browser_media_toggle_contract.test.mjs tests/browser_youtube_standard.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: native-cef-sdk-transport
           path: ${{ runner.temp }}/native-cef-sdk
@@ -668,7 +668,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (Test-Path runtime-stage/BrowserRuntime/AD-FILTER-NOTICES.txt) { throw 'Unexpected optional filter in standard profile' }
           Write-Host 'STANDARD_CEF_WORKSPACE_QUALIFIED_NO_SHIELDS'
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ArSonMix-BrowserRuntime-FIELD-${{ github.event.pull_request.head.sha }}
           path: runtime-stage/BrowserRuntime/
@@ -691,15 +691,15 @@ jobs:
       ARMIX_NATIVE_BETA7_RC: ${{ needs.cutover-request.outputs.native_rc }}
       ARMIX_NATIVE_RC_VERSION: ${{ needs.cutover-request.outputs.native_rc_version }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: ArSonMix-NativeSVG-JUCE-FIELD-${{ github.event.pull_request.head.sha }}
           path: dist
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: ArSonMix-BrowserRuntime-FIELD-${{ github.event.pull_request.head.sha }}
           path: runtime-incoming
@@ -749,7 +749,7 @@ jobs:
             -NativeEvidenceDir installer-output/native-migration
           if (-not $?) { exit 1 }
           if (!(Test-Path -LiteralPath installer-output/native-migration/NATIVE_INSTALLER_MIGRATION.json)) { throw 'NATIVE_MIGRATION_RECEIPT_MISSING' }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ArSonMix-NativeSVG-Setup-PREVIEW-${{ github.event.pull_request.head.sha }}
           path: |
