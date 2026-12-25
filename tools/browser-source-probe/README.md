@@ -91,3 +91,9 @@ intent; do not add blanket timer/energy-saver disabling, periodic reloads, or
 changes to the primary mixer/audio callback. Existing visible-session retry
 budget remains the sole broker restart owner; hidden-session recovery needs
 separate playback-intent evidence rather than guessing from silence.
+
+The existing Copy Browser startup timing menu now retains the last fault's
+reason, uptime, visibility and fault-time job-memory peak/budget and IPC
+counters across an automatic visible-session restart. These are local-only
+receipts, not proof of out-of-memory or a specific cause; no URL or credentials
+are included and no memory-budget change is made.

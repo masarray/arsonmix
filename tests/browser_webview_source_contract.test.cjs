@@ -703,3 +703,12 @@ test("Browser renderer failure reaches existing bounded host recovery independen
  assert.match(workspace,/stop\(\); \/\/ Browser PCM only/);
  assert.match(fixture,/--renderer-hang[\s\S]*?RENDERER_HANG_RECOVERY_SIGNAL_MIC_CONTINUED/);
 });
+
+test("Browser diagnostics retain fault-time job and IPC counters without adding steady polling",()=>{
+ const job=read("engine/browser/BrowserProcessJobWin.h");
+ const ws=read("src/browser/NativeBrowserWorkspace.h");
+ assert.match(job,/memoryReceipt[\s\S]*?PeakJobMemoryUsed[\s\S]*?JobMemoryLimit/);
+ assert.equal((ws.match(/job_\.memoryReceipt\(/g)||[]).length,1);
+ assert.match(ws,/void recoverOrStop[\s\S]*?job_\.memoryReceipt[\s\S]*?Pcm::load\(pcm->dropped\)/);
+ assert.match(ws,/elapsed\(firstWebsiteAt_\)\+lastFailureReport_/);
+});
