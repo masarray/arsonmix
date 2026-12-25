@@ -75,7 +75,7 @@ test('application menu matches the WebView text em and row scale without restyli
   assert.match(menus,/cssSize\(11\.f\)/);
   assert.match(menus,/flyout\?244:224/);
   assert.match(menus,/class StripRouteSvgMenuLook final/);
-  assert.match(native,/auto menu=makeApplicationSvgMenu\(\);\s*auto projectMenu=makeApplicationSvgMenu\(true\);/);
+  assert.match(native,/auto menu=makeApplicationSvgMenu\(\);\s*if\(nativeActive\(\)&&dispatchFile\)\{\s*auto projectMenu=makeApplicationSvgMenu\(true\);/);
 });
 
 test('mixer device dropdown has a reserved glass rim and a readable accepted route',()=>{
@@ -224,7 +224,7 @@ test('Browser and Mixer status bars share a shell-space band independent of mixe
   assert.match(browser,/removeFromBottom\(mixerStatusBarHeight\)/);
   assert.match(browser,/getHeight\(\)-mixerStatusBarHeight/);
   assert.match(native,/mixerArea\.withTrimmedBottom\(std::min\(mixerArea\.getHeight\(\),mixerStatusBarHeight\)\)/);
-  assert.match(native,/native\.routingBank\(\)\.drawStatusFooter\(g,mixerFooterBounds\)/);
+  assert.match(native,/native\.routingBank\(\)\.drawStatusFooter\(g,mixerFooterBounds,buildVersion\(\)\)/);
   assert.match(native,/int\(std::floor\(bodyWithoutFooter\.getHeight\(\)\/scale\)\)/);
 });
 
