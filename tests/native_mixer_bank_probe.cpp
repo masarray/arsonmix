@@ -3682,6 +3682,33 @@ int runBankProbe(int argc,char** argv){
         check(!compatibility.isVisible()&&!host.nativeSurface().isVisible(),"no compatibility surface before native selection");
         host.showNative(true);
         check(!compatibility.isVisible()&&host.nativeSurface().isVisible(),"native primary exclusive");
+        // Render the real footer at the same widths used by the responsive
+        // host. A fixture explicitly supplies example identities; the actual
+        // application passes its compiled stamp. The right lane must render
+        // the complete glyph raster even when status text is long.
+        for(const auto& stamp:juce::StringArray{"v0.5.0-beta.13","v0.5.0-dev+g01234567"}){
+            for(int width:{555,720,960,1440,1920}){
+                const int height=NativeMixerBank::statusHeight;
+                juce::Image painted(juce::Image::RGB,width,height,true),
+                            expected(juce::Image::RGB,width,height,true);
+                juce::Graphics actual(painted),ref(expected);
+                host.nativeSurface().routingBank().drawStatusFooter(actual,{0,0,width,height},stamp);
+                const auto font=armix::ui::EmbeddedInterLookAndFeel::cssSize(10.f,false,true);
+                const int laneWidth=juce::GlyphArrangement::getStringWidthInt(font,stamp)+12;
+                const auto lane=juce::Rectangle<int>{0,0,width,height}.reduced(11,0).removeFromRight(laneWidth);
+                ref.setColour(juce::Colour(0xff292b2c));ref.fillRect(lane);
+                ref.setFont(font);ref.setColour(juce::Colour(0xffc1d6dc));
+                ref.drawText(stamp,lane,juce::Justification::centredRight,false);
+                int lit=0;
+                for(int y=lane.getY()+1;y<lane.getBottom();++y)
+                    for(int x=lane.getX();x<lane.getRight();++x){
+                        const auto pixel=painted.getPixelAt(x,y);
+                        check(pixel==expected.getPixelAt(x,y),"native build identity complete, disjoint footer raster");
+                        if(pixel.getRed()>100)++lit;
+                    }
+                check(lit>12,"native build identity is visible at compact and desktop widths");
+            }
+        }
         const auto findButton=[&](const juce::String& label)->juce::Button*{
             const auto find=[&](const auto& self,juce::Component& node)->juce::Button*{
                 for(auto* c:node.getChildren()){
