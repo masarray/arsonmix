@@ -958,6 +958,7 @@ static void verifyPerformanceLease(){
 // and prepare on the selected device rate, not just parse in the UI.
 static void verifyPortableAssistantRecipe(){
     using namespace armix::native_mixer;
+    bool allPrepared=true;
     for(double rate:{44100.,48000.}){
         unsigned prepared=0;
         for(unsigned i=0;i<static_cast<unsigned>(GuidedVocalFx::done);++i){
@@ -968,7 +969,13 @@ static void verifyPortableAssistantRecipe(){
             auto state=assistant_recipe::localState(step,101,207);
             assert(!state.empty());
             auto effect=factory->prepare(rate,128,state.data(),static_cast<int>(state.size()));
-            assert(effect);
+            if(!effect){
+                const auto defaultEffect=factory->prepare(rate,128,nullptr,0);
+                std::fprintf(stderr,"RECIPE_PREPARE_FAIL %s %.0f bytes=%zu defaultReady=%d\n",factory->id,rate,state.size(),int(bool(defaultEffect)));
+                allPrepared=false;
+                continue;
+            }
+            std::printf("RECIPE_PREPARED %s %.0f\n",factory->id,rate);
             ++prepared;
         }
         constexpr unsigned expected=9
@@ -985,16 +992,17 @@ static void verifyPortableAssistantRecipe(){
             +1
 #endif
             ;
-        assert(prepared==expected);
-        std::printf("ASSISTANT_PORTABLE_RECIPE_PASS %.0f %u\n",rate,prepared);
+        if(prepared!=expected){std::fprintf(stderr,"RECIPE_COUNT_FAIL %.0f got=%u expected=%u\n",rate,prepared,expected);allPrepared=false;}
+        else std::printf("ASSISTANT_PORTABLE_RECIPE_PASS %.0f %u\n",rate,prepared);
     }
+    assert(allPrepared);
 }
 int main(int argc,char** argv) {
+    juce::ScopedJuceInitialiser_GUI init;
     if(argc==2&&std::string_view(argv[1])=="--assistant-recipe"){
         verifyPortableAssistantRecipe();return 0;
     }
     verifyPortableAssistantRecipe();
-    juce::ScopedJuceInitialiser_GUI init;
     verifyPerformanceLease();
     verifyKeyControlCandidateLease();
     verifyNativeMidiScalarLease<armix::builtin_fx::ChannelCompressorProcessor>("threshold","ratio");
