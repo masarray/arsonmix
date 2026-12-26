@@ -127,8 +127,10 @@ def browser_check(page):
         "Component", "Minimum (estimated)", "Recommended"]
     assert "HDD or SSD" in requirements.inner_text()
     editions = page.locator(".download-intro").inner_text()
-    assert "for Windows is the latest desktop edition" in editions
-    assert "macOS and Linux have earlier alpha previews" in editions
+    assert "Linux and macOS are native mixer previews" in editions
+    assert "The built-in Browser and some Windows features are not available" in editions
+    assert "Release scans with Microsoft Defender active reported no detections" in editions
+    assert page.get_by_role("heading", name="Karaoke with YouTube (Windows)", exact=True).is_visible()
     assert "Sample rate and buffer size are configurable in Audio Setup" in requirements.inner_text()
     assert "Audio setup" not in requirements.locator("tbody").inner_text()
     assert "kHz" not in requirements.locator("tbody").inner_text()
@@ -722,6 +724,11 @@ def main():
                 localized.goto(site)
                 localized.wait_for_url("**/id/")
                 assert localized.locator("html").get_attribute("lang") == "id"
+                editions_id = localized.locator(".download-intro").inner_text()
+                assert "Linux dan macOS tersedia sebagai versi uji mixer native" in editions_id
+                assert "Browser bawaan dan beberapa fitur Windows belum tersedia" in editions_id
+                assert "Dipindai dengan Microsoft Defender aktif; tidak ada deteksi dalam pengujian rilis" in editions_id
+                assert localized.get_by_role("heading", name="Karaoke dengan YouTube (Windows)", exact=True).is_visible()
                 localized.wait_for_function("document.querySelectorAll('.os-card.is-available').length === " + ("2" if held else "3"))
                 if held:
                     assert localized.locator("[data-platform=windows] [data-release-link]").get_attribute("href") is None
