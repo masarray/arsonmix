@@ -35,7 +35,8 @@ public:
             observed_=0;
             transferred_.store(0,std::memory_order_relaxed);
             mailboxDropped_=maxPumpGapUs_=0;
-            mmcssRegistered_=precisionTimer_=continuityMetadata_=false;
+            mmcssRegistered_=precisionTimer_=continuityMetadata_=notificationActive_=false;
+            capturePriority_=0;
         }
         finished_.store(false,std::memory_order_relaxed);
         connected_.store(true,std::memory_order_release);
@@ -99,7 +100,8 @@ public:
         double targetMs=0.;
         bool attached=false,prepared=false,presentationMuted=false,mmcss=false,precisionTimer=false;
         BrowserPcmSource::Continuity continuity{};
-        bool continuityMetadata=false;
+        bool continuityMetadata=false,notificationActive=false;
+        LONG64 capturePriority=0;
     };
     // One-click diagnostic only. Does not wait on or sample the primary callback.
     Diagnostic diagnostic(){
@@ -107,14 +109,14 @@ public:
         return {source_.status(),transferred_.load(std::memory_order_relaxed),mailboxDropped_,
             maxPumpGapUs_,source_.targetMs(),connected_.load(std::memory_order_acquire),
             ready_,bool(presentation_.load(std::memory_order_acquire)&1u),mmcssRegistered_,precisionTimer_,
-            source_.continuityStatus(),continuityMetadata_};
+            source_.continuityStatus(),continuityMetadata_,notificationActive_,capturePriority_};
     }
     device::AdaptiveClockBridge::Status status(){
         std::lock_guard lock(producer_);
         return source_.status();
     }
 private:
-    // Best-effort scheduling for the bounded IPC receiver, never CEF,
+    // Best-effort MMCSS scheduling for the bounded IPC receiver, separate from CEF,
     // the mixer callback, or the UI. No process-wide timer/priority change.
     struct ReceiverSchedule {
         using Enter=HANDLE(WINAPI*)(LPCWSTR,LPDWORD);
@@ -139,7 +141,16 @@ private:
             if(task&&leave)(void)leave(task);
             if(avrt)FreeLibrary(avrt);
         }
-        bool wait(HANDLE process,bool playing)noexcept {
+        bool wait(HANDLE process,HANDLE packetReady,bool playing,bool backlog)noexcept {
+            // Event notification is a hint only, with a bounded watchdog.
+            // Backpressure retains the head and needs the short timer to
+            // retry when the render consumer releases space.
+            if(packetReady&&!backlog){
+                const HANDLE wake[]{process,packetReady};
+                const auto waited=WaitForMultipleObjects(2,wake,FALSE,playing?20:15);
+                if(waited==WAIT_OBJECT_0)return false;
+                if(waited==WAIT_OBJECT_0+1||waited==WAIT_TIMEOUT)return true;
+            }
             // An idle page needs no high-frequency timer wakes.
             if(!playing)return WaitForSingleObject(process,15)==WAIT_TIMEOUT;
             if(timer){
@@ -167,7 +178,8 @@ private:
         }
         unsigned observedPresentation=preparedPresentation_.load(std::memory_order_relaxed);
         while(!token.stop_requested()&&WaitForSingleObject(process_,0)==WAIT_TIMEOUT){
-            bool playing=false;
+            bool playing=false,backlog=false;
+            HANDLE packetReady=nullptr;
             {
                 std::lock_guard lock(producer_);
                 const auto state=presentation_.load(std::memory_order_acquire);
@@ -184,6 +196,8 @@ private:
                 precisionTimer_=schedule.timer!=nullptr;
                 mailboxDropped_=static_cast<std::uint64_t>(BrowserPcmMailbox::load(mailbox->dropped));
                 continuityMetadata_=BrowserPcmMailbox::load(mailbox->continuityMagic)==BrowserPcmMailbox::continuitySignature;
+                notificationActive_=mapping_.readyEvent()!=nullptr&&BrowserPcmMailbox::load(mailbox->notificationMagic)==BrowserPcmMailbox::notificationSignature;
+                capturePriority_=BrowserPcmMailbox::load(mailbox->capturePriority);
                 if(ready_&&!(state&1u)){
                     playing=(BrowserPcmMailbox::load(mailbox->stream)&1)!=0;
                     if(playing){
@@ -195,9 +209,11 @@ private:
                         lastPump=now;
                     }else lastPump={};
                     transferred_.fetch_add(mailbox->pump(source_,observed_),std::memory_order_relaxed);
+                    backlog=BrowserPcmMailbox::load(mailbox->write)>BrowserPcmMailbox::load(mailbox->read);
+                    if(notificationActive_)packetReady=mapping_.readyEvent();
                 }else lastPump={};
             }
-            if(!schedule.wait(process_,playing))break;
+            if(!schedule.wait(process_,packetReady,playing,backlog))break;
         }
         {
             std::lock_guard lock(producer_);
@@ -212,7 +228,8 @@ private:
     HANDLE process_=nullptr;
     LONG64 observed_=0;
     bool ready_=false,flush_=false;
-    bool mmcssRegistered_=false,precisionTimer_=false,continuityMetadata_=false; // protected by producer_
+    bool mmcssRegistered_=false,precisionTimer_=false,continuityMetadata_=false,notificationActive_=false; // protected by producer_
+    LONG64 capturePriority_=0;
     std::uint64_t mailboxDropped_=0,maxPumpGapUs_=0;
     std::atomic<unsigned> presentation_{0},preparedPresentation_{0};
     std::atomic<bool> connected_{false},finished_{true};

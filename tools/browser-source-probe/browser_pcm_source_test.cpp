@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../../engine/browser/BrowserPcmSource.h"
 #include "../../engine/browser/BrowserPcmTimeline.h"
+#include "../../engine/browser/BrowserAudioFirstPolicy.h"
 #include "stereo_probe.h"
 #if defined(_WIN32)
 #include "../../engine/browser/BrowserPcmMailboxWin.h"
 #include "../../engine/browser/BrowserEngineIngress.h"
+#include "../../engine/browser/BrowserPcmCaptureSchedulingWin.h"
+#include <string>
 #endif
 #include <array>
 #include <algorithm>
@@ -218,6 +221,15 @@ static bool gapAdmissionRemainsAtomic(){
     if(s.admitPacket(pcm,480,48000)!=BrowserPcmSource::PacketAdmission::Accepted)return false;
     return s.continuityStatus().concealedFrames==480+BrowserPcmSource::maxConcealFrames;
 }
+static bool pressureOnlyReducesPaint(){
+    armix::browser::BrowserAudioFirstPolicy policy;
+    if(policy.update(1000,0,true)!=0||policy.fps()!=30)return false;
+    if(policy.update(1100,1100,true)!=15||policy.update(1120,1100,true)!=0)return false;
+    if(policy.update(5999,4000,true)!=0||policy.fps()!=15)return false;
+    if(policy.update(9000,4000,true)!=30||policy.update(9010,10000,true)!=0)return false;
+    if(policy.update(10001,10000,true)!=15||policy.update(10002,10000,false)!=30)return false;
+    return policy.fps()==30;
+}
 #if defined(_WIN32)
 // Actual mailbox consumer path: do not retire the head on backpressure.
 static bool mailboxRetainsStereoPacket(){
@@ -265,6 +277,57 @@ static bool mailboxTimelineAndLegacy(){
     if(full.push(pcm,480)!=480||full.packets[0].gapBeforeFrames!=480)return false;
     return true;
 }
+// Actual Windows named auto-reset event and the production receiver.
+// New peers signal after publication; suppressing the signal deliberately
+// proves the watchdog still services the packet. No CEF or device required.
+static bool notificationAndWatchdog(){
+    using Mail=armix::browser::BrowserPcmMailbox;
+    using Mapping=armix::browser::BrowserPcmMapping;
+    const std::wstring name=L"Local\\ArSonMix.PCM.test."+std::to_wstring(GetCurrentProcessId())+
+        L"."+std::to_wstring(GetTickCount64());
+    Mapping owner,producer;
+    if(!owner.create(name.c_str())||!producer.open(name.c_str())||
+       !owner.readyEvent()||!producer.readyEvent())return false;
+    if(Mail::load(owner.get()->notificationMagic)!=Mail::notificationHostSignature)return false;
+    if(!SetEvent(producer.readyEvent())||WaitForSingleObject(owner.readyEvent(),50)!=WAIT_OBJECT_0||
+       WaitForSingleObject(owner.readyEvent(),0)!=WAIT_TIMEOUT)return false;
+
+    armix::browser::BrowserEngineIngress ingress;
+    if(!ingress.prepareDevice(48000,480)||!ingress.attach(name.c_str(),GetCurrentProcess()))return false;
+    auto* box=producer.get();
+    InterlockedExchange64(&box->notificationMagic,Mail::notificationSignature);
+    box->transition(true);SetEvent(producer.readyEvent());
+    const auto until=[&](auto pred){
+        for(int i=0;i<200;++i){if(pred())return true;Sleep(5);}
+        return false;
+    };
+    if(!until([&]{return ingress.diagnostic().notificationActive;}))return false;
+    std::array<float,480> l{},r{};l.fill(.25f);r.fill(-.25f);const float* pcm[]={l.data(),r.data()};
+    // One coalesced wake carries a short producer burst without drops.
+    for(int i=0;i<8;++i)if(box->push(pcm,480)!=480)return false;
+    if(!SetEvent(producer.readyEvent())||
+       !until([&]{return ingress.transferredFrames()==3840;}))return false;
+    if(box->push(pcm,480)!=480||!until([&]{return ingress.transferredFrames()==4320;}))return false;
+    // Legacy mode: event exists but producer does not advertise signalling.
+    InterlockedExchange64(&box->notificationMagic,Mail::notificationHostSignature);
+    if(box->push(pcm,480)!=480||!until([&]{return ingress.transferredFrames()==4800;}))return false;
+    const auto diag=ingress.diagnostic();
+    if(diag.ipcDropped||diag.fifo.overflowFrames||diag.notificationActive)return false;
+    ingress.detach();
+    return true;
+}
+static bool capturePriorityIsThreadLocal(){
+    const auto processPriority=GetPriorityClass(GetCurrentProcess());
+    LONG64 reported=0;int observed=0;
+    std::thread test([&]{
+        reported=armix::browser::raiseBrowserCaptureThreadPriority();
+        observed=GetThreadPriority(GetCurrentThread());
+    });test.join();
+    std::printf("Capture priority attempt: result=%lld observed=%d\n",
+        static_cast<long long>(reported),observed);
+    return processPriority==GetPriorityClass(GetCurrentProcess())&&
+        (reported==-1||(reported==1&&observed!=THREAD_PRIORITY_ERROR_RETURN&&observed>=THREAD_PRIORITY_ABOVE_NORMAL));
+}
 #endif
 int main(){
     const bool steady=run(44100)&&run(48000)&&run(96000);
@@ -279,13 +342,16 @@ int main(){
     #if defined(_WIN32)
     armix::browser::BrowserEngineIngress ingress;
     const auto diag=ingress.diagnostic();
-    const bool mailbox=mailboxRetainsStereoPacket()&&mailboxTimelineAndLegacy()&&!diag.continuityMetadata;
+    const bool mailbox=mailboxRetainsStereoPacket()&&mailboxTimelineAndLegacy()&&!diag.continuityMetadata&&
+        notificationAndWatchdog()&&capturePriorityIsThreadLocal();
 #else
     const bool mailbox=true; // actual Win32 mailbox exercised in companion lane
 #endif
     const bool timeline=timelineDetectsLoss(),seam=lossSeamIsConcealed(),gapAtomic=gapAdmissionRemainsAtomic();
     std::printf("timeline=%d seam=%d gap_atomic=%d\n",timeline,seam,gapAtomic);
-    return steady&&a&&b&&c&&field&&fieldLong&&adaptive&&packet&&pause&&mailbox&&timeline&&seam&&gapAtomic?0:1;
+    const bool visual=pressureOnlyReducesPaint();
+    std::printf("audio-first visual governor=%d\n",visual);
+    return steady&&a&&b&&c&&field&&fieldLong&&adaptive&&packet&&pause&&mailbox&&timeline&&seam&&gapAtomic&&visual?0:1;
 }
 
 

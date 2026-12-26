@@ -726,3 +726,20 @@ test("Browser OSR copies CEF dirty pixels and coalesces until mailbox acquired",
  assert.match(job,/browserCommitBudget\(memoryKnown,memory\.ullTotalPhys,memory\.ullAvailPhys,memory\.ullAvailPageFile\)/);
  assert.match(job,/JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE\|\s*JOB_OBJECT_LIMIT_JOB_MEMORY/);
 });
+
+test("Audio-first CEF capture scheduling and notification remain independent of render callback",()=>{
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const mailbox=read("engine/browser/BrowserPcmMailboxWin.h");
+ const receive=read("engine/browser/BrowserEngineIngress.h");
+ const policy=read("engine/browser/BrowserAudioFirstPolicy.h");
+ assert.match(broker,/OnAudioStreamStarted[\s\S]{0,900}raiseBrowserCaptureThreadPriority\(\)/);
+ assert.match(broker,/if\(audio_\.push\(pcm,n,pts\)>0\)signalPcm\(\)/);
+ assert.match(broker,/audioFirst_\.update[\s\S]{0,200}SetWindowlessFrameRate\(fps\)/);
+ assert.match(mailbox,/notificationHostSignature/);
+ assert.match(receive,/packetReady&&!backlog/);
+ assert.match(receive,/WaitForMultipleObjects\(2,wake,FALSE,playing\?20:15\)/);
+ assert.match(policy,/normalFps=30,pressureFps=15/);
+ assert.doesNotMatch(broker,/SetPriorityClass\(|THREAD_PRIORITY_TIME_CRITICAL|REALTIME_PRIORITY_CLASS/);
+ const pull=receive.split("bool pull(float* l,float* r,int frames)noexcept {")[1].split("transferredFrames()")[0];
+ assert.doesNotMatch(pull,/SetEvent|WaitFor|lock_guard|CreateEvent/);
+});

@@ -2085,3 +2085,23 @@ test('signal recovery consumes only fresh native meters and driver receipts; pro
  assert.match(policy,/temporaryCheckpointMayAutosave[\s\S]*?cause==CheckpointMediaRescue::deviceRemap/);
  assert.match(policy,/now-since_<1800/);
 });
+
+// Browser SRC and shared tonal guides run outside individual FX processBlock.
+test('primary native PCM callback suppresses denormal slowdowns across the whole graph',()=>{
+  const entry=engine.split('void audioDeviceIOCallbackWithContext (')[1];
+  assert.ok(entry,'primary callback source missing');
+  const guard=entry.indexOf('juce::ScopedNoDenormals noDenormals;');
+  const timestamp=entry.indexOf('const std::uint64_t beginUs = clockMicros();');
+  const pull=entry.indexOf('pullVirtualPcmIngress(samples)');
+  assert.ok(timestamp>=0&&guard>timestamp&&pull>guard,
+     'guard must cover complete browser/mixer DSP and preserve measured callback budget');
+});
+
+test('driver output overrange evidence is cumulative and never changes the mix',()=>{
+  const publish=engine.split('void publishDriverBufferPeaks(float left,float right) noexcept {')[1].split('struct VirtualPcmWork')[0];
+  assert.match(publish,/if\(left>1\.f\|\|right>1\.f\)driverOverrangeBlocks_\.fetch_add\(1,std::memory_order_relaxed\);/);
+  assert.match(engine,/std::atomic<std::uint64_t> driverOverrangeBlocks_\{0\};/);
+  assert.match(engine,/"driverOverrangeBlocks"[^\n]*driverOverrangeBlocks_\.load/);
+  assert.doesNotMatch(engine,/driverOverrangeBlocks_\.store\(/);
+  assert.doesNotMatch(publish,/clamp|jmin|gain|clear|std::fill/);
+});

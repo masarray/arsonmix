@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'engine/browser/BrowserPcm*.h'
+      - 'engine/browser/BrowserAudioFirstPolicy.h'
       - 'engine/browser/BrowserEngineIngress.h'
       - 'engine/device/AdaptiveClockBridge.h'
       - 'engine/device/ClockBridgeSizing.h'
