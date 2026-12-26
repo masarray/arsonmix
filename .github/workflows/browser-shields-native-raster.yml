@@ -18,11 +18,11 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: juce-framework/JUCE
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
@@ -48,7 +48,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -c "import pathlib,struct,hashlib; p=pathlib.Path('evidence'); expected={'active':527,'off':527,'unavailable':527,'help':599,'collapsed':283,'global':359,'script-ready':527,'blocked-detail':204}; blobs=[(p/('shields-'+n+'.png')).read_bytes() for n in expected]; assert all(x[:8]==bytes.fromhex('89504e470d0a1a0a') and struct.unpack('>II',x[16:24])==(354,h) for x,h in zip(blobs,expected.values())); anchored=(p/'shields-anchored.png').read_bytes(); assert anchored[:8]==bytes.fromhex('89504e470d0a1a0a') and struct.unpack('>II',anchored[16:24])==(420,680); assert len({hashlib.sha256(x).digest() for x in [*blobs,anchored]})==9; print('SHIELDS_NATIVE_RASTER_PASS')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Browser-Shields-native-raster
           path: evidence/*.png

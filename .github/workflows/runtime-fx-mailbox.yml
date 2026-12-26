@@ -27,7 +27,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - run: cmake -S tests/runtime_fx_mailbox -B build/runtime-fx-mailbox -DCMAKE_BUILD_TYPE=Release
@@ -37,10 +37,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: juce-framework/JUCE
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
@@ -50,7 +50,7 @@ jobs:
         run: python scripts/patch_juce_vst3_waveshell.py --juce-root third_party/JUCE
       - name: Restore scoped C/C++ compilation cache
         id: compiler-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/arsonmix-runtime-sccache
           key: runtime-vst3-sccache-v1-${{ runner.os }}-${{ runner.arch }}-91ad83ae-${{ github.sha }}
@@ -113,7 +113,7 @@ jobs:
         run: ctest --test-dir build/runtime-vst3 -C Release --output-on-failure --repeat until-fail:3 --verbose
       - name: Save verified compilation cache
         if: steps.compiler-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/arsonmix-runtime-sccache
           key: runtime-vst3-sccache-v1-${{ runner.os }}-${{ runner.arch }}-91ad83ae-${{ github.sha }}
