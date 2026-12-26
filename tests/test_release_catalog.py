@@ -362,6 +362,14 @@ class ReleaseCatalogContract(unittest.TestCase):
         self.assertEqual(mod.site_catalog(public, html)["platforms"]["windows"]["sha256"], mod.BETA14_SETUP_SHA)
         self.assertIn(public["platforms"]["windows"]["url"], mod.hydrate_landing(html, public))
 
+    def test_beta14_native_ports_disclose_runtime_and_preview_scope(self):
+        html = (ROOT / "site/index.html").read_text("utf-8")
+        r = release("v0.5.0-beta.14", suffixes=[("Linux-x86_64.tar.gz","LINUX_PROVENANCE.json"), ("macOS-universal.dmg","MACOS_PROVENANCE.json")])
+        rendered = mod.hydrate_landing(html, mod.catalog([r]))
+        self.assertIn("Native preview · Ubuntu 24.04 · Extract and open", rendered)
+        self.assertIn("Native preview · macOS 12+ target · Not notarized", rendered)
+        self.assertIn("built-in Browser and some Windows features are not available", rendered)
+
     def test_publisher_does_not_replace_last_good_site_with_empty_catalog(self):
         with tempfile.TemporaryDirectory() as folder:
             fixture = Path(folder) / "releases.json"
