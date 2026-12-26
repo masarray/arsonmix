@@ -209,7 +209,8 @@ def browser_assets(root, binary, hashes, build, installer, portable, sha):
 
 def calculate(root, platform, tag, sha, existing=False):
     if not SHA.fullmatch(sha) or not (TAG.fullmatch(tag) or
-                                      (platform == "windows" and tag in WINDOWS_BETAS)):
+                                      (platform == "windows" and tag in WINDOWS_BETAS) or
+                                      (platform in ("linux","macos") and tag == "v0.5.0-beta.14" and sha == "143f15feff70b3a5f2502fc5002f3ea939635e61")):
         raise ValueError("Invalid release identity")
     root = Path(root)
     binary, metadata, sums = layout(platform, tag)
@@ -322,11 +323,17 @@ def calculate(root, platform, tag, sha, existing=False):
                 or provenance.get("platform") != platform or provenance.get("asset") != binary[0]
                 or provenance.get("assetSha256") != hashes[binary[0]]):
             raise ValueError("OS package provenance mismatch")
+        if tag == "v0.5.0-beta.14" and (provenance.get("qualificationOnly") is not False or
+                provenance.get("releaseProfile") != "native-platform-preview" or
+                provenance.get("applicationVersion") != "0.5.0-dev+g143f15fe" or
+                provenance.get("browserWorkspace") is not False):
+            raise ValueError("Native preview identity/profile mismatch")
         portable = []
     return {"schema": "arsonmix.release-trust.v1", "repository": "masarray/arsonmix",
             "sourceCommit": sha, "tag": tag, "platform": platform,
             "assets": rows, "portableFileInventory": portable,
-            "inventoryScope": ("installer-only; no Portable published" if tag in BROWSER_SETUP_BETAS
+            "inventoryScope": ("native OS package and provenance; not a transitive dependency SBOM" if platform != "windows" and tag == "v0.5.0-beta.14" else
+                               "installer-only; no Portable published" if tag in BROWSER_SETUP_BETAS
                                else "actual Windows portable ZIP files only; not a transitive dependency SBOM")}
 
 def verify_uploaded_draft(root, release, tag, sha):

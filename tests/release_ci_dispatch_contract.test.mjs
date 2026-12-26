@@ -561,3 +561,27 @@ test('Beta.5 and Beta.6 reuse Setup-only publication and require actual CEF text
   assert.match(wf,/keyboardTextExactlyOnce -ne \$true/);
   assert.match(wf,/BROWSER_KEYBOARD_TEXT_EXACTLY_ONCE_PASS/);
 });
+
+
+test('Beta14 native preview targets the exact published tag, not a moving product head',async()=>{
+  const sha='143f15feff70b3a5f2502fc5002f3ea939635e61',tag='v0.5.0-beta.14';
+  assert.equal(parsePublicPortCommand('/arsonmix-publish linux '+tag+' '+SHA),null);
+  const calls=[];
+  const event=ev('/arsonmix-publish linux '+tag+' '+sha);
+  const api=async(path,method='GET',data)=>{
+    calls.push({path,method,data});
+    if(path==='/git/ref/tags/'+tag)return {object:{type:'commit',sha}};
+    if(path.startsWith('/issues/450/comments'))return [];
+    if(path==='/releases/tags/'+tag)return {tag_name:tag,target_commitish:sha,draft:false,immutable:false,assets:[{name:'ArSonMix-'+tag+'-Windows-x64-Setup.exe',state:'uploaded'}]};
+    if(path.includes('/native-beta14-port-publish.yml/runs?'))return {workflow_runs:[]};
+    if(path==='/actions/workflows/native-beta14-port-publish.yml/dispatches')return null;
+    throw Error(path);
+  };
+  assert.equal((await portDispatch({event,api})).kind,'dispatched');
+  assert.deepEqual(calls.at(-1).data,{ref:'main',inputs:{platform:'linux'}});
+  const wf=readFileSync(new URL('../.github/workflows/native-beta14-port-publish.yml',import.meta.url),'utf8');
+  assert.match(wf,/needs: \[native, linux-runtime\]/);
+  assert.match(wf,/needs\.linux-runtime\.result == 'success'/);
+  assert.match(wf,/native-beta14-port/);
+  assert.doesNotMatch(wf,/--clobber|ARMIX_RELEASE_TAG=/);
+});

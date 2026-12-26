@@ -1,0 +1,232 @@
+name: ArSonMix Beta.14 native platform preview publisher
+run-name: Beta14 native port ${{ inputs.platform }} 143f15fe
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        required: true
+        type: choice
+        options: [linux, macos]
+permissions:
+  contents: read
+concurrency:
+  group: beta14-native-port-${{ inputs.platform }}
+  cancel-in-progress: false
+env:
+  SOURCE_SHA: 143f15feff70b3a5f2502fc5002f3ea939635e61
+  TAG: v0.5.0-beta.14
+  PLATFORM: ${{ inputs.platform }}
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.repository == 'masarray/arsonmix' && github.ref == 'refs/heads/main'
+    steps:
+      - name: Verify published exact Windows source and unchanged Windows asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > release.json
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > ref.json
+          python3 - <<'PY'
+          import json,os
+          r=json.load(open('release.json')); ref=json.load(open('ref.json'))['object']
+          sha=os.environ['SOURCE_SHA']; tag=os.environ['TAG']; platform=os.environ['PLATFORM']
+          assert ref['type']=='commit' and ref['sha']==sha
+          assert r['target_commitish']==sha and r['tag_name']==tag and not r['draft'] and not r['immutable']
+          assert any(a['name']=='ArSonMix-v0.5.0-beta.14-Windows-x64-Setup.exe' and a['digest']=='sha256:24542d6c660c3eee1098cc074ef4706a1bac02f0f8f38c5631631f2409c7bf01' for a in r['assets'])
+          prefix='ArSonMix-'+tag+('-Linux-' if platform=='linux' else '-macOS-')
+          assert not any(a['name'].startswith(prefix) for a in r['assets'])
+          PY
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          python scripts/check_platform_portability.py --platform "$PLATFORM" --profile native-candidate
+  native:
+    name: Actual platform JUCE compile and core CTest
+    needs: preflight
+    runs-on: ${{ inputs.platform == 'macos' && 'macos-15' || 'ubuntu-24.04' }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 143f15feff70b3a5f2502fc5002f3ea939635e61
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: .release-tools
+          sparse-checkout: |
+            scripts/package_native_linux.sh
+            scripts/package_native_macos.sh
+            scripts/release_trust_manifest.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Linux host prerequisites
+        if: ${{ inputs.platform == 'linux' }}
+        run: |
+          sudo apt-get update -qq
+          packages=(libasound2-dev libjack-jackd2-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev libx11-dev libxcomposite-dev libxext-dev libxrender-dev libxi-dev libxinerama-dev libxrandr-dev libxcursor-dev libcurl4-openssl-dev)
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53 # JUCE 8.0.15
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Configure actual target on its host OS
+        shell: bash
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          options=()
+          if [[ "$PLATFORM" == macos ]]; then
+            options+=('-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0)
+          fi
+            # Read-only candidate: native mixer, no legacy WebKit or Windows CEF.
+            # Do not impersonate the public Windows feature inventory or tag.
+            # The Assistant's fixed vocal rack is atomic: include its accepted
+            # Limiter and Enhancer, rather than shipping a partial voice preset.
+            options+=(-DARMIX_NATIVE_MIXER_PRIMARY=ON -DARMIX_NATIVE_WEBVIEW_FREE=ON
+                      -DARMIX_NATIVE_LIMITER_CANDIDATE=ON -DARMIX_NATIVE_ENHANCER_CANDIDATE=ON)
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DJUCE_ROOT="$GITHUB_WORKSPACE/third_party/JUCE" -DBUILD_TESTING=ON "${options[@]}"
+      - name: Compile native ArSonMix GUI before regression executables
+        run: cmake --build build --config Release --target ARMixConsole --parallel 2
+      - name: Qualify native candidate routing, transport, and audio-state core
+        run: |
+          cmake --build build --config Release --parallel 2 --target ARMixNativeMixerSessionTests ARMixPlayerVirtualSourceTests ARMixLifecycleTests ARMixClockBridgeTests
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error -R '^(P1FPhysicalPortToNativeMasterAndEpochGuard|ArSonPlayerVirtualPcmFirstSoundAndSourceOnly|DeviceSessionLifecycle|AdaptiveDualClockBridge)$'
+      - name: Exact-SHA unsigned Linux / free ad-hoc macOS package
+        shell: bash
+        env:
+          SOURCE_SHA: 143f15feff70b3a5f2502fc5002f3ea939635e61
+          TAG: v0.5.0-beta.14
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          bash ".release-tools/scripts/package_native_$PLATFORM.sh" "$SOURCE_SHA" "$TAG" "dist-$PLATFORM" native-beta14-port
+          python3 .release-tools/scripts/release_trust_manifest.py create --directory "dist-$PLATFORM" --platform "$PLATFORM" --tag "$TAG" --sha "$SOURCE_SHA"
+      - name: Store candidate for inspection (not proof of physical audio)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ArSonMix-${{ inputs.platform }}-143f15feff70b3a5f2502fc5002f3ea939635e61
+          path: dist-${{ inputs.platform }}/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Launch copied app from the mounted macOS candidate DMG
+        if: inputs.platform == 'macos'
+        shell: bash
+        env:
+          SOURCE_SHA: 143f15feff70b3a5f2502fc5002f3ea939635e61
+        run: bash scripts/verify_native_macos_package_startup.sh dist-macos/ArSonMix-v0.5.0-beta.14-macOS-universal.dmg macos-startup-evidence "$SOURCE_SHA"
+      - name: Preserve macOS startup diagnostics
+        if: always() && inputs.platform == 'macos'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ArSonMix-macos-startup-143f15feff70b3a5f2502fc5002f3ea939635e61
+          path: macos-startup-evidence/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  linux-runtime:
+    name: Launch packaged Linux mixer on clean Ubuntu 24.04
+    if: inputs.platform == 'linux'
+    needs: native
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    timeout-minutes: 8
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install runtime only (no compiler or WebKit)
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends ca-certificates git python3 binutils file xvfb xauth x11-utils libasound2t64 libfreetype6 fontconfig fonts-dejavu-core libx11-6 libxext6 libxinerama1 libxrandr2 libxcursor1 libxrender1 libxcomposite1 libxi6 libgl1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 143f15feff70b3a5f2502fc5002f3ea939635e61
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: .release-tools
+          sparse-checkout: |
+            scripts/package_native_linux.sh
+            scripts/package_native_macos.sh
+            scripts/release_trust_manifest.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ArSonMix-linux-143f15feff70b3a5f2502fc5002f3ea939635e61
+          path: dist-linux/
+      - name: Verify provenance and open the exact shipped ELF from the archive
+        env:
+          SOURCE_SHA: 143f15feff70b3a5f2502fc5002f3ea939635e61
+        run: |
+          python3 .release-tools/scripts/release_trust_manifest.py verify --directory dist-linux --platform linux --tag v0.5.0-beta.14 --sha "$SOURCE_SHA"
+          bash scripts/verify_native_linux_package_launch.sh dist-linux/ArSonMix-v0.5.0-beta.14-Linux-x86_64.tar.gz
+
+  publish:
+    name: Attest and publish exact native preview assets
+    needs: [native, linux-runtime]
+    if: ${{ !cancelled() && needs.native.result == 'success' && (inputs.platform == 'macos' || needs.linux-runtime.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: ArSonMix-${{ inputs.platform }}-${{ env.SOURCE_SHA }}
+          path: dist/
+      - name: Verify same-run transferred native package
+        run: python3 scripts/release_trust_manifest.py verify --directory dist --platform "$PLATFORM" --tag "$TAG" --sha "$SOURCE_SHA"
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: 'dist/*'
+      - name: Verify publisher and exact release identity; append never overwrite
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for asset in dist/*; do
+            gh attestation verify "$asset" --repo masarray/arsonmix --signer-workflow masarray/arsonmix/.github/workflows/native-beta14-port-publish.yml --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --signer-digest "$GITHUB_SHA" --deny-self-hosted-runners
+          done
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > release.json
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > ref.json
+          python3 - <<'PY'
+          import json,os,pathlib
+          r=json.load(open('release.json')); ref=json.load(open('ref.json'))['object']
+          assert ref['type']=='commit' and ref['sha']==os.environ['SOURCE_SHA']
+          assert r['target_commitish']==os.environ['SOURCE_SHA'] and r['tag_name']==os.environ['TAG'] and not r['draft'] and not r['immutable']
+          names={p.name for p in pathlib.Path('dist').iterdir()}
+          assert not names.intersection(a['name'] for a in r['assets'])
+          PY
+          gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > published.json
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          r=json.load(open('published.json')); assets={a['name']:a for a in r['assets']}
+          for p in pathlib.Path('dist').iterdir():
+              a=assets[p.name]
+              assert a['state']=='uploaded' and a['size']==p.stat().st_size
+              assert a['digest']=='sha256:'+hashlib.sha256(p.read_bytes()).hexdigest()
+          PY
+      - name: Refresh official catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages-publish.yml --repo "$GITHUB_REPOSITORY" --ref main
