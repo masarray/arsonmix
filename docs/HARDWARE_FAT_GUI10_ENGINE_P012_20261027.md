@@ -159,3 +159,20 @@ Source admission is not a driver or hardware pass. If a backend cannot supply a 
 This app-only FIELD candidate includes the WASAPI recovery policy for Shared, Low Latency and Exclusive. First reproduce with the TWS as MAIN in Low Latency and no physical input, not during a live session. Observe UI responsiveness, loss/return messages, and actual sound on the same TWS after reconnection. Test the other WASAPI modes separately on hardware that supports each mode. DirectSound now pins the GUIDs resolved at device creation, so a fresh enumeration cannot redirect the open by ordinal; this is **not** DirectSound auto-reconnect. No added buffer in the existing direct PCM path. A passing startup receipt does not prove hardware recovery or uninterrupted recording/streaming.
 
 The first candidate `a194434` failed at MSVC because two DirectSound open-error labels still referenced the removed secondary enumeration. This candidate uses the pinned endpoint labels on both failure paths. The GUID, fallback policy, and realtime audio path are unchanged. Do not use the earlier artifact for this qualification.
+
+
+## 24 December 2026 — Enhancer V1/V2 native FIELD request
+
+Owner-requested Windows portable: canonical main `a629d8fc64a7a06a458c6f74e7cc7f8e0bfdf755` after #1465. Product source is identical to that main; packaging-only documentation delta. Enhancer and Enhancer V2 retain independent catalog identities. Exact product tree matched PR head `a6b311a2f5cba28237a9a86735e47ce616b9d03d`, whose native JUCE raster and foundation suites passed in run 51489750675 (artifact 17729066704); active and bypass corners verified alpha 0 at 100/150%. Build app-only, external compatible BrowserRuntime, no installer or public release. Windows physical listening and HWND visual acceptance remain open.
+
+
+## 25 December 2026 — cumulative native FIELD request
+
+Owner requested a fast Windows x64 portable after integrating the device-aware autonomous karaoke recipe (#1484), exact live Save/overwrite (#1480), grouped adaptive Add FX (#1482), and Enhancer V2 transparent edges (#1483). Product sources use canonical main `eab9c9b6997369dd54f6c51017c41da1e6365702` without rollback; earlier Beta13 hardware, skin, routing, audio recovery and AntiVals improvements remain. Native recipe settings at 44.1/48 kHz, production Main object and native bank probe passed (runs 51696710737 and 51696710694). This request is app-only FIELD, not RC/FAT, installer or public release. Use the compatible official clean BrowserRuntime; no quarantined or unqualified Shields DLL. ArSonLink experimental draft #1445 and Browser network privacy draft #1456 remain independent, not silently promoted. Only this documentation changes in the package branch; verify exact executable provenance and native startup.
+
+FIELD preflight 51699898050 failed only on obsolete `moved` regex; #1485 updates the source assertion to verify async cached silhouette and retain no synchronous redraw. Main `76ba0e3b4b9f319a93225bdf6421ca8145ea0004` is now the exact source. Existing native application bytes remain unchanged since previous main, no new product changes. Retry app-only FIELD.
+
+
+## 25 December 2026 — SoundPad and AntiVals cumulative portable
+
+Owner requested new app-only FIELD after visual acceptance. Canonical main `6a4c0c0a201632686dc94d1fe0c43f0e247157d9` includes #1486 balanced square SoundPad dock (native eight-size raster run 51707557199), and #1487 exact AntiVals `01f175289d82bb00a3b325c1d8de8159623015cd` luminous tails (upstream geometry/native raster run 51708032533), retaining #1484 autonomous karaoke, #1480 Save, #1482 FX Picker, #1483 Enhancer edges and Beta13 audio/GUI progress. Product source identical to canonical main; only this record differs. No CEF rebuild, RC, full FAT, installer or public release. Use official compatible clean BrowserRuntime only; independent experimental branches remain separate. Verify actual EXE startup and packaging provenance.
