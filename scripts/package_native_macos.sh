@@ -33,7 +33,10 @@ if [[ "$profile" == native-beta14-port ]]; then
   for slice in arm64 x86_64; do
     build_info="$(xcrun vtool -arch "$slice" -show-build "$app/Contents/MacOS/$bundle_exe")"
     printf '%s\n' "$build_info"
-    grep -Eq '^[[:space:]]*minos 12\.0(\.0)?[[:space:]]*mkdir -p "$out"; out="$(cd "$out" && pwd)"
+    grep -Eq '^[[:space:]]*minos[[:space:]]+12\.0(\.0)?[[:space:]]*$' <<< "$build_info"
+  done
+fi
+mkdir -p "$out"; out="$(cd "$out" && pwd)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/ArSonMix"
 cp -R "$app" "$tmp/ArSonMix/ArSonMix.app"
