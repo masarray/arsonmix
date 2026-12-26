@@ -27,7 +27,10 @@ export function parsePortCommand(body) {
 }
 // One explicit OS upload after an identical-source Windows prerelease exists.
 // No matrix, no third-party code signing, no tag creation from this command.
+const NATIVE_BETA14_SHA = '143f15feff70b3a5f2502fc5002f3ea939635e61';
 export function parsePublicPortCommand(body) {
+  const beta=/^\/arsonmix-publish (linux|macos) v0\.5\.0-beta\.14 ([0-9a-f]{40})$/.exec(typeof body==='string'?body.trim():'');
+  if(beta) return beta[2]===NATIVE_BETA14_SHA ? {platform:beta[1],tag:'v0.5.0-beta.14',sha:beta[2],branch:'main',nativeBeta14:true}:null;
   const m=/^\/arsonmix-publish (linux|macos) (v\d+\.\d+\.\d+-alpha\.\d+) ([0-9a-f]{40})$/.exec(
     typeof body==='string'?body.trim():'');
   return m?{platform:m[1],tag:m[2],sha:m[3],branch:'releases/alpha/'+m[2]}:null;
@@ -156,9 +159,14 @@ export async function portDispatch({event,api}) {
   const publish=parsePublicPortCommand(event.comment.body);
   const cmd=publish || parsePortCommand(event.comment.body);
   if (!cmd) return {kind:'ignored'};
-  const ref=await api('/git/ref/heads/'+cmd.branch);
-  if (ref?.ref!=='refs/heads/'+cmd.branch || ref?.object?.sha!==cmd.sha)
-    throw Error('PORT_STALE_SHA_OR_BRANCH');
+  if(cmd.nativeBeta14){
+    const ref=await api('/git/ref/tags/'+cmd.tag);
+    if(ref?.object?.type!=='commit'||ref?.object?.sha!==cmd.sha)throw Error('PORT_STALE_TAG');
+  } else {
+    const ref=await api('/git/ref/heads/'+cmd.branch);
+    if (ref?.ref!=='refs/heads/'+cmd.branch || ref?.object?.sha!==cmd.sha)
+      throw Error('PORT_STALE_SHA_OR_BRANCH');
+  }
   const older=[];
   for(let page=1;page<=10;page++) {
     const chunk=await api('/issues/'+CONTROL_ISSUE+'/comments?per_page=100&page='+page);
@@ -193,21 +201,21 @@ export async function portDispatch({event,api}) {
   }
   // Workflow run-name includes platform+SHA. Avoid repeats even if an owner
   // posts a differently worded request or Actions already started.
-  const path='/actions/workflows/crossplatform-native-qualification.yml/runs'
+  const workflow=cmd.nativeBeta14?'native-beta14-port-publish.yml':'crossplatform-native-qualification.yml';
+  const path='/actions/workflows/'+workflow+'/runs'
     +'?event=workflow_dispatch&branch='+encodeURIComponent(cmd.branch)+'&per_page=100';
   const runs=(await api(path)).workflow_runs||[];
   // A qualification run is NOT a publication. Preserve reuse/anti-duplicate
   // within each mode while allowing one later publish from the same SHA.
   const runLabel='Port '+cmd.platform+' '+(publish?cmd.tag:'QUALIFY')+' ';
-  const previous=runs.filter(r=>r.head_sha===cmd.sha
-    && String(r.display_title||'').startsWith(runLabel));
+  const previous=runs.filter(r=>cmd.nativeBeta14 ? r.display_title===`Beta14 native port ${cmd.platform} 143f15fe` : (r.head_sha===cmd.sha && String(r.display_title||'').startsWith(runLabel)));
   if(previous.some(r=>r.status!=='completed'))
     return {kind:'skipped',reason:'OS qualification already running',...cmd};
   if(previous.some(r=>r.conclusion==='success'))
     return {kind:'skipped',reason:'OS source already qualified',...cmd};
   if(previous.length)throw Error('PORT_FAILED_SAME_SHA_REQUIRES_FIX_NOT_RETRY');
-  await api('/actions/workflows/crossplatform-native-qualification.yml/dispatches','POST',
-    {ref:cmd.branch,inputs:{platform:cmd.platform,source_branch:cmd.branch,
+  await api('/actions/workflows/'+workflow+'/dispatches','POST',
+    {ref:cmd.branch,inputs:cmd.nativeBeta14?{platform:cmd.platform}:{platform:cmd.platform,source_branch:cmd.branch,
                              expected_sha:cmd.sha,release_tag:publish?cmd.tag:''}});
   return {kind:'dispatched',...cmd};
 }

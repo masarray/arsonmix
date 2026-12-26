@@ -160,6 +160,27 @@ class TrustTests(unittest.TestCase):
                 for f in self.root.iterdir():
                     f.unlink()
 
+    def test_beta14_native_preview_requires_exact_product_and_honest_profile(self):
+        tag = "v0.5.0-beta.14"
+        sha = "143f15feff70b3a5f2502fc5002f3ea939635e61"
+        for platform in ("linux", "macos"):
+            binaries, meta, sums = self.fixture(platform, tag)
+            data = trust.json_file(self.root / meta[0])
+            data.update(sourceCommit=sha, qualificationOnly=False,
+                        releaseProfile="native-platform-preview",
+                        applicationVersion="0.5.0-dev+g143f15fe", browserWorkspace=False)
+            self.write(meta[0], data)
+            self.assertEqual(trust.calculate(self.root, platform, tag, sha)["sourceCommit"], sha)
+            with self.assertRaisesRegex(ValueError, "Invalid release identity"):
+                trust.calculate(self.root, platform, tag, SHA)
+            for key, value in (("qualificationOnly", True), ("applicationVersion", "0.5.0-beta.14"),
+                               ("browserWorkspace", True)):
+                self.write(meta[0], {**data, key:value})
+                with self.assertRaisesRegex(ValueError, "Native preview identity/profile mismatch"):
+                    trust.calculate(self.root, platform, tag, sha)
+            for path in self.root.iterdir():
+                path.unlink()
+
     def test_tampered_bytes(self):
         binaries, _, _ = self.fixture("windows")
         (self.root / binaries[0]).write_bytes(b"altered")
