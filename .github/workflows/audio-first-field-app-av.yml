@@ -131,23 +131,7 @@ jobs:
             $nestedRoot = Join-Path $root 'nested'
             $queue = [System.Collections.Generic.Queue[string]]::new()
             foreach ($archive in @(Get-ChildItem -LiteralPath $payload -Recurse -File | Where-Object Extension -eq '.zip')) { $queue.Enqueue($archive.FullName) }
-            $otherArchives = @(Get-ChildItem -LiteralPath $payload -Recurse -File | Where-Object { $_.Name -match '(?i)\.(7z|rar|tar|gz|tgz|xz|bz2|cab|iso|dmg) -or -not $state.RealTimeProtectionEnabled) { throw 'ANTIVIRUS_SCAN_UNAVAILABLE' }
-          } finally {
-            $events = @(Get-MpThreatDetection | Where-Object { ($_.Resources -join ' ') -like "*browser-audit-$env:ARTIFACT*" -and $_.InitialDetectionTime -ge $start.AddMinutes(-1) })
-            foreach ($event in $events) { $event | Select-Object ThreatID,InitialDetectionTime,ActionSuccess,ThreatStatusID,Resources | Format-List }
-            if ($events.Count -ne 0) { throw 'ARTIFACT_ANTIVIRUS_DETECTION' }
-          }
-          Write-Host "TARGETED_FIELD_INPUT_NO_DETECTIONS_OBSERVED $env:KIND $($all.Count)"
-      - name: Dismount only the disposable scan VHD
-        if: always()
-        shell: pwsh
-        run: |
-          if ($env:ARSON_SCAN_VHD -and (Test-Path -LiteralPath $env:ARSON_SCAN_VHD -PathType Leaf)) {
-            $img = Get-DiskImage -ImagePath $env:ARSON_SCAN_VHD -ErrorAction SilentlyContinue
-            if ($img -and $img.Attached) { Dismount-DiskImage -ImagePath $env:ARSON_SCAN_VHD }
-            Remove-Item -LiteralPath $env:ARSON_SCAN_VHD -Force
-          }
- })
+            $otherArchives = @(Get-ChildItem -LiteralPath $payload -Recurse -File | Where-Object { $_.Name -match '(?i)\.(7z|rar|tar|gz|tgz|xz|bz2|cab|iso|dmg)\z' })
             if ($otherArchives.Count) { throw 'UNINSPECTED_ARCHIVE_FORMAT' }
             $archiveCount = 0
             $nestedHashes = @{}
@@ -167,23 +151,7 @@ jobs:
               foreach ($file in $nestedFiles) {
                 $nestedHashes[$file.FullName] = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
                 if ($file.Extension -eq '.zip') { $queue.Enqueue($file.FullName) }
-                elseif ($file.Name -match '(?i)\.(7z|rar|tar|gz|tgz|xz|bz2|cab|iso|dmg) -or -not $state.RealTimeProtectionEnabled) { throw 'ANTIVIRUS_SCAN_UNAVAILABLE' }
-          } finally {
-            $events = @(Get-MpThreatDetection | Where-Object { ($_.Resources -join ' ') -like "*browser-audit-$env:ARTIFACT*" -and $_.InitialDetectionTime -ge $start.AddMinutes(-1) })
-            foreach ($event in $events) { $event | Select-Object ThreatID,InitialDetectionTime,ActionSuccess,ThreatStatusID,Resources | Format-List }
-            if ($events.Count -ne 0) { throw 'ARTIFACT_ANTIVIRUS_DETECTION' }
-          }
-          Write-Host "TARGETED_FIELD_INPUT_NO_DETECTIONS_OBSERVED $env:KIND $($all.Count)"
-      - name: Dismount only the disposable scan VHD
-        if: always()
-        shell: pwsh
-        run: |
-          if ($env:ARSON_SCAN_VHD -and (Test-Path -LiteralPath $env:ARSON_SCAN_VHD -PathType Leaf)) {
-            $img = Get-DiskImage -ImagePath $env:ARSON_SCAN_VHD -ErrorAction SilentlyContinue
-            if ($img -and $img.Attached) { Dismount-DiskImage -ImagePath $env:ARSON_SCAN_VHD }
-            Remove-Item -LiteralPath $env:ARSON_SCAN_VHD -Force
-          }
-) { throw 'UNINSPECTED_NESTED_ARCHIVE_FORMAT' }
+                elseif ($file.Name -match '(?i)\.(7z|rar|tar|gz|tgz|xz|bz2|cab|iso|dmg)\z') { throw 'UNINSPECTED_NESTED_ARCHIVE_FORMAT' }
               }
               & $env:MP_COMMAND -Scan -ScanType 3 -File $dest
               if ($LASTEXITCODE -ne 0) { throw 'TARGETED_NESTED_SCAN_FAILED_OR_DETECTED' }
