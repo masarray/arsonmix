@@ -240,15 +240,15 @@ test('security hold prevents static, cached and live Windows download fallback',
 });
 
 
-test('Beta14 security floor rejects stale cached/live older Windows and wrong Beta14 digest', async()=>{
- const minimum='v0.5.0-beta.14';
+test('Beta15 security floor rejects stale cached/live older Windows and wrong Beta15 digest', async()=>{
+ const minimum='v0.5.0-beta.15';
  const old=local(4), result=await render(old,[release(5)],false,false,old,'en',null,false,minimum);
  assert.equal(result.cards[0].nodes['[data-release-link]'].href,undefined);
  const candidate=asset(minimum,'Windows-x64-Setup.exe');
  const asLocal={tag:minimum,name:candidate.name,size:candidate.size,sha256:'a'.repeat(64),url:candidate.browser_download_url,prerelease:true,publishedAt:'2026-12-23T08:20:00Z'};
  const wrong=await render(asLocal,[],true,false,null,'en',null,false,minimum);
  assert.equal(wrong.cards[0].nodes['[data-release-link]'].href,undefined);
- const exact={...asLocal,sha256:'24542d6c660c3eee1098cc074ef4706a1bac02f0f8f38c5631631f2409c7bf01'};
+ const exact={...asLocal,sha256:'e849eb69701c45be1ef50ca0db60e0270e3ca4e63fe286fe49628b6a82f24807'};
  const correct=await render(exact,[release(5)],false,false,null,'en',null,false,minimum);
  assert.equal(correct.cards[0].nodes['[data-release-link]'].href,candidate.browser_download_url);
 });
