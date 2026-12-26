@@ -54,7 +54,7 @@ INFO
   if [[ "$profile" == native-candidate ]]; then
     printf '\nPrivate qualification only; not for public distribution.\n' >> "$tmp/ArSonMix/README-TEST.txt"
   else
-    printf '\nPublic native platform preview from Beta.14 source; no internal Browser.\nBuild identity: 0.5.0-dev+g143f15fe (exact Beta.14 source).\n' >> "$tmp/ArSonMix/README-TEST.txt"
+    printf '\nPublic native platform preview from Beta.14 source; no internal Browser.\nBuild identity: 0.5.0-dev+g143f15fe (exact Beta.14 source).\nFor Ubuntu 24.04 minimal installations, missing runtime libraries can be\ninstalled from the official repositories with:\nsudo apt install libasound2t64 libfreetype6 fontconfig fonts-dejavu-core libx11-6 libxext6 libxinerama1 libxrandr2 libxcursor1 libxrender1 libxcomposite1 libxi6 libgl1\nNo compiler, WebKit or root permissions are needed to run ArSonMix.\n' >> "$tmp/ArSonMix/README-TEST.txt"
   fi
 else
 cat > "$tmp/ArSonMix/README-TEST.txt" <<'INFO'
@@ -71,7 +71,7 @@ asset="ArSonMix-${tag}-Linux-x86_64.tar.gz"
 tar -czf "$out/$asset" -C "$tmp" ArSonMix
 printf '%s  %s\n' "$(sha256sum "$out/$asset" | cut -d' ' -f1)" "$asset" > "$out/SHA256SUMS-Linux.txt"
 EXPECTED="$expected" TAG="$tag" EXE="$exe" RUNTIME="$runtime" GUI="$gui" PROFILE="$profile" ASSET="$asset" OUTPUT="$out" python3 - <<'PY'
-import hashlib,json,os,pathlib
+import hashlib,json,os,pathlib,re,subprocess
 out=pathlib.Path(os.environ["OUTPUT"]); exe=pathlib.Path(os.environ["EXE"])
 asset=out/os.environ["ASSET"]
 data={"schemaVersion":1,"platform":"linux","architecture":"x86_64",
@@ -85,7 +85,12 @@ if os.environ["PROFILE"] == "native-candidate":
     data["qualificationOnly"] = True
 elif os.environ["PROFILE"] == "native-beta14-port":
     data.update({"qualificationOnly":False,"releaseProfile":"native-platform-preview",
-                 "applicationVersion":"0.5.0-dev+g143f15fe","browserWorkspace":False})
+                 "applicationVersion":"0.5.0-dev+g143f15fe","browserWorkspace":False,
+                 "testedRuntimeBaseline":"Ubuntu 24.04 x86_64","olderDistributionFAT":"PENDING"})
+    symbols=subprocess.check_output(["readelf","--version-info",str(exe)],text=True)
+    versions={tuple(map(int,v.split("."))) for v in re.findall(r"GLIBC_([0-9]+(?:\.[0-9]+)+)\b",symbols)}
+    if not versions: raise ValueError("Missing glibc version requirement")
+    data["maximumRequiredGlibcSymbolVersion"]=".".join(map(str,max(versions)))
 (out/"LINUX_PROVENANCE.json").write_text(json.dumps(data,indent=2,sort_keys=True)+"\n")
 PY
 echo "ARSONMIX_LINUX_NATIVE_PACKAGE_VERIFIED=$asset SHA=$expected"

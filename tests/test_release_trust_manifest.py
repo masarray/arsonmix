@@ -166,7 +166,7 @@ class TrustTests(unittest.TestCase):
         for platform in ("linux", "macos"):
             binaries, meta, sums = self.fixture(platform, tag)
             data = trust.json_file(self.root / meta[0])
-            data.update(sourceCommit=sha, qualificationOnly=False,
+            data.update(sourceCommit=sha, tag=tag, qualificationOnly=False,
                         releaseProfile="native-platform-preview",
                         applicationVersion="0.5.0-dev+g143f15fe", browserWorkspace=False)
             self.write(meta[0], data)

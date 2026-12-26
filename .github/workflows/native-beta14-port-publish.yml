@@ -86,7 +86,7 @@ jobs:
           set -euo pipefail
           options=()
           if [[ "$PLATFORM" == macos ]]; then
-            options+=('-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64')
+            options+=('-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0)
           fi
             # Read-only candidate: native mixer, no legacy WebKit or Windows CEF.
             # Do not impersonate the public Windows feature inventory or tag.
