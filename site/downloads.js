@@ -268,7 +268,10 @@
     link.removeAttribute("tabindex");
     link.setAttribute("aria-label", tr("Download verified ", "Unduh paket terverifikasi ") + item.name);
     const stage = tagPattern.exec(item.tag)?.[4];
-    const stageLabel = {
+    const nativeBeta14 = item.tag === "v0.5.0-beta.14" && card.dataset.platform !== "windows";
+    const stageLabel = nativeBeta14 ? (card.dataset.platform === "linux"
+      ? tr(" · Native preview · Ubuntu 24.04 · Extract and open", " · Versi uji · Ubuntu 24.04 · Ekstrak lalu buka")
+      : tr(" · Native preview · macOS 12+ target · Not notarized", " · Versi uji · Target macOS 12+ · Belum dinotarisi Apple")) : {
       alpha: tr(" · Alpha preview", " · Preview alpha"),
       beta: tr(" · Public beta", " · Beta publik"),
       rc: tr(" · Release candidate", " · Kandidat rilis")

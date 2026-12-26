@@ -267,7 +267,9 @@ COPY.update({
   "Linux · Preview": "Linux · Pratinjau",
   "Android · ArSonPlay": "Android · ArSonPlay",
   "Video tutorials": "Video tutorial",
-  "ArSonMix for Windows is the latest desktop edition. macOS and Linux have earlier alpha previews; features and system requirements vary.": "ArSonMix untuk Windows adalah edisi desktop terbaru. macOS dan Linux tersedia sebagai versi alpha sebelumnya; fitur dan kebutuhan sistem bisa berbeda.",
+  "Linux and macOS are native mixer previews. The built-in Browser and some Windows features are not available in these previews.": "Linux dan macOS tersedia sebagai versi uji mixer native. Browser bawaan dan beberapa fitur Windows belum tersedia di versi ini.",
+  " · Native preview · Ubuntu 24.04 · Extract and open": " · Versi uji · Ubuntu 24.04 · Ekstrak lalu buka",
+  " · Native preview · macOS 12+ target · Not notarized": " · Versi uji · Target macOS 12+ · Belum dinotarisi Apple",
   "Windows Beta.14: easier karaoke setup with Audio Assistant, a more responsive BrowserRuntime, and clearer mixer version information.": "Di Windows Beta.14, robot asisten memudahkan setup karaoke, BrowserRuntime lebih responsif, dan informasi versi mixer lebih jelas.",
   "Android 9+ · Test version": "Android 9+ · Versi uji",
   "ArSonPlay: mix on your phone": "ArSonPlay: mixing langsung di HP",
@@ -290,7 +292,9 @@ def translated(value, extra=None):
     if raw.startswith("Download verified "):
         return raw.replace("Download verified ", COPY["Download verified "], 1)
     if re.match(r"^v\d+\.\d+\.\d+", raw):
-        for key in (" · Alpha preview", " · Extract ZIP, run Setup"):
+        for key in (" · Alpha preview", " · Extract ZIP, run Setup",
+                    " · Native preview · Ubuntu 24.04 · Extract and open",
+                    " · Native preview · macOS 12+ target · Not notarized"):
             raw = raw.replace(key, COPY[key])
         return raw
     return None
