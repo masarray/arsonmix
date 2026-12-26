@@ -113,11 +113,11 @@ test('Beta.13 keeps standard CEF and verifies only exact scanned Beta.12 migrati
  assert.match(s,/elseif\(\$nativeBeta13\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.12'\s+sha='a934dbc0c5021a3c2cef1bb799b4a9cf3ec6d5b6'\s+installerSha='06ca42a0eca4db8eb4f49f424984e705fcab0f000297414a94b7ee5d53f8b50e'/);
  assert.match(s,/elseif\(\$nativeBeta13 -and \$tag -ceq 'v0\.5\.0-beta\.12'\)[\s\S]*native-beta12-promotion-preflight/);
  assert.match(s,/elseif\(\$nativeBeta13\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA12'\}/);
- assert.match(s,/Verify-InstalledBrowserRuntime \$baseline\.sha "\$previous baseline" -CurrentNativeSdk:\(\$nativeBeta13 -or \$nativeBeta14\)/);
- assert.match(s,/Verify-InstalledBrowserRuntime \$baseline\.sha "\$previous manual rollback" -CurrentNativeSdk:\(\$nativeBeta13 -or \$nativeBeta14\)/);
+ assert.match(s,/Verify-InstalledBrowserRuntime \$baseline\.sha "\$previous baseline" -CurrentNativeSdk:\(\$nativeBeta13 -or \$nativeBeta14 -or \$nativeBeta15\)/);
+ assert.match(s,/Verify-InstalledBrowserRuntime \$baseline\.sha "\$previous manual rollback" -CurrentNativeSdk:\(\$nativeBeta13 -or \$nativeBeta14 -or \$nativeBeta15\)/);
 });
 
-test('All versioned native RC gate consumers agree on Beta7–14, exact manifest and installer versions', () => {
+test('All versioned native RC gate consumers agree on Beta7–15, exact manifest and installer versions', () => {
  const paths=[
    'cmake/NativeWindowsPublicProfile.cmake',
    'scripts/verify_native_mixer_primary_startup.ps1',
@@ -129,8 +129,8 @@ test('All versioned native RC gate consumers agree on Beta7–14, exact manifest
    const regex=code.match(/\^qualification\/native-windows-beta[^"'\r\n]+\$/);
    assert.ok(regex, path+' must contain a finite native RC branch fence');
    const admit=new RegExp(regex[0]);
-   for(let v=7;v<=14;v++) assert.ok(admit.test('qualification/native-windows-beta'+v),path+' missing Beta'+v);
-   for(const v of ['6','15','140','14x','014','14/extra','']) assert.ok(!admit.test('qualification/native-windows-beta'+v),path+' accepts invalid '+v);
+   for(let v=7;v<=15;v++) assert.ok(admit.test('qualification/native-windows-beta'+v),path+' missing Beta'+v);
+   for(const v of ['6','16','150','15x','015','15/extra','']) assert.ok(!admit.test('qualification/native-windows-beta'+v),path+' accepts invalid '+v);
    assert.match(code,/ARMIX_NATIVE_RC_VERSION/,path+' must verify the exact expected version');
  }
  const cmake=read('CMakeLists.txt'),w=read('.github/workflows/native-mixer-hardware.yml');
@@ -144,7 +144,7 @@ test('All versioned native RC gate consumers agree on Beta7–14, exact manifest
  assert.match(startup,/\$manifest\.nativeRcAppVersion -cne \$env:ARMIX_NATIVE_RC_VERSION/);
  assert.match(installer,/\$manifest\.PSObject\.Properties\['nativeRcAppVersion'\]\.Value -cne \$env:ARMIX_NATIVE_RC_VERSION/);
  assert.match(migration,/\$candidateReceipt\.appVersion -cne \$env:ARMIX_NATIVE_RC_VERSION/);
- assert.match(packageScript,/"0\.5\.0-beta\.14"/);
+ assert.match(packageScript,/"0\.5\.0-beta\.15"/);
  assert.match(packageScript,/require_native_rc_version\(cache, os\.environ\.get\("ARMIX_NATIVE_RC_VERSION", ""\)\)/);
  assert.match(installer,/\$appVersion=\$env:ARMIX_NATIVE_RC_VERSION/);
  assert.match(installer,/\/DSourceAppVersion=\$appVersion/);
@@ -162,4 +162,17 @@ test('Beta.14 is standard CEF only, migration uses previously scanned Beta.13', 
  assert.match(s,/elseif\(\$nativeBeta14\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.13'\s+sha='2e0d62ca45c9504869dda0e2594fceca7ba07d61'\s+installerSha='4350b8beaffb38e4101d34723812a5cf0872205505ebe5cdab1b5e4a60bad1e9'/);
  assert.match(s,/elseif\(\$nativeBeta14 -and \$tag -ceq 'v0\.5\.0-beta\.13'\)[\s\S]*native-beta13-promotion-preflight/);
  assert.match(s,/elseif\(\$nativeBeta14\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA13'\}/);
+});
+
+test('Beta.15 is standard CEF only, migration uses previously scanned Beta.14', () => {
+ const w=read('.github/workflows/native-mixer-hardware.yml');
+ const s=read('scripts/test_two_genuine_inno_releases_windows.ps1');
+ const p=read('scripts/build_verify_windows_installer.ps1');
+ assert.match(w,/github\.head_ref == 'qualification\/native-windows-beta15'/);
+ assert.match(w,/\$standard = .*'qualification\/native-windows-beta15'/);
+ assert.match(p,/\$standardCef=.*'qualification\/native-windows-beta15'/);
+ assert.match(s,/if\(\$nativeBeta15\)\{[\s\S]*51791202295[\s\S]*51793428255[\s\S]*51793768802[\s\S]*BETA15_BASELINE_SECURITY_QUALIFICATION_REQUIRED/);
+ assert.match(s,/elseif\(\$nativeBeta15\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.14'\s+sha='143f15feff70b3a5f2502fc5002f3ea939635e61'\s+installerSha='24542d6c660c3eee1098cc074ef4706a1bac02f0f8f38c5631631f2409c7bf01'/);
+ assert.match(s,/elseif\(\$nativeBeta15 -and \$tag -ceq 'v0\.5\.0-beta\.14'\)[\s\S]*native-beta14-promotion-preflight/);
+ assert.match(s,/elseif\(\$nativeBeta15\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA14'\}/);
 });
