@@ -43,6 +43,8 @@
 #endif
 #include "include/cef_resource_request_handler.h"
 #include "../../engine/browser/BrowserViewportMailboxWin.h"
+#include "../../engine/browser/BrowserAudioFirstPolicy.h"
+#include "../../engine/browser/BrowserPcmCaptureSchedulingWin.h"
 #include "../../engine/browser/BrowserViewportPixels.h"
 #include "../../engine/browser/BrowserMediaToggleScript.h"
 
@@ -152,7 +154,7 @@ class WorkspaceClient final:public CefClient,public CefLifeSpanHandler,public Ce
 #endif
 {
 public:
-    WorkspaceClient(Mail& ui,Pcm& audio,HANDLE parent,std::string pendingInitialUrl,bool filterAtStartup=false
+    WorkspaceClient(Mail& ui,Pcm& audio,HANDLE parent,HANDLE pcmReadyEvent,std::string pendingInitialUrl,bool filterAtStartup=false
 #if defined(ARMIX_BROWSER_AD_FILTER)
                     ,SiteExceptions exceptions={},bool phishingFixture=false,armix::browser::BrowserBlockedRequestsMailbox* blockedLog=nullptr
 #endif
@@ -161,7 +163,7 @@ public:
 #if defined(ARMIX_BROWSER_AD_FILTER)
          siteExceptions_(std::move(exceptions)),phishingFixture_(phishingFixture),blockedLog_(blockedLog),
 #endif
-         ui_(ui),audio_(audio),parent_(parent),pendingInitialUrl_(std::move(pendingInitialUrl)),
+         ui_(ui),audio_(audio),parent_(parent),pcmReadyEvent_(pcmReadyEvent),pendingInitialUrl_(std::move(pendingInitialUrl)),
          awaitPrearmedCapture_(!pendingInitialUrl_.empty()),filterAtStartup_(filterAtStartup){
 
         readGeometry(Mail::load(ui_.geometry));
@@ -408,7 +410,7 @@ public:
         Mail::store(ui_.scriptPolicyAck,0);Mail::store(ui_.cookiePolicyAck,0);Mail::store(ui_.phishingPolicyAck,0);Mail::store(ui_.earlyScriptletAck,0);Mail::store(ui_.siteMasterAck,0);
         mediaObservation_=nullptr;
         mediaRequest_=0;
-        audio_.transition(false);Mail::store(ui_.ready,0);browser_=nullptr;CefQuitMessageLoop();
+        audio_.transition(false);signalPcm();Mail::store(ui_.ready,0);browser_=nullptr;CefQuitMessageLoop();
     }
 #if defined(ARMIX_BROWSER_AD_FILTER)
     void OnDevToolsAgentDetached(CefRefPtr<CefBrowser>)override{
@@ -538,14 +540,27 @@ public:
     }
     void OnAudioStreamStarted(CefRefPtr<CefBrowser>,const CefAudioParameters& p,int n)override{
         const bool valid=n==2&&p.sample_rate==48000;
-        audio_.transition(valid);
+        // Pinned CEF invokes this on its dedicated loopback capture thread.
+        // Chromium kLoopback uses kDefault. A bounded above-normal priority
+        // is preferable to an MMCSS handle we cannot revert on the owning
+        // thread (CEF stop is on UI). Host ingress already uses MMCSS.
+        const auto priority=valid?armix::browser::raiseBrowserCaptureThreadPriority():0;
+        InterlockedExchange64(&audio_.capturePriority,priority);
+        previousCaptureTick_=0;audio_.markPressure(0);
+        if(pcmReadyEvent_)InterlockedExchange64(&audio_.notificationMagic,Pcm::notificationSignature);
+        audio_.transition(valid);signalPcm();
         if(awaitPrearmedCapture_){
             auto expected=Capture::waiting;
             capture_.compare_exchange_strong(expected,valid?Capture::started:Capture::lost);
         }
     }
     void OnAudioStreamPacket(CefRefPtr<CefBrowser>,const float** pcm,int n,int64_t pts)override{
-        audio_.push(pcm,n,pts);
+        const auto now=GetTickCount64();
+        // Arrival gaps are pressure hints, not proof of missing PCM.
+        if(previousCaptureTick_&&now>=previousCaptureTick_+50&&now-previousCaptureTick_<=2000)
+            audio_.markPressure(now);
+        previousCaptureTick_=now;
+        if(audio_.push(pcm,n,pts)>0)signalPcm();
         if(awaitPrearmedCapture_&&pcm&&n>0){
             auto expected=Capture::started;
             capture_.compare_exchange_strong(expected,Capture::streaming);
@@ -590,6 +605,9 @@ public:
         }
         const bool show=Mail::load(ui_.visible)!=0;
         if(show!=shown_){shown_=show;host->WasHidden(!show);if(show){view_.invalidatePublication();host->Invalidate(PET_VIEW);}}
+        const auto pressureAt=static_cast<std::uint64_t>(Pcm::load(audio_.pressureAtMs));
+        if(const auto fps=audioFirst_.update(GetTickCount64(),pressureAt,
+                shown_&&(Pcm::load(audio_.stream)&1)))host->SetWindowlessFrameRate(fps);
         Mail::Event e{};
         for(int i=0;i<Mail::capacity&&ui_.pop(e);++i)dispatch(e);
 #if defined(ARMIX_BROWSER_AD_FILTER)
@@ -916,9 +934,10 @@ private:
     std::atomic<std::uint64_t> networkReplacements_{};
 #endif
 #endif
+    void signalPcm()noexcept {if(pcmReadyEvent_)SetEvent(pcmReadyEvent_);}
     void captureStopped()noexcept{
         if(awaitPrearmedCapture_)capture_.store(Capture::lost);
-        audio_.transition(false);
+        audio_.transition(false);signalPcm();
     }
     void readGeometry(LONG64 geom)noexcept{
         lastGeometry_=geom;
@@ -1147,7 +1166,9 @@ private:
             }
         }
     }
-    Mail& ui_;Pcm& audio_;HANDLE parent_;CefRefPtr<CefBrowser> browser_;
+    Mail& ui_;Pcm& audio_;HANDLE parent_,pcmReadyEvent_;CefRefPtr<CefBrowser> browser_;
+    std::uint64_t previousCaptureTick_=0; // capture thread only
+    armix::browser::BrowserAudioFirstPolicy audioFirst_; // CEF UI thread only
     CefRefPtr<CefRegistration> mediaObservation_;
     int mediaRequest_{},mediaToken_{};
     ULONGLONG mediaStarted_{};
@@ -1166,12 +1187,12 @@ Tick::Tick(CefRefPtr<WorkspaceClient> c):client_(c){}
 void Tick::Execute(){client_->tick();}
 class WorkspaceApp final:public CefApp,public CefBrowserProcessHandler{
 public:
-    WorkspaceApp(Mail& ui,Pcm& audio,HANDLE parent,bool fixture,bool resumeFixture,bool filterOnLaunch
+    WorkspaceApp(Mail& ui,Pcm& audio,HANDLE parent,HANDLE pcmReadyEvent,bool fixture,bool resumeFixture,bool filterOnLaunch
 #if defined(ARMIX_BROWSER_AD_FILTER)
                  ,SiteExceptions exceptions,armix::browser::BrowserBlockedRequestsMailbox* blockedLog
 #endif
                  )
-        :ui_(ui),audio_(audio),parent_(parent),fixture_(fixture),resumeFixture_(fixture&&resumeFixture),
+        :ui_(ui),audio_(audio),parent_(parent),pcmReadyEvent_(pcmReadyEvent),fixture_(fixture),resumeFixture_(fixture&&resumeFixture),
          filterOnLaunch_(filterOnLaunch)
 #if defined(ARMIX_BROWSER_AD_FILTER)
          ,siteExceptions_(std::move(exceptions)),blockedLog_(blockedLog)
@@ -1244,7 +1265,7 @@ addEventListener('click',async()=>{
 #if defined(ARMIX_CEF_PREARM_QUALIFICATION)
         // Only a runtime compiled with the pinned CEF patch will send packets
         // before a page plays. Stock runtimes can't accidentally pass this.
-        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,initial),"",settings,nullptr,context))CefQuitMessageLoop();
+        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,pcmReadyEvent_,initial),"",settings,nullptr,context))CefQuitMessageLoop();
 #else
         bool startFilter=false;
 #if defined(ARMIX_BROWSER_AD_FILTER)
@@ -1258,7 +1279,7 @@ addEventListener('click',async()=>{
         extra->SetBool("armix-early-scriptlets",siteExceptions_.anyEnabled(startFilter));
         extra->SetBool("armix-early-default",startFilter);
 #endif
-        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,{},startFilter
+        if(!CefBrowserHost::CreateBrowser(win,new WorkspaceClient(ui_,audio_,parent_,pcmReadyEvent_,{},startFilter
 #if defined(ARMIX_BROWSER_AD_FILTER)
              ,siteExceptions_,fixture_,blockedLog_
 #endif
@@ -1271,7 +1292,7 @@ addEventListener('click',async()=>{
 #endif
     }
 private:
-    Mail& ui_;Pcm& audio_;HANDLE parent_;bool fixture_,resumeFixture_;
+    Mail& ui_;Pcm& audio_;HANDLE parent_,pcmReadyEvent_;bool fixture_,resumeFixture_;
     [[maybe_unused]] bool filterOnLaunch_;
 #if defined(ARMIX_BROWSER_AD_FILTER)
     SiteExceptions siteExceptions_;
@@ -1314,7 +1335,7 @@ CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance,LPWSTR,int,void* sandbox,
     if(startupSitePolicy.anyEnabled(cmd->HasSwitch("armix-block-ads")))armix_ad_filter_begin();
 #endif
     Mail::store(viewport.get()->startupStage,2);
-    if(!CefInitialize(args,settings,new WorkspaceApp(*viewport.get(),*pcm.get(),parent,cmd->HasSwitch("armix-workspace-fixture"),
+    if(!CefInitialize(args,settings,new WorkspaceApp(*viewport.get(),*pcm.get(),parent,pcm.readyEvent(),cmd->HasSwitch("armix-workspace-fixture"),
         cmd->HasSwitch("armix-workspace-resume-fixture"),cmd->HasSwitch("armix-block-ads")
 #if defined(ARMIX_BROWSER_AD_FILTER)
         ,startupSitePolicy,blockedLog.get()

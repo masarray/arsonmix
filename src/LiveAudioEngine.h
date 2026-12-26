@@ -5726,6 +5726,7 @@ public:
         o->setProperty ("peakRight", outputPeakR_.load());
         o->setProperty ("driverBufferPeakLeft",driverBufferPeakL_.load(std::memory_order_relaxed));
         o->setProperty ("driverBufferPeakRight",driverBufferPeakR_.load(std::memory_order_relaxed));
+        o->setProperty ("driverOverrangeBlocks", static_cast<double>(driverOverrangeBlocks_.load(std::memory_order_relaxed)));
         o->setProperty ("driverBufferProvenance","JUCE_CALLBACK_OUTPUT_POST_GATE");
         o->setProperty ("mainTestLastPeak",mainTestPeak_.load(std::memory_order_relaxed));
         const auto loudness = masterLoudness_.read();
@@ -6575,6 +6576,7 @@ private:
     armix::rt::CaptureBoundaryEvidence captureBoundary_; // callback-only PCM continuity
     std::atomic<float> outputPeakL_ { 0.f }, outputPeakR_ { 0.f };
     std::atomic<float> driverBufferPeakL_{0.f},driverBufferPeakR_{0.f},mainTestPeak_{0.f};
+    std::atomic<std::uint64_t> driverOverrangeBlocks_{0};
     std::atomic<int> callbackInputs_ { 0 }, callbackOutputs_ { 0 };
     std::atomic<unsigned long long> callbackCount_ { 0 }; // entry/telemetry
     std::atomic<std::uint64_t> callbackCompletedCount_{0};
@@ -6924,6 +6926,7 @@ private:
     }
 
     void publishDriverBufferPeaks(float left,float right) noexcept {
+        if(left>1.f||right>1.f)driverOverrangeBlocks_.fetch_add(1,std::memory_order_relaxed);
         driverBufferPeakL_.store(left,std::memory_order_relaxed);
         driverBufferPeakR_.store(right,std::memory_order_relaxed);
     }
@@ -6976,6 +6979,9 @@ private:
     {
         if (samples <= 0) {renderPressure_.breakSequence();cadence_.breakSequence();return;}
         const std::uint64_t beginUs = clockMicros(); // actual host callback entry
+        // Scope denormal handling across Browser SRC, shared guide and mixer DSP,
+        // not just individual inserts. JUCE restores the calling thread's FP state.
+        juce::ScopedNoDenormals noDenormals;
         // Hold the primary callback lease through the post-render MAIN
         // scratch tap and FIFO publication, not just the graph render.
         armix::rt::PrimaryRenderClock::Lease primaryLease(primaryRenderClock_);

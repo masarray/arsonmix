@@ -505,7 +505,9 @@ test('Browser-only buffering and receiver scheduling leave the mixer callback fr
   const pcm=read('engine/browser/BrowserPcmSource.h');
   const ingress=read('engine/browser/BrowserEngineIngress.h');
   assert.match(pcm,/ClockBridgeSizing::choose\(captureRate,renderRate,[\s\S]*?capacity,defaultTargetMs\)/);
-  assert.match(ingress,/ReceiverSchedule schedule;[\s\S]*?if\(!schedule\.wait\(process_,playing\)\)break/);
+  assert.match(ingress,/ReceiverSchedule schedule;[\s\S]*?if\(!schedule\.wait\(process_,packetReady,playing,backlog\)\)break/);
+  assert.match(ingress,/if\(packetReady&&!backlog\)[\s\S]*?WaitForMultipleObjects/);
+  assert.match(ingress,/return WaitForSingleObject\(process,5\)==WAIT_TIMEOUT/);
   const render=ingress.split('bool pull(float* l,float* r,int frames)')[1].split('struct Diagnostic')[0];
   assert.doesNotMatch(render,/WaitFor|lock_guard|mailbox|diagnostic\(/);
   const report=main.split('juce::String makeAudioReport()')[1].split('void emitNativeEqSnapshot(')[0];

@@ -11979,6 +11979,8 @@ private:
             else result << "UNAVAILABLE";
             result << "\n";
         }
+        result << "Driver peak readback >1.0 blocks (engine lifetime; not hardware clipping proof): "
+               << static_cast<juce::int64>(double(status.getProperty("driverOverrangeBlocks",0.0))) << "\n";
         result << "No user audio samples, passwords or plugin vendor state are included.\n";
         result << "Check device names and local paths before sharing this report.\n\n";
 #if defined(_WIN32)
@@ -12006,6 +12008,9 @@ private:
                << " | gap events: " << static_cast<juce::int64>(browserPcm.continuity.gaps)
                << " | missing frames (PTS estimate + IPC loss): " << static_cast<juce::int64>(browserPcm.continuity.missingFrames)
                << " | concealed frames: " << static_cast<juce::int64>(browserPcm.continuity.concealedFrames) << "\n";
+        result << "Browser packet notification: " << (browserPcm.notificationActive?"EVENT + WATCHDOG":"TIMER FALLBACK")
+               << " | capture thread priority: " << (browserPcm.capturePriority>0?"ABOVE NORMAL OR HIGHER":
+                   browserPcm.capturePriority<0?"UNAVAILABLE":"LEGACY/NOT STARTED") << "\n";
         result << "IPC/worker totals are per Browser attachment; FIFO totals per render-device preparation. "
                   "Priming includes starts and catch-up, not driver xruns. No page URL or audio is copied here.\n\n";
 #endif
