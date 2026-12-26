@@ -7,6 +7,10 @@ on:
         required: true
         type: choice
         options: [linux, macos]
+      retry_orchestration_sha:
+        required: false
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -25,8 +29,10 @@ jobs:
       - name: Verify published exact Windows source and unchanged Windows asset
         env:
           GH_TOKEN: ${{ github.token }}
+          RETRY_ORCHESTRATION: ${{ inputs.retry_orchestration_sha }}
         run: |
           set -euo pipefail
+          if [[ -n "$RETRY_ORCHESTRATION" ]]; then test "$RETRY_ORCHESTRATION" = "$GITHUB_SHA"; fi
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > release.json
           gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > ref.json
           python3 - <<'PY'
@@ -86,7 +92,7 @@ jobs:
           set -euo pipefail
           options=()
           if [[ "$PLATFORM" == macos ]]; then
-            options+=('-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0)
+            options+=('-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=13.3)
           fi
             # Read-only candidate: native mixer, no legacy WebKit or Windows CEF.
             # Do not impersonate the public Windows feature inventory or tag.
@@ -226,6 +232,25 @@ jobs:
               assert a['state']=='uploaded' and a['size']==p.stat().st_size
               assert a['digest']=='sha256:'+hashlib.sha256(p.read_bytes()).hexdigest()
           PY
+      - name: Append verified native preview release notes
+        if: inputs.platform == 'macos'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > notes-release.json
+          python3 - <<'PY'
+          import json,pathlib
+          r=json.load(open('notes-release.json'))
+          names={a['name'] for a in r['assets'] if a['state']=='uploaded'}
+          assert {'ArSonMix-v0.5.0-beta.14-Linux-x86_64.tar.gz','ArSonMix-v0.5.0-beta.14-macOS-universal.dmg'} <= names
+          body=r.get('body') or ''
+          marker='## Linux dan macOS — versi uji native'
+          if marker not in body:
+              body=body.rstrip()+'\n\n'+marker+'\n\n- Linux x86_64: Ubuntu 24.04, ekstrak arsip lalu buka ArSonMix.\n- macOS universal (Intel dan Apple Silicon): minimum 13.3; teruji membuka DMG pada macOS 15 runner. Tanda tangan ad-hoc, belum dinotarisi Apple.\n- Keduanya menggunakan mixer JUCE native dari source Beta.14 yang sama; Browser internal Windows belum tersedia. Pengujian perangkat audio fisik masih diperlukan.\n'
+          pathlib.Path('native-release-notes.md').write_text(body,encoding='utf-8')
+          PY
+          gh release edit "$TAG" --notes-file native-release-notes.md --repo "$GITHUB_REPOSITORY"
       - name: Refresh official catalog
         env:
           GH_TOKEN: ${{ github.token }}

@@ -29,8 +29,8 @@ export function parsePortCommand(body) {
 // No matrix, no third-party code signing, no tag creation from this command.
 const NATIVE_BETA14_SHA = '143f15feff70b3a5f2502fc5002f3ea939635e61';
 export function parsePublicPortCommand(body) {
-  const beta=/^\/arsonmix-publish (linux|macos) v0\.5\.0-beta\.14 ([0-9a-f]{40})$/.exec(typeof body==='string'?body.trim():'');
-  if(beta) return beta[2]===NATIVE_BETA14_SHA ? {platform:beta[1],tag:'v0.5.0-beta.14',sha:beta[2],branch:'main',nativeBeta14:true}:null;
+  const beta=/^\/arsonmix-publish (linux|macos) v0\.5\.0-beta\.14 ([0-9a-f]{40})(?: retry ([0-9a-f]{40}))?$/.exec(typeof body==='string'?body.trim():'');
+  if(beta) return beta[2]===NATIVE_BETA14_SHA ? {platform:beta[1],tag:'v0.5.0-beta.14',sha:beta[2],branch:'main',nativeBeta14:true,...(beta[3]?{retryOrchestrationSha:beta[3]}:{})}:null;
   const m=/^\/arsonmix-publish (linux|macos) (v\d+\.\d+\.\d+-alpha\.\d+) ([0-9a-f]{40})$/.exec(
     typeof body==='string'?body.trim():'');
   return m?{platform:m[1],tag:m[2],sha:m[3],branch:'releases/alpha/'+m[2]}:null;
@@ -162,6 +162,10 @@ export async function portDispatch({event,api}) {
   if(cmd.nativeBeta14){
     const ref=await api('/git/ref/tags/'+cmd.tag);
     if(ref?.object?.type!=='commit'||ref?.object?.sha!==cmd.sha)throw Error('PORT_STALE_TAG');
+    if(cmd.retryOrchestrationSha){
+      const main=await api('/git/ref/heads/main');
+      if(main?.object?.sha!==cmd.retryOrchestrationSha)throw Error('PORT_RETRY_STALE_ORCHESTRATION_SHA');
+    }
   } else {
     const ref=await api('/git/ref/heads/'+cmd.branch);
     if (ref?.ref!=='refs/heads/'+cmd.branch || ref?.object?.sha!==cmd.sha)
@@ -178,6 +182,7 @@ export async function portDispatch({event,api}) {
       && c.author_association==='OWNER'
       && (publish?parsePublicPortCommand(c.body)?.platform===cmd.platform
                   &&parsePublicPortCommand(c.body)?.tag===cmd.tag
+                  &&parsePublicPortCommand(c.body)?.retryOrchestrationSha===cmd.retryOrchestrationSha
               :parsePortCommand(c.body)?.platform===cmd.platform
                   &&parsePortCommand(c.body)?.sha===cmd.sha)))
     return {kind:'skipped',reason:'owner already requested this OS/source',...cmd};
@@ -213,9 +218,12 @@ export async function portDispatch({event,api}) {
     return {kind:'skipped',reason:'OS qualification already running',...cmd};
   if(previous.some(r=>r.conclusion==='success'))
     return {kind:'skipped',reason:'OS source already qualified',...cmd};
-  if(previous.length)throw Error('PORT_FAILED_SAME_SHA_REQUIRES_FIX_NOT_RETRY');
+  if(cmd.retryOrchestrationSha){
+    if(!previous.some(r=>r.conclusion==='failure'))throw Error('PORT_RETRY_REQUIRES_FAILED_ATTEMPT');
+    if(previous.some(r=>r.head_sha===cmd.retryOrchestrationSha))throw Error('PORT_RETRY_REQUIRES_CHANGED_ORCHESTRATION');
+  }else if(previous.length)throw Error('PORT_FAILED_SAME_SHA_REQUIRES_FIX_NOT_RETRY');
   await api('/actions/workflows/'+workflow+'/dispatches','POST',
-    {ref:cmd.branch,inputs:cmd.nativeBeta14?{platform:cmd.platform}:{platform:cmd.platform,source_branch:cmd.branch,
+    {ref:cmd.branch,inputs:cmd.nativeBeta14?{platform:cmd.platform,...(cmd.retryOrchestrationSha?{retry_orchestration_sha:cmd.retryOrchestrationSha}:{})}:{platform:cmd.platform,source_branch:cmd.branch,
                              expected_sha:cmd.sha,release_tag:publish?cmd.tag:''}});
   return {kind:'dispatched',...cmd};
 }
