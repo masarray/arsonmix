@@ -585,3 +585,30 @@ test('Beta14 native preview targets the exact published tag, not a moving produc
   assert.match(wf,/native-beta14-port/);
   assert.doesNotMatch(wf,/--clobber|ARMIX_RELEASE_TAG=/);
 });
+
+
+test('Beta14 native macOS retry requires new reviewed orchestration and previous actual failure',async()=>{
+  const sha='143f15feff70b3a5f2502fc5002f3ea939635e61',tag='v0.5.0-beta.14',retry='b'.repeat(40),old='a'.repeat(40);
+  const body='/arsonmix-publish macos '+tag+' '+sha;
+  const event=ev(body+' retry '+retry);
+  const run={head_sha:old,display_title:'Beta14 native port macos 143f15fe',status:'completed',conclusion:'failure'};
+  const calls=[];
+  const makeApi=(runs,main=retry,assets=[])=>async(path,method='GET',data)=>{
+    calls.push({path,method,data});
+    if(path==='/git/ref/tags/'+tag)return {object:{type:'commit',sha}};
+    if(path==='/git/ref/heads/main')return {object:{sha:main}};
+    if(path.startsWith('/issues/450/comments'))return [{id:event.comment.id-1,user:{login:'masarray'},author_association:'OWNER',body}];
+    if(path==='/releases/tags/'+tag)return {tag_name:tag,target_commitish:sha,draft:false,immutable:false,assets:[{name:'ArSonMix-'+tag+'-Windows-x64-Setup.exe',state:'uploaded'},...assets]};
+    if(path.includes('/native-beta14-port-publish.yml/runs?'))return {workflow_runs:runs};
+    if(path==='/actions/workflows/native-beta14-port-publish.yml/dispatches')return null;
+    throw Error(path);
+  };
+  assert.equal((await portDispatch({event,api:makeApi([run])})).kind,'dispatched');
+  assert.deepEqual(calls.at(-1).data,{ref:'main',inputs:{platform:'macos',retry_orchestration_sha:retry}});
+  await assert.rejects(portDispatch({event,api:makeApi([run],old)}),/STALE_ORCHESTRATION/);
+  await assert.rejects(portDispatch({event,api:makeApi([])}),/REQUIRES_FAILED_ATTEMPT/);
+  await assert.rejects(portDispatch({event,api:makeApi([{...run,head_sha:retry}])}),/REQUIRES_CHANGED_ORCHESTRATION/);
+  assert.equal((await portDispatch({event,api:makeApi([{...run,status:'in_progress'}])})).kind,'skipped');
+  assert.equal((await portDispatch({event,api:makeApi([{...run,conclusion:'success'}])})).kind,'skipped');
+  assert.equal((await portDispatch({event,api:makeApi([run],retry,[{name:'ArSonMix-'+tag+'-macOS-universal.dmg',state:'uploaded'}])})).kind,'skipped');
+});

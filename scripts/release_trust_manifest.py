@@ -328,6 +328,8 @@ def calculate(root, platform, tag, sha, existing=False):
                 provenance.get("applicationVersion") != "0.5.0-dev+g143f15fe" or
                 provenance.get("browserWorkspace") is not False):
             raise ValueError("Native preview identity/profile mismatch")
+        if platform == "macos" and tag == "v0.5.0-beta.14" and provenance.get("minimumMacOSDeploymentTarget") != "13.3":
+            raise ValueError("Native preview macOS deployment target mismatch")
         portable = []
     return {"schema": "arsonmix.release-trust.v1", "repository": "masarray/arsonmix",
             "sourceCommit": sha, "tag": tag, "platform": platform,

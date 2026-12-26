@@ -367,7 +367,7 @@ class ReleaseCatalogContract(unittest.TestCase):
         r = release("v0.5.0-beta.14", suffixes=[("Linux-x86_64.tar.gz","LINUX_PROVENANCE.json"), ("macOS-universal.dmg","MACOS_PROVENANCE.json")])
         rendered = mod.hydrate_landing(html, mod.catalog([r]))
         self.assertIn("Native preview · Ubuntu 24.04 · Extract and open", rendered)
-        self.assertIn("Native preview · macOS 12+ target · Not notarized", rendered)
+        self.assertIn("Native preview · macOS 13.3+ target · Not notarized", rendered)
         self.assertIn("built-in Browser and some Windows features are not available", rendered)
 
     def test_publisher_does_not_replace_last_good_site_with_empty_catalog(self):

@@ -169,6 +169,11 @@ class TrustTests(unittest.TestCase):
             data.update(sourceCommit=sha, tag=tag, qualificationOnly=False,
                         releaseProfile="native-platform-preview",
                         applicationVersion="0.5.0-dev+g143f15fe", browserWorkspace=False)
+            if platform == "macos":
+                data["minimumMacOSDeploymentTarget"] = "13.3"
+                self.write(meta[0], {**data, "minimumMacOSDeploymentTarget": "12.0"})
+                with self.assertRaisesRegex(ValueError, "macOS deployment target mismatch"):
+                    trust.calculate(self.root, platform, tag, sha)
             self.write(meta[0], data)
             self.assertEqual(trust.calculate(self.root, platform, tag, sha)["sourceCommit"], sha)
             with self.assertRaisesRegex(ValueError, "Invalid release identity"):
