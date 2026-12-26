@@ -544,8 +544,8 @@ public:
             capture_.compare_exchange_strong(expected,valid?Capture::started:Capture::lost);
         }
     }
-    void OnAudioStreamPacket(CefRefPtr<CefBrowser>,const float** pcm,int n,int64_t)override{
-        audio_.push(pcm,n);
+    void OnAudioStreamPacket(CefRefPtr<CefBrowser>,const float** pcm,int n,int64_t pts)override{
+        audio_.push(pcm,n,pts);
         if(awaitPrearmedCapture_&&pcm&&n>0){
             auto expected=Capture::started;
             capture_.compare_exchange_strong(expected,Capture::streaming);

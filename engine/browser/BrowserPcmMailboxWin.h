@@ -9,6 +9,8 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <cstddef>
+#include "BrowserPcmTimeline.h"
 #include <type_traits>
 #include "BrowserPcmSource.h"
 
@@ -21,17 +23,24 @@ namespace armix::browser {
 // No lock, wait, syscall-based notification, or allocation on push/pump.
 struct BrowserPcmMailbox final {
     static constexpr LONG64 signature=0x41524d495850434dLL;
+    static constexpr LONG64 continuitySignature=0x41524d43544c4d31LL;
     static constexpr unsigned slots=32, packetFrames=480;
     struct Packet {
         LONG64 generation{};
         std::uint32_t frames{};
         float left[packetFrames]{},right[packetFrames]{};
+        // Existing tail padding; legacy readers ignore it.
+        std::uint32_t gapBeforeFrames{};
     };
     alignas(64) volatile LONG64 magic{};
     alignas(64) volatile LONG64 stream{};
     alignas(64) volatile LONG64 write{};
     alignas(64) volatile LONG64 read{};
     alignas(64) volatile LONG64 dropped{};
+    // Existing alignment padding. Preserve the v1 mapping dimensions and all
+    // preceding offsets so legacy runtime/host pairings remain functional.
+    volatile LONG64 continuityMagic{};
+    BrowserPcmTimeline timeline{}; // producer-owned, initialized by mapping creator
     alignas(64) Packet packets[slots]{};
 
     static LONG64 load(volatile LONG64& v) noexcept {
@@ -54,9 +63,11 @@ struct BrowserPcmMailbox final {
             old=actual;
         }
     }
-    unsigned push(const float* const* pcm,int frames) noexcept {
+    unsigned push(const float* const* pcm,int frames,std::int64_t ptsMs=-1) noexcept {
         const auto state=load(stream);
         if(!(state&1)||!pcm||!pcm[0]||!pcm[1]||frames<=0||frames>4800)return 0;
+        timeline.capture(static_cast<std::uint64_t>(state),frames,ptsMs);
+        if(load(continuityMagic)!=continuitySignature)InterlockedExchange64(&continuityMagic,continuitySignature);
         unsigned offset=0;
         const auto count=static_cast<unsigned>(frames);
         while(offset<count) {
@@ -64,13 +75,13 @@ struct BrowserPcmMailbox final {
             if(w<r||w-r>=slots||load(stream)!=state)break;
             auto& p=packets[static_cast<unsigned>(w)%slots];
             const auto n=std::min(packetFrames,count-offset);
-            p.generation=state;p.frames=n;
+            p.generation=state;p.frames=n;p.gapBeforeFrames=timeline.pendingFrames;
             std::memcpy(p.left,pcm[0]+offset,n*sizeof(float));
             std::memcpy(p.right,pcm[1]+offset,n*sizeof(float));
             InterlockedExchange64(&write,w+1);
-            offset+=n;
+            timeline.published();offset+=n;
         }
-        if(offset<count)InterlockedExchangeAdd64(&dropped,count-offset);
+        if(offset<count){timeline.lost(count-offset);InterlockedExchangeAdd64(&dropped,count-offset);}
         return offset;
     }
     // Consumer only, at device epoch changes while producer may continue.
@@ -96,7 +107,8 @@ struct BrowserPcmMailbox final {
                 // Do not retire a packet unless its complete stereo payload
                 // fits. The next bounded worker pump retries; stale/inactive
                 // generations still retire below, so stop/restart cannot hang.
-                const auto result=source.admitPacket(pcm,static_cast<int>(p.frames));
+                const auto gap=load(continuityMagic)==continuitySignature?p.gapBeforeFrames:0u;
+                const auto result=source.admitPacket(pcm,static_cast<int>(p.frames),gap);
                 if(result==BrowserPcmSource::PacketAdmission::Backpressure)break;
                 if(result==BrowserPcmSource::PacketAdmission::Accepted)copied+=p.frames;
             }
@@ -108,6 +120,17 @@ struct BrowserPcmMailbox final {
 };
 static_assert(std::is_standard_layout_v<BrowserPcmMailbox>);
 static_assert(alignof(BrowserPcmMailbox)>=64);
+static_assert(sizeof(BrowserPcmMailbox::Packet)==3856);
+static_assert(offsetof(BrowserPcmMailbox::Packet,left)==12);
+static_assert(offsetof(BrowserPcmMailbox::Packet,right)==1932);
+static_assert(offsetof(BrowserPcmMailbox::Packet,gapBeforeFrames)==3852);
+static_assert(offsetof(BrowserPcmMailbox,stream)==64);
+static_assert(offsetof(BrowserPcmMailbox,write)==128);
+static_assert(offsetof(BrowserPcmMailbox,read)==192);
+static_assert(offsetof(BrowserPcmMailbox,dropped)==256);
+static_assert(offsetof(BrowserPcmMailbox,continuityMagic)==264);
+static_assert(offsetof(BrowserPcmMailbox,packets)==320);
+static_assert(sizeof(BrowserPcmMailbox)==123712);
 
 class BrowserPcmMapping final {
 public:

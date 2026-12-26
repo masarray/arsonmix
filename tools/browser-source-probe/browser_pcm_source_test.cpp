@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../../engine/browser/BrowserPcmSource.h"
+#include "../../engine/browser/BrowserPcmTimeline.h"
 #include "stereo_probe.h"
 #if defined(_WIN32)
 #include "../../engine/browser/BrowserPcmMailboxWin.h"
+#include "../../engine/browser/BrowserEngineIngress.h"
 #endif
 #include <array>
 #include <algorithm>
@@ -134,6 +136,88 @@ static bool idlePauseDoesNotLearn(){
     return s.status().underflowFrames>0&&s.status().overflowFrames==0&&s.targetMs()==100.
         &&ol[0]>.23f&&orr[0]<-.23f;
 }
+// CEF capture-time PTS (not worker interarrival); a missing callback and
+// an actual mailbox drop both mark the following accepted packet. Small
+// integer-ms jitter and epoch changes do not invent missing audio.
+static bool timelineDetectsLoss(){
+    using armix::browser::BrowserPcmTimeline;
+    BrowserPcmTimeline t;
+    t.capture(3,480,1000);t.capture(3,480,1008);t.capture(3,480,1020);
+    if(t.pendingFrames)return false;
+    t.capture(3,480,1040);
+    if(t.pendingFrames!=480)return false;
+    t.lost(480);if(t.pendingFrames!=960)return false;
+    t.published();t.capture(3,480,1050);
+    if(t.pendingFrames)return false;
+    t.capture(3,480,4);t.capture(3,480,14);
+    if(t.pendingFrames)return false;
+    t.capture(5,480,5000);
+    return t.pendingFrames==0;
+}
+// Reproduce the precise previously silent failure: a real 10ms packet is
+// absent, neither FIFO underflows nor clips, yet the waveform seam clicks.
+// Corrected packet carries its exact gap; no new latency on normal packets.
+static bool lossSeamIsConcealed(){
+    const auto run=[](int rate,bool drop,bool repair){
+        BrowserPcmSource src;
+        const int period=rate/100;
+        if(!src.prepare(rate,period))return -1.;
+        src.start(2,48000);
+        std::array<float,480> l{},r{};
+        std::array<float,960> ol{},orr{};
+        const float* pcm[]={l.data(),r.data()};
+        double largest=0.;float prevL=0.f,prevR=0.f;
+        for(int b=0;b<400;++b){
+            for(int i=0;i<480;++i){
+                const double t=double(b*480+i)/48000.;
+                l[i]=float(.3*std::cos(2*std::numbers::pi*150*t));
+                r[i]=float(.2*std::cos(2*std::numbers::pi*250*t));
+            }
+            if(!(drop&&b==180)){
+                if(src.admitPacket(pcm,480,drop&&repair&&b==181?480u:0u)!=
+                   BrowserPcmSource::PacketAdmission::Accepted)return -1.;
+            }
+            src.pull(ol.data(),orr.data(),period);
+            for(int i=0;i<period;++i){
+                if(!std::isfinite(ol[i])||!std::isfinite(orr[i])||
+                   std::abs(ol[i])>=1.f||std::abs(orr[i])>=1.f)return -1.;
+                if(b>30)largest=std::max({largest,double(std::abs(ol[i]-prevL)),
+                    double(std::abs(orr[i]-prevR))});
+                prevL=ol[i];prevR=orr[i];
+            }
+        }
+        const auto st=src.status();const auto ct=src.continuityStatus();
+        if(st.overflowFrames||st.underflowFrames||src.targetMs()!=100.)return -1.;
+        if(drop&&repair){
+            if(ct.gaps!=1||ct.missingFrames!=480||ct.concealedFrames!=480)return -1.;
+        }else if(ct.gaps||ct.concealedFrames)return -1.;
+        return largest;
+    };
+    for(int rate:{44100,48000,96000}){
+        const auto baseline=run(rate,false,false),broken=run(rate,true,false),fixed=run(rate,true,true);
+        std::printf("Browser %d Hz lost 10 ms, max adjacent stereo sample step: steady=%.6f old=%.6f new=%.6f\n",rate,baseline,broken,fixed);
+        if(!(baseline>0&&baseline<.02&&broken>.2&&fixed>=0&&fixed<.03&&fixed<broken*.1))return false;
+    }
+    return true;
+}
+static bool gapAdmissionRemainsAtomic(){
+    BrowserPcmSource s;if(!s.prepare(48000,480))return false;s.start(2,48000);
+    std::array<float,480> l{},r{},ol{},orr{};l.fill(.3f);r.fill(-.2f);
+    const float* pcm[]={l.data(),r.data()};
+    s.pull(ol.data(),orr.data(),480);
+    for(int i=0;i<33;++i)if(!s.tryPushPacket(pcm,480))return false;
+    const auto before=s.status();
+    if(s.admitPacket(pcm,480,480)!=BrowserPcmSource::PacketAdmission::Backpressure)return false;
+    if(s.continuityStatus().gaps||s.status().pushedFrames!=before.pushedFrames)return false;
+    s.pull(ol.data(),orr.data(),480);
+    if(s.admitPacket(pcm,480,480)!=BrowserPcmSource::PacketAdmission::Accepted)return false;
+    if(s.continuityStatus().concealedFrames!=480)return false;
+    // Oversized gap must remain bounded; old queue is not extended by seconds.
+    s.stop();s.start(2,48000);s.pull(ol.data(),orr.data(),480);
+    if(!s.tryPushPacket(pcm,480))return false;
+    if(s.admitPacket(pcm,480,48000)!=BrowserPcmSource::PacketAdmission::Accepted)return false;
+    return s.continuityStatus().concealedFrames==480+BrowserPcmSource::maxConcealFrames;
+}
 #if defined(_WIN32)
 // Actual mailbox consumer path: do not retire the head on backpressure.
 static bool mailboxRetainsStereoPacket(){
@@ -156,6 +240,31 @@ static bool mailboxRetainsStereoPacket(){
     mailbox.transition(false);
     return mailbox.pump(s,observed)==0&&Mail::load(mailbox.read)==Mail::load(mailbox.write);
 }
+static bool mailboxTimelineAndLegacy(){
+    using Mail=armix::browser::BrowserPcmMailbox;
+    Mail mailbox;mailbox.initialize();mailbox.transition(true);
+    std::array<float,480> l{},r{},ol{},orr{};l.fill(.3f);r.fill(-.2f);
+    const float* pcm[]={l.data(),r.data()};
+    BrowserPcmSource s;if(!s.prepare(48000,480))return false;
+    LONG64 observed=0;mailbox.pump(s,observed);s.pull(ol.data(),orr.data(),480);
+    // Legacy mapping never advertises the capability. Even nonzero old
+    // packet padding must not be interpreted as a gap.
+    auto& legacy=mailbox.packets[0];legacy.generation=Mail::load(mailbox.stream);legacy.frames=480;
+    legacy.gapBeforeFrames=0xffffffffu;
+    InterlockedExchange64(&mailbox.write,1);
+    if(mailbox.pump(s,observed)!=480||s.continuityStatus().gaps)return false;
+    if(mailbox.push(pcm,480,1000)!=480||mailbox.pump(s,observed)!=480)return false;
+    if(mailbox.push(pcm,480,1020)!=480||mailbox.pump(s,observed)!=480)return false;
+    if(s.continuityStatus().missingFrames!=480)return false;
+    // A saturated mailbox retires no payload; next admitted packet carries
+    // the exact discarded tail, even for a producer with no PTS.
+    Mail full;full.initialize();full.transition(true);
+    for(unsigned i=0;i<Mail::slots;++i)if(full.push(pcm,480)!=480)return false;
+    if(full.push(pcm,480)!=0||Mail::load(full.dropped)!=480)return false;
+    InterlockedExchange64(&full.read,1);
+    if(full.push(pcm,480)!=480||full.packets[0].gapBeforeFrames!=480)return false;
+    return true;
+}
 #endif
 int main(){
     const bool steady=run(44100)&&run(48000)&&run(96000);
@@ -168,11 +277,15 @@ int main(){
     const bool adaptive=recoverBeyondInitialReserve(),packet=packetAdmissionIsAtomic(),pause=idlePauseDoesNotLearn();
     std::printf("adaptive=%d atomic_packet=%d pause=%d\n", adaptive, packet, pause);
     #if defined(_WIN32)
-    const bool mailbox=mailboxRetainsStereoPacket();
+    armix::browser::BrowserEngineIngress ingress;
+    const auto diag=ingress.diagnostic();
+    const bool mailbox=mailboxRetainsStereoPacket()&&mailboxTimelineAndLegacy()&&!diag.continuityMetadata;
 #else
     const bool mailbox=true; // actual Win32 mailbox exercised in companion lane
 #endif
-    return steady&&a&&b&&c&&field&&fieldLong&&adaptive&&packet&&pause&&mailbox?0:1;
+    const bool timeline=timelineDetectsLoss(),seam=lossSeamIsConcealed(),gapAtomic=gapAdmissionRemainsAtomic();
+    std::printf("timeline=%d seam=%d gap_atomic=%d\n",timeline,seam,gapAtomic);
+    return steady&&a&&b&&c&&field&&fieldLong&&adaptive&&packet&&pause&&mailbox&&timeline&&seam&&gapAtomic?0:1;
 }
 
 

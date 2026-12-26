@@ -3,6 +3,8 @@
 #include "../device/AdaptiveClockBridge.h"
 #include "../device/ClockBridgeSizing.h"
 #include <atomic>
+#include <array>
+#include <bit>
 #include <algorithm>
 #include <cstdint>
 
@@ -19,11 +21,16 @@ public:
     // Do not change hardware block size or the direct microphone/monitor path.
     static constexpr double defaultTargetMs=100.;
     static constexpr std::uint64_t maxReserveFrames=7680, reserveStepFrames=960;
+    // Browser-only, bounded concealment on a known stream gap; no extra
+    // normal-path buffering or DSP in the render callback.
+    static constexpr int maxConcealFrames=960;
+    struct Continuity {std::uint64_t gaps=0,missingFrames=0,concealedFrames=0;};
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
     bool prepare(double renderRate,int renderPeriod) {
         state_.store(0,std::memory_order_relaxed); observed_=0;
         targetFrames_.store(0,std::memory_order_relaxed);
         pendingGap_=false; starvationWrite_=0; burstFrames_=0;
+        continuity_={};haveTail_=false;tail_={};
         const auto sizing=device::ClockBridgeSizing::choose(captureRate,renderRate,
             capturePeriod,renderPeriod,device::AdaptiveClockBridge::taps,capacity,defaultTargetMs);
         prepared_=sizing.valid&&bridge_.prepare(captureRate,renderRate,2,capacity,sizing.targetMs);
@@ -38,14 +45,41 @@ public:
     int push(const float* const* pcm,int frames) noexcept {
         if(!(state_.load(std::memory_order_acquire)&1u)||!pcm||!pcm[0]||!pcm[1]||
            frames<=0||frames>8192)return 0;
-        return bridge_.push(pcm,2,frames);
+        const auto accepted=bridge_.push(pcm,2,frames);
+        if(accepted>0){tail_={finite(pcm[0][accepted-1]),finite(pcm[1][accepted-1])};haveTail_=true;}
+        return accepted;
     }
     enum class PacketAdmission { Accepted, Backpressure, Inactive };
-    PacketAdmission admitPacket(const float* const* pcm,int frames) noexcept {
+    PacketAdmission admitPacket(const float* const* pcm,int frames,std::uint32_t missing=0) noexcept {
         if(!(state_.load(std::memory_order_acquire)&1u)||!pcm||!pcm[0]||!pcm[1]||
            frames<=0||frames>8192)return PacketAdmission::Inactive;
-        if(frames>bridge_.availableWriteFrames())return PacketAdmission::Backpressure;
-        return push(pcm,frames)==frames?PacketAdmission::Accepted:PacketAdmission::Inactive;
+        const int conceal=haveTail_?static_cast<int>(std::min<std::uint32_t>(missing,maxConcealFrames)):0;
+        // Admit the entire transition and payload, or retain the mailbox
+        // head. Only the consumer can free more space during this transaction.
+        if(frames+conceal>bridge_.availableWriteFrames())return PacketAdmission::Backpressure;
+        if(conceal){
+            const int down=std::min(240,conceal/2),up=std::min(240,conceal-down);
+            for(int c=0;c<2;++c){
+                const float first=finite(pcm[c][0]);
+                for(int i=0;i<conceal;++i){
+                    if(conceal<16) {
+                        const float t=float(i+1)/float(conceal+1);
+                        gap_[c][i]=tail_[c]*(1.f-t)+first*t;
+                    }else if(i<down) {
+                        const float t=float(i+1)/float(down);
+                        gap_[c][i]=tail_[c]*(1.f-smooth(t));
+                    }else if(i>=conceal-up) {
+                        const float t=float(i-(conceal-up)+1)/float(up);
+                        gap_[c][i]=first*smooth(t);
+                    }else gap_[c][i]=0.f;
+                }
+            }
+            const float* quiet[]={gap_[0].data(),gap_[1].data()};
+            if(bridge_.push(quiet,2,conceal)!=conceal)return PacketAdmission::Inactive;
+        }
+        if(push(pcm,frames)!=frames)return PacketAdmission::Inactive;
+        if(missing){++continuity_.gaps;continuity_.missingFrames+=missing;continuity_.concealedFrames+=conceal;}
+        return PacketAdmission::Accepted;
     }
     bool tryPushPacket(const float* const* pcm,int frames) noexcept {
         return admitPacket(pcm,frames)==PacketAdmission::Accepted;
@@ -82,14 +116,25 @@ public:
     }
     double targetMs()const noexcept{return 1000.*targetFrames_.load(std::memory_order_relaxed)/captureRate;}
     device::AdaptiveClockBridge::Status status()const noexcept{return bridge_.status();}
+    // Read by the worker/control diagnostic under its existing producer mutex.
+    Continuity continuityStatus()const noexcept{return continuity_;}
 private:
+    static float finite(float v) noexcept {
+        return (std::bit_cast<std::uint32_t>(v)&0x7f800000u)==0x7f800000u?0.f:v;
+    }
+    static float smooth(float t) noexcept {return t*t*(3.f-2.f*t);}
     // Non-render lifecycle events; each transition invalidates previous PCM.
     void transition(bool active)noexcept {
+        haveTail_=false;tail_={};
         auto old=state_.load(std::memory_order_relaxed);
         while(!state_.compare_exchange_weak(old,((old+2u)&~std::uint64_t{1})|
             std::uint64_t(active),std::memory_order_release,std::memory_order_relaxed)){}
     }
     device::AdaptiveClockBridge bridge_;
+    std::array<std::array<float,maxConcealFrames>,2> gap_{};
+    std::array<float,2> tail_{};
+    Continuity continuity_{};
+    bool haveTail_=false;
     std::atomic<std::uint64_t> state_{0};
     std::uint64_t observed_=0;
     bool prepared_=false;

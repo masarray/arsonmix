@@ -35,7 +35,7 @@ public:
             observed_=0;
             transferred_.store(0,std::memory_order_relaxed);
             mailboxDropped_=maxPumpGapUs_=0;
-            mmcssRegistered_=precisionTimer_=false;
+            mmcssRegistered_=precisionTimer_=continuityMetadata_=false;
         }
         finished_.store(false,std::memory_order_relaxed);
         connected_.store(true,std::memory_order_release);
@@ -98,13 +98,16 @@ public:
         std::uint64_t transferred=0,ipcDropped=0,maxPumpGapUs=0;
         double targetMs=0.;
         bool attached=false,prepared=false,presentationMuted=false,mmcss=false,precisionTimer=false;
+        BrowserPcmSource::Continuity continuity{};
+        bool continuityMetadata=false;
     };
     // One-click diagnostic only. Does not wait on or sample the primary callback.
     Diagnostic diagnostic(){
         std::lock_guard lock(producer_);
         return {source_.status(),transferred_.load(std::memory_order_relaxed),mailboxDropped_,
             maxPumpGapUs_,source_.targetMs(),connected_.load(std::memory_order_acquire),
-            ready_,bool(presentation_.load(std::memory_order_acquire)&1u),mmcssRegistered_,precisionTimer_};
+            ready_,bool(presentation_.load(std::memory_order_acquire)&1u),mmcssRegistered_,precisionTimer_,
+            source_.continuityStatus(),continuityMetadata_};
     }
     device::AdaptiveClockBridge::Status status(){
         std::lock_guard lock(producer_);
@@ -180,6 +183,7 @@ private:
                 // process CPU and not an ASIO driver xrun count.
                 precisionTimer_=schedule.timer!=nullptr;
                 mailboxDropped_=static_cast<std::uint64_t>(BrowserPcmMailbox::load(mailbox->dropped));
+                continuityMetadata_=BrowserPcmMailbox::load(mailbox->continuityMagic)==BrowserPcmMailbox::continuitySignature;
                 if(ready_&&!(state&1u)){
                     playing=(BrowserPcmMailbox::load(mailbox->stream)&1)!=0;
                     if(playing){
@@ -208,7 +212,7 @@ private:
     HANDLE process_=nullptr;
     LONG64 observed_=0;
     bool ready_=false,flush_=false;
-    bool mmcssRegistered_=false,precisionTimer_=false; // protected by producer_
+    bool mmcssRegistered_=false,precisionTimer_=false,continuityMetadata_=false; // protected by producer_
     std::uint64_t mailboxDropped_=0,maxPumpGapUs_=0;
     std::atomic<unsigned> presentation_{0},preparedPresentation_{0};
     std::atomic<bool> connected_{false},finished_{true};
