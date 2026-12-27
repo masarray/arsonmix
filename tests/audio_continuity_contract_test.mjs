@@ -1495,6 +1495,13 @@ test('isolated state is automatically checkpointed and normal exit drains fresh 
  const cadence=read('src/SessionCheckpointCadence.h');
  assert.match(cadence,/void pending\(std::uint64_t now\)[\s\S]*?pollMs=250/);
  assert.match(main,/if\(error=="RUNTIME_VST3_STATE_PENDING"\)\{\s*sessionCheckpointCadence_\.pending\(checkpointNow\);/);
+ assert.match(main,/checkpointReady&&!engine_\.hasRuntimeFxFault\(\),engine_\.automaticSessionCheckpointStamp\(\)/);
+ assert.match(engine,/stateChanged\|=isolated->consumeSessionCheckpointChange\(\)/);
+ assert.match(engine,/if\(stateChanged\)\+\+runtimeStateCheckpointRevision_/);
+ const runtime=read('src/RuntimeVst3GraphProcessor.h');
+ const hint=runtime.split('bool consumeSessionCheckpointChange()')[1].split('enum class FreshState')[0];
+ assert.match(hint,/parameterRevision\.load\(std::memory_order_acquire\)/);
+ assert.match(hint,/generation==checkpointObservedGeneration_&&revision==checkpointObservedRevision_/);
  const save=main.split('juce::String saveMixerSession(bool resumeMain')[1].split('void openMixerFile(')[0];
  assert.match(save,/shutdownCheckpoint\?\s*engine_\.completeQualifiedRuntimeStateCaptureAtShutdown\(\):\s*engine_\.prepareQualifiedRuntimeStateCapture\(\)/);
  const drain=engine.split('juce::String completeQualifiedRuntimeStateCaptureAtShutdown()')[1].split('juce::String prepareQualifiedRuntimeRackStateCapture')[0];

@@ -3655,6 +3655,13 @@ public:
             masterMute_.load(std::memory_order_relaxed),masterMono_.load(std::memory_order_relaxed),
             wantsMainContinuation(),dryRoutingLab_.dlmsDesignRevision(),extWasapiIntentRevision_};
     }
+    // Keep vendor parameter notifications out of routing/remote/restore
+    // transaction stamps. Only the regular full checkpoint debounce uses this.
+    armix::session::CheckpointStamp automaticSessionCheckpointStamp() const noexcept {
+        auto stamp=sessionCheckpointStamp();
+        stamp.opaqueFxRevision=runtimeStateCheckpointRevision_;
+        return stamp;
+    }
     bool setNativeAuxOutputLimiter(std::uint64_t ep,std::uint64_t rev,armix::mixer::ChannelId id,bool enabled) noexcept {
         return dryRoutingLab_.setNativeAuxOutputLimiter(ep,rev,id,enabled);
     }
@@ -4049,15 +4056,17 @@ public:
         }catch(...){fail.error="RUNTIME_VST3_GRAPH_ADMISSION_FAILED";return fail;}
     }
     void serviceQualifiedRuntimeProcessors(bool superviseRetained=false) {
-        bool latencyPending=false;
+        bool latencyPending=false,stateChanged=false;
         const bool detached=superviseRetained&&retainedCaptureAllowed();
         dryRoutingLab_.forEachNativeProcessor([&](armix::mixer::ChannelId,juce::AudioProcessor* processor){
             if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(processor))
                 try{
                     isolated->serviceRecovery();
                     latencyPending|=isolated->latencyReplacementRequired();
+                    stateChanged|=isolated->consumeSessionCheckpointChange();
                 }catch(...){/* retain bounded fallback */}
         },detached);
+        if(stateChanged)++runtimeStateCheckpointRevision_;
         // Same-PDC recovery is mailbox-only. A changed-PDC candidate
         // retimes the same direct ChannelId graph without forcing STOP.
         // Unqualified input maps/ongoing retirement defer in the publisher.
@@ -4070,7 +4079,7 @@ public:
     }
     // Poll all accepted isolated owners before taking any output/render
     // capture gate. A partially ready rack never starts a muted transaction.
-    juce::String prepareQualifiedRuntimeStateCapture(bool shutdownDrain=false) {
+    juce::String prepareQualifiedRuntimeStateCapture(bool shutdownDrain) {
         if(!runtimeVst3IsolationRequired())return {};
         using Proxy=armix::vst::RuntimeVst3GraphProcessor;
         bool pending=false,rejected=false;
@@ -4089,6 +4098,9 @@ public:
         });
         if(rejected)return "Isolated VST3 state unavailable; existing mixer and audio unchanged";
         return pending?juce::String("RUNTIME_VST3_STATE_PENDING"):juce::String{};
+    }
+    juce::String prepareQualifiedRuntimeStateCapture() {
+        return prepareQualifiedRuntimeStateCapture(false);
     }
     // Graceful exit only: outputs are already disarmed, but the separate
     // VST3 process still owns its UI/control mailbox. Do not destroy it
@@ -6116,6 +6128,7 @@ private:
     std::vector<ExtWasapiRoute> extWasapiAccepted_,extWasapiPending_;
     std::vector<armix::session::StoredWasapiExternalOutput> extWasapiIntent_; // CONTROL only
     std::uint64_t extWasapiIntentOwner_=0,extWasapiIntentRevision_=0;
+    std::uint64_t runtimeStateCheckpointRevision_=0; // CONTROL only
     juce::int64 extWasapiRetryAt_=0;
     bool extWasapiReconnectInventory_=false;
 

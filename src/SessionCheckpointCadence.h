@@ -10,6 +10,7 @@ struct CheckpointStamp {
     bool masterMute=false,masterMono=false,resumeMain=false;
     std::uint64_t dlmsDesign=0; // detached speaker settings, not physical route authority
     std::uint64_t wasapiExternalIntent=0; // CONTROL-only durable output selection
+    std::uint64_t opaqueFxRevision=0; // auto-checkpoint hint only; not graph authority
     bool operator==(const CheckpointStamp&) const noexcept = default;
 };
 class SessionCheckpointCadence final {

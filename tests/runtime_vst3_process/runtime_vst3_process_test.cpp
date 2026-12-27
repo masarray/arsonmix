@@ -613,10 +613,17 @@ int main(int argc,char** argv){
             using Fresh=RuntimeVst3GraphProcessor::FreshState;
             const auto params=proxy->browseParameters();
             const auto gain=std::find_if(params.begin(),params.end(),[](const auto& p){return p.name=="Gain";});
-            assert(gain!=params.end()&&proxy->queueParameterValue(gain->id,.75f));
-            await([&]{proxy->serviceRecovery();return proxy->acceptedParameterWrites()==1;});
+            assert(gain!=params.end());
+            const auto baselineWrites=proxy->acceptedParameterWrites();
+            (void)proxy->consumeSessionCheckpointChange();
+            assert(!proxy->consumeSessionCheckpointChange());
+            assert(proxy->queueParameterValue(gain->id,.75f));
+            await([&]{proxy->serviceRecovery();return proxy->acceptedParameterWrites()==baselineWrites+1;});
+            assert(proxy->consumeSessionCheckpointChange());
+            assert(!proxy->consumeSessionCheckpointChange());
             armix::session::SessionCheckpointCadence cadence;
             armix::session::CheckpointStamp stamp;stamp.epoch=1;stamp.graph=2;
+            stamp.opaqueFxRevision=1; // notification-driven debounce hint
             assert(!cadence.observe(0,true,true,stamp));
             assert(cadence.observe(2000,true,true,stamp));
             assert(proxy->requestFreshState()==Fresh::pending);
@@ -673,7 +680,13 @@ int main(int argc,char** argv){
             assert(std::abs(pcm.getSample(0,63)-.375f)<1.e-6f);
             // Restore the original fixture value for subsequent existing tests.
             assert(proxy->queueParameterValue(gain->id,.5f));
-            await([&]{proxy->serviceRecovery();return proxy->acceptedParameterWrites()==2;});
+            await([&]{proxy->serviceRecovery();return proxy->acceptedParameterWrites()==baselineWrites+2;});
+            assert(proxy->consumeSessionCheckpointChange());
+            ++stamp.opaqueFxRevision;
+            // A subsequent vendor edit dirties the full checkpoint even if
+            // graph, roster, routing and output settings remain unchanged.
+            assert(!cadence.observe(2500,true,true,stamp));
+            assert(cadence.observe(4500,true,true,stamp));
             std::cout<<"AUTOMATIC_FRESH_VENDOR_CHECKPOINT_AND_COLD_DLL_REOPEN_PASS\n";
         }
         {

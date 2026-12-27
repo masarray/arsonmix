@@ -25599,7 +25599,7 @@ private:
             engine_.canCaptureLiveMixerSession();
         bool fullCheckpointSubmitted=false;
         if(sessionCheckpointCadence_.observe(checkpointNow,engine_.allOutputsDisarmed()||liveFullCheckpoint,
-                 checkpointReady&&!engine_.hasRuntimeFxFault(),engine_.sessionCheckpointStamp())) {
+                 checkpointReady&&!engine_.hasRuntimeFxFault(),engine_.automaticSessionCheckpointStamp())) {
             const auto error=saveMixerSession(false);
             if(error=="RUNTIME_VST3_STATE_PENDING"){
                 sessionCheckpointCadence_.pending(checkpointNow);

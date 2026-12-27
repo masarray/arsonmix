@@ -116,6 +116,17 @@ public:
             active_->shared()->parameterRevision.load(std::memory_order_acquire)==freshStateRevision_&&
             Clock::now()<freshStateExpires_;
     }
+    // CONTROL-only dirty hint. Worker listeners increment parameterRevision
+    // for both vendor editor changes and non-parameter state notifications.
+    // Keep generation too, as a replaced process starts a new revision epoch.
+    bool consumeSessionCheckpointChange() noexcept {
+        const auto generation=workerGeneration_.load(std::memory_order_acquire);
+        const auto revision=active_->shared()->parameterRevision.load(std::memory_order_acquire);
+        if(generation==checkpointObservedGeneration_&&revision==checkpointObservedRevision_)
+            return false;
+        checkpointObservedGeneration_=generation;checkpointObservedRevision_=revision;
+        return true;
+    }
     enum class FreshState {pending,ready,rejected};
     FreshState requestFreshState() {
         if(needsReprepare()||fault()!=Host::Fault::none||pending_||!active_->ready()||
@@ -1054,6 +1065,7 @@ private:
     bool freshStateReady_=false;
     Clock::time_point freshStateExpires_{},checkpointNotBefore_{},latencyStateExpires_{};
     std::uint64_t freshStateRevision_=0,observedStateRevision_=0;
+    std::uint64_t checkpointObservedGeneration_=0,checkpointObservedRevision_=0;
     std::vector<ParameterEdit> parameters_;
     std::size_t parameterCursor_=0,inflightParameter_=0;
     std::uint64_t acceptedParameterWrites_=0,rejectedParameterWrites_=0,midiSerial_=0,inflightMidiTicket_=0;
