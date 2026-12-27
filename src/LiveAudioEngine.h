@@ -4089,8 +4089,8 @@ public:
                     // The regular CONTROL timer is already stopped in the
                     // destructor. Service the separate worker's editor-close
                     // and capture receipts, NOT a nested JUCE event loop.
-                    if(shutdownDrain)isolated->serviceRecovery();
-                    const auto result=isolated->requestFreshState();
+                    const auto result=shutdownDrain?isolated->serviceShutdownStateCapture():
+                        isolated->requestFreshState();
                     pending|=result==Proxy::FreshState::pending;
                     rejected|=result==Proxy::FreshState::rejected;
                 }catch(...){rejected=true;}

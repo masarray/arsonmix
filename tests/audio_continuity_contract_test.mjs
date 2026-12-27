@@ -1500,14 +1500,17 @@ test('isolated state is automatically checkpointed and normal exit drains fresh 
  assert.match(engine,/if\(stateChanged\)\+\+runtimeStateCheckpointRevision_/);
  const runtime=read('src/RuntimeVst3GraphProcessor.h');
  const hint=runtime.split('bool consumeSessionCheckpointChange()')[1].split('enum class FreshState')[0];
- assert.match(hint,/parameterRevision\.load\(std::memory_order_acquire\)/);
+ assert.match(hint,/if\(!shared\)return false;[\s\S]*?parameterRevision\.load\(std::memory_order_acquire\)/);
  assert.match(hint,/generation==checkpointObservedGeneration_&&revision==checkpointObservedRevision_/);
  const save=main.split('juce::String saveMixerSession(bool resumeMain')[1].split('void openMixerFile(')[0];
  assert.match(save,/shutdownCheckpoint\?\s*engine_\.completeQualifiedRuntimeStateCaptureAtShutdown\(\):\s*engine_\.prepareQualifiedRuntimeStateCapture\(\)/);
  const drain=engine.split('juce::String completeQualifiedRuntimeStateCaptureAtShutdown()')[1].split('juce::String prepareQualifiedRuntimeRackStateCapture')[0];
  assert.match(drain,/seconds\(3\)[\s\S]*?prepareQualifiedRuntimeStateCapture\(true\)[\s\S]*?now\(\)<deadline/);
  const prepare=engine.split('juce::String prepareQualifiedRuntimeStateCapture(')[1].split('juce::String completeQualifiedRuntimeStateCaptureAtShutdown()')[0];
- assert.match(prepare,/if\(shutdownDrain\)isolated->serviceRecovery\(\);[\s\S]*?isolated->requestFreshState\(\)/);
+ assert.match(prepare,/shutdownDrain\?isolated->serviceShutdownStateCapture\(\):\s*isolated->requestFreshState\(\)/);
+ const close=runtime.split('FreshState serviceShutdownStateCapture()')[1].split('// CONTROL-only stable-ID')[0];
+ assert.match(close,/runtimeUnavailableForControl\(\)[\s\S]*?controllerStalled\(\)[\s\S]*?serviceEditorControl\(\);[\s\S]*?requestFreshState\(\)/);
+ assert.doesNotMatch(close,/serviceRecovery\(|start\(|requestTermination\(/);
  assert.doesNotMatch(drain,/runDispatchLoop|MessageManager|engine_\.stop/);
 });
 

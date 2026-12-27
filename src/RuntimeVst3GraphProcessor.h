@@ -120,8 +120,10 @@ public:
     // for both vendor editor changes and non-parameter state notifications.
     // Keep generation too, as a replaced process starts a new revision epoch.
     bool consumeSessionCheckpointChange() noexcept {
+        const auto* shared=active_?active_->shared():nullptr;
+        if(!shared)return false;
         const auto generation=workerGeneration_.load(std::memory_order_acquire);
-        const auto revision=active_->shared()->parameterRevision.load(std::memory_order_acquire);
+        const auto revision=shared->parameterRevision.load(std::memory_order_acquire);
         if(generation==checkpointObservedGeneration_&&revision==checkpointObservedRevision_)
             return false;
         checkpointObservedGeneration_=generation;checkpointObservedRevision_=revision;
@@ -142,6 +144,18 @@ public:
         if(!active_->beginFreshStateCapture())return FreshState::rejected;
         editorCommand_=4;
         return FreshState::pending;
+    }
+    // Graceful shutdown never starts a replacement process or retries a
+    // failed plugin. Only service exact healthy owner's editor-close/state
+    // mailbox before its lifetime ends; a terminal failure preserves HEAD.
+    FreshState serviceShutdownStateCapture() {
+        if(!active_||!active_->shared()||pending_||offeredToAudio_||
+           runtimeUnavailableForControl()||!active_->serviceMessageHealth(true)||
+           active_->controllerStalled()||
+           active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire))
+            return FreshState::rejected;
+        serviceEditorControl();
+        return requestFreshState();
     }
     // CONTROL-only stable-ID surface. Do not expose fake JUCE hosted
     // parameters: vendor text conversion and sustained Orbit gestures are

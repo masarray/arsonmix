@@ -1181,7 +1181,13 @@ int main(int argc,char** argv){
         assert(controlOwner->fault()==Host::Fault::none);
         controlOwner->requestEditorClose();
         assert(controlOwner->requestFreshState()==Fresh::pending);
-        await([&]{controlOwner->serviceRecovery();return !controlOwner->activeSharedForControl()->editorOpen.load();});
+        // Normal quit uses the healthy existing worker only, with no
+        // callback-timeline replacement and no nested host message loop.
+        await([&]{return controlOwner->serviceShutdownStateCapture()==Fresh::ready;});
+        assert(!controlOwner->activeSharedForControl()->editorOpen.load());
+        juce::MemoryBlock quitState;
+        assert(controlOwner->captureQualifiedSessionState(quitState)&&quitState==captured);
+        std::cout<<"SHUTDOWN_EDITOR_CLOSE_DRAIN_FRESH_STATE_PASS\n";
         std::cout<<"FRESH_STATE_RECEIPT_SINGLE_USE_EDITOR_FENCE_PASS\n";
         std::cout<<"OPEN_EDITOR_FRESH_STATE_CONTINUITY_PASS\n";
         {
