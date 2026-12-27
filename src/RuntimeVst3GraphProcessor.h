@@ -88,6 +88,18 @@ public:
         }
         invalidateFreshState();
     }
+    // Used by both automatic live checkpoints and explicit Save. This
+    // consumes only the current, generation/revision-bound worker receipt.
+    bool captureQualifiedSessionState(juce::MemoryBlock& out) noexcept {
+        out.reset();
+        if(!stateSnapshotQuiescent())return false;
+        try {
+            getStateInformation(out);
+            if(!out.isEmpty()&&out.getSize()<=8U*1024U*1024U)return true;
+        }catch(...){}
+        out.reset();
+        return false;
+    }
     void setStateInformation(const void*,int) override {
         throw std::runtime_error("Isolated state restore requires a prepared worker");
     }
@@ -104,6 +116,19 @@ public:
             active_->shared()->parameterRevision.load(std::memory_order_acquire)==freshStateRevision_&&
             Clock::now()<freshStateExpires_;
     }
+    // CONTROL-only dirty hint. Worker listeners increment parameterRevision
+    // for both vendor editor changes and non-parameter state notifications.
+    // Keep generation too, as a replaced process starts a new revision epoch.
+    bool consumeSessionCheckpointChange() noexcept {
+        const auto* shared=active_?active_->shared():nullptr;
+        if(!shared)return false;
+        const auto generation=workerGeneration_.load(std::memory_order_acquire);
+        const auto revision=shared->parameterRevision.load(std::memory_order_acquire);
+        if(generation==checkpointObservedGeneration_&&revision==checkpointObservedRevision_)
+            return false;
+        checkpointObservedGeneration_=generation;checkpointObservedRevision_=revision;
+        return true;
+    }
     enum class FreshState {pending,ready,rejected};
     FreshState requestFreshState() {
         if(needsReprepare()||fault()!=Host::Fault::none||pending_||!active_->ready()||
@@ -119,6 +144,18 @@ public:
         if(!active_->beginFreshStateCapture())return FreshState::rejected;
         editorCommand_=4;
         return FreshState::pending;
+    }
+    // Graceful shutdown never starts a replacement process or retries a
+    // failed plugin. Only service exact healthy owner's editor-close/state
+    // mailbox before its lifetime ends; a terminal failure preserves HEAD.
+    FreshState serviceShutdownStateCapture() {
+        if(!active_||!active_->shared()||pending_||offeredToAudio_||
+           runtimeUnavailableForControl()||!active_->serviceMessageHealth(true)||
+           active_->controllerStalled()||
+           active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire))
+            return FreshState::rejected;
+        serviceEditorControl();
+        return requestFreshState();
     }
     // CONTROL-only stable-ID surface. Do not expose fake JUCE hosted
     // parameters: vendor text conversion and sustained Orbit gestures are
@@ -1042,6 +1079,7 @@ private:
     bool freshStateReady_=false;
     Clock::time_point freshStateExpires_{},checkpointNotBefore_{},latencyStateExpires_{};
     std::uint64_t freshStateRevision_=0,observedStateRevision_=0;
+    std::uint64_t checkpointObservedGeneration_=0,checkpointObservedRevision_=0;
     std::vector<ParameterEdit> parameters_;
     std::size_t parameterCursor_=0,inflightParameter_=0;
     std::uint64_t acceptedParameterWrites_=0,rejectedParameterWrites_=0,midiSerial_=0,inflightMidiTicket_=0;

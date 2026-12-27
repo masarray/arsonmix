@@ -4438,37 +4438,26 @@ public:
         return {};
     }
 
-    // Only explicit portable Save can consume an isolated worker's fresh
-    // immutable receipt. This does not make general vendor state live-safe.
+    // Automatic and explicit Save may consume the same isolated worker's
+    // fresh immutable receipt. Legacy/in-process vendor capture is NOT live-safe.
     static bool supportsSessionLiveCapture(
             const armix::mixer::LiveChannelFxGraph::FxInstance& fx,
-            bool explicitPortable) noexcept {
+            bool /*explicitPortable*/) noexcept {
         if(fx.processFaulted())return false;
         if(fx.supportsLiveStateSnapshot())return true;
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-        return explicitPortable&&
-            dynamic_cast<const armix::vst::RuntimeVst3GraphProcessor*>(fx.processor.get())!=nullptr;
+        return dynamic_cast<const armix::vst::RuntimeVst3GraphProcessor*>(fx.processor.get())!=nullptr;
 #else
-        juce::ignoreUnused(explicitPortable);
         return false;
 #endif
     }
 
     static bool captureAcceptedLiveFxState(armix::mixer::LiveChannelFxGraph::FxInstance& fx,
-                                          juce::MemoryBlock& bytes,bool explicitPortable) {
+                                          juce::MemoryBlock& bytes,bool /*explicitPortable*/) {
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-        if(explicitPortable)
-            if(auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(fx.processor.get())){
-                if(!proxy->stateSnapshotQuiescent())return false;
-                try{
-                    // Copies a fresh verified single-use receipt. No vendor
-                    // call, IPC wait, render permit or FxInstance process lock.
-                    proxy->getStateInformation(bytes);
-                    return !bytes.isEmpty()&&bytes.getSize()<=8U*1024U*1024U&&!fx.processFaulted();
-                }catch(...){bytes.reset();return false;}
-            }
-#else
-        juce::ignoreUnused(explicitPortable);
+        if(auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(fx.processor.get()))
+            // No vendor call, IPC wait, render permit or FxInstance process lock.
+            return proxy->captureQualifiedSessionState(bytes)&&!fx.processFaulted();
 #endif
         return fx.captureLiveState(bytes);
     }
