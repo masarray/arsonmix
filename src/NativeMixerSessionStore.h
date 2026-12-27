@@ -353,7 +353,7 @@ public:
     // durable HEAD. A recovery snapshot using cached or omitted FX state
     // is not a current complete Save and must never replace an existing file.
     juce::String exportLiveSnapshot(const juce::File& file,MixerSessionDocument draft,
-                                    LivePortableResult& result) const {
+                                    LivePortableResult& result,bool allowOmittedFx=false) const {
         result={};
         if(file.isDirectory()||draft.logicalOnly||!armix::shows::detail::uuid(draft.id))
             return "Cannot save mixer file";
@@ -378,9 +378,10 @@ public:
                 draft=std::move(candidate);
                 result.usedVerifiedFx=true;
             }else{
-                // Do not reindex a half-matched rack (MIDI/shortcuts are
-                // slot-sensitive). An empty rack in the recovery copy can
-                // open normally; the running rack is untouched.
+                // Normal Save must never create a file missing FX. The
+                // controls-only path is reserved for an explicit recovery
+                // export (if requested), not an automatic Save fallback.
+                if(!allowOmittedFx)return "FX settings not ready to save. No complete mixer file was written; previous mixer preserved.";
                 result.omittedFx=count;
                 states.clear();
                 draft.inserts.clear();
