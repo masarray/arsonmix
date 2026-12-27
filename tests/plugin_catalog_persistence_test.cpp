@@ -9,7 +9,7 @@
 // Native catalog on a real filesystem and JUCE message thread. No third-party
 // plugin binaries are required: scan an empty custom folder and preserve an
 // existing cached descriptor. The fixture never claims actual vendor DSP.
-static bool customPath(const PluginCatalog& catalog,const juce::String& path,bool available=true) {
+static bool customPath(const PluginCatalog& catalog,const juce::String& path,std::optional<bool> available={}) {
     const auto snapshot=catalog.snapshot();
     const auto rows=snapshot.getProperty("scanPaths",{});
     const auto* paths=rows.getArray();
@@ -17,7 +17,8 @@ static bool customPath(const PluginCatalog& catalog,const juce::String& path,boo
     for(const auto& row:*paths)
         if(row.getProperty("path",{}).toString()==path)
             return bool(row.getProperty("custom",false)) &&
-                   bool(row.getProperty("available",false))==available;
+                   (!available||(bool(row.getProperty("availabilityKnown",false))&&
+                           bool(row.getProperty("available",false))==*available));
     return false;
 }
 static juce::String systemPath(const PluginCatalog& catalog) {
@@ -35,14 +36,27 @@ static bool systemEnabled(const PluginCatalog& catalog,const juce::String& path)
             return bool(row.getProperty("enabled",false));
     assert(false);return false;
 }
-static void waitForScan(PluginCatalog& catalog) {
-    const auto until=juce::Time::getMillisecondCounter()+10000u;
+static void waitForScan(PluginCatalog& catalog,unsigned budget=20000u) {
+    const auto until=juce::Time::getMillisecondCounter()+budget;
     while(catalog.busy()&&juce::Time::getMillisecondCounter()<until)
         juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
     assert(!catalog.busy());
 }
-int main(){
+int main(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI juce;
+    juce::StringArray args;
+    for(int i=1;i<argc;++i)args.add(juce::String::fromUTF8(argv[i]));
+    if(armix::vst::ScanIsolation::isWorker(args))return armix::vst::ScanIsolation::worker(args);
+    // Deliberately stall a real spawned folder helper only in this fixture.
+    // The production coordinator must remain cancellable and kill it.
+    if(args.size()==4&&args[0]=="--arsonmix-vst3-folder-worker"&&
+       juce::File(args[1]).getFileName()=="HungScanFixture"){
+        armix::vst::ScanIsolation::childWatchdog(30000,args[3]);
+        if(!juce::File(args[1]).getChildFile("worker-started.txt").replaceWithText(
+                armix::vst::ScanIsolation::processToken()))return 2;
+        juce::Thread::sleep(30000);return 3;
+    }
+    if(PluginCatalog::isWorker(args))return PluginCatalog::worker(args);
     const auto root=juce::File::getSpecialLocation(juce::File::tempDirectory)
         .getNonexistentChildFile("armix-catalog-","",false);
     const auto studio=root.getChildFile("Studio");
@@ -121,8 +135,17 @@ int main(){
         assert(catalog.removeDirectory(second.getFullPathName()).isNotEmpty());
         const auto moved=root.getChildFile("Temporarily moved VST");
         assert(folder.moveFileTo(moved));
+        // A presentation refresh never stats a disconnected folder. Last
+        // observed availability stays as-is until an explicit bounded scan.
+        assert(customPath(catalog,folder.getFullPathName()));
+        assert(catalog.addDirectory(folder).isEmpty());
+        waitForScan(catalog);
         assert(customPath(catalog,folder.getFullPathName(),false));
         assert(moved.moveFileTo(folder));
+        assert(customPath(catalog,folder.getFullPathName(),false));
+        assert(catalog.addDirectory(folder).isEmpty());
+        waitForScan(catalog);
+        assert(customPath(catalog,folder.getFullPathName(),true));
         // A directory in place of the JSON file is a deterministic write
         // failure without administrator permissions or OS ACL assumptions.
         const auto backup=studio.getChildFile("catalog-backup.json");
@@ -218,7 +241,7 @@ int main(){
             if(!bool(row.getProperty("custom",false)))
                 assert(catalog.setSystemDirectoryEnabled(row.getProperty("path",{}).toString(),false).isEmpty());
         int scans=0;
-        catalog.onChanged=[&] { if(catalog.busy())++scans; };
+        catalog.onChanged=[&] { if(catalog.busy()&&catalog.progress().getProperty("phase",{})==juce::var("discovering"))++scans; };
         catalog.scanDefaultsOnFirstUse();
         catalog.scanDefaultsOnFirstUse(); // repeated manager open during scan
         assert(catalog.busy());
@@ -235,6 +258,74 @@ int main(){
         catalog.scanDefaults(); // explicit retry is never suppressed
         assert(catalog.busy());
         waitForScan(catalog);
+    }
+    // Real process stall: cancellation is nonblocking and preserves the
+    // old catalog; a broad scan skips an unresponsive registered folder
+    // and still inspects the next healthy one.
+    const auto hung=root.getChildFile("HungScanFixture");
+    assert(hung.createDirectory().wasOk());
+    const auto started=hung.getChildFile("worker-started.txt");
+    const auto cancelStudio=root.getChildFile("CancelStudio");
+    assert(cancelStudio.createDirectory().wasOk());
+    auto retained=std::make_unique<juce::DynamicObject>();
+    juce::Array<juce::var> retainedItems,registered;
+    retainedItems.add(cached.toVar());registered.add(hung.getFullPathName());registered.add(second.getFullPathName());
+    retained->setProperty("items",juce::var(retainedItems));retained->setProperty("folders",juce::var(registered));
+    assert(cancelStudio.getChildFile("plugin-catalog.json").replaceWithText(
+        juce::JSON::toString(juce::var(retained.release()))));
+    auto waitForChild=[&]{
+        const auto until=juce::Time::getMillisecondCounter()+5000u;
+        int messageTicks=0;
+        while(!started.existsAsFile()&&juce::Time::getMillisecondCounter()<until){
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(10);++messageTicks;
+        }
+        assert(started.existsAsFile()&&messageTicks>0); // actual message loop remained responsive
+    };
+    auto waitOrphanExit=[&]{
+       #if JUCE_WINDOWS
+        const auto pid=static_cast<DWORD>(started.loadFileAsString().getLargeIntValue());
+        if(auto process=OpenProcess(SYNCHRONIZE,FALSE,pid)){
+            assert(WaitForSingleObject(process,2000)==WAIT_OBJECT_0);
+            CloseHandle(process);
+        }
+       #else
+        // Parent watchdog is also used by POSIX helpers; avoid a platform
+        // specific process handle in this fixture.
+        juce::Thread::sleep(400);
+       #endif
+    };
+    {
+        PluginCatalog catalog(cancelStudio);
+        const auto rows=catalog.snapshot().getProperty("scanPaths",{});
+        for(const auto& row:*rows.getArray())if(!bool(row.getProperty("custom",false)))
+            assert(catalog.setSystemDirectoryEnabled(row.getProperty("path",{}).toString(),false).isEmpty());
+        assert(catalog.addDirectory(hung).isEmpty());
+        waitForChild();
+        assert(catalog.busy()&&!catalog.mutating()&&catalog.canCancelScan()&&catalog.find(cached.key()));
+        const auto cancelAt=std::chrono::steady_clock::now();
+        catalog.cancelScan();
+        waitForScan(catalog,3000);
+        assert(std::chrono::steady_clock::now()-cancelAt<std::chrono::seconds(3));
+        assert(catalog.find(cached.key())&&catalog.scanMessage().containsIgnoreCase("cancelled"));
+        waitOrphanExit();
+        assert(started.deleteFile());
+        // Same registered folders; the first helper times out and the
+        // following real empty directory is still observed.
+        catalog.scanDefaults();
+        waitForChild();
+        waitForScan(catalog,20000);
+        assert(catalog.find(cached.key())&&customPath(catalog,second.getFullPathName(),true));
+        assert(catalog.scanMessage().containsIgnoreCase("Folder could not be scanned"));
+        waitOrphanExit();
+        assert(started.deleteFile());
+    }
+    {
+        auto catalog=std::make_unique<PluginCatalog>(cancelStudio);
+        assert(catalog->addDirectory(hung).isEmpty());waitForChild();
+        const auto closeAt=std::chrono::steady_clock::now();
+        catalog.reset();
+        assert(std::chrono::steady_clock::now()-closeAt<std::chrono::milliseconds(250));
+        waitOrphanExit();
     }
     assert(root.deleteRecursively());
     std::cout<<"PASS: real native chained scan retirement, scan-folder persistence, favorite rollback and restart\n";

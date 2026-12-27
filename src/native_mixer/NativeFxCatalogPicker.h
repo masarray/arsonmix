@@ -36,7 +36,8 @@ inline std::vector<FxCatalogChoice> readFxChoices(const juce::var& catalog,bool 
         }
     };
     add(catalog.getProperty("builtIns",{}),true);
-    if(!selectionOnly||catalog.getProperty("scanning",{})!=juce::var(true))add(catalog.getProperty("items",{}),false);
+    // Existing accepted descriptors remain browsable while a background scan runs.
+    add(catalog.getProperty("items",{}),false);
     std::stable_sort(result.begin(),result.end(),[](const auto& a,const auto& b){
         if(a.favorite!=b.favorite)return a.favorite>b.favorite;
         if(a.builtin!=b.builtin)return a.builtin>b.builtin;

@@ -85,8 +85,19 @@ public:
         const auto stamp=moduleStamp(juce::File(path));
         if(stamp.isEmpty())return {};
         Descriptions discovered;
-        if(ScanIsolation::inspect(path,discovered,false,{},budgetMs)!=ScanIsolation::Outcome::ok||
-           stamp!=moduleStamp(juce::File(path)))return {};
+        // A user insert/Open can cancel a background catalog coordinator.
+        // Its probe/lease may take one short OS retirement interval to exit.
+        // Retry ONLY BUSY, within the caller's existing IO deadline.
+        const auto started=std::chrono::steady_clock::now();
+        auto outcome=ScanIsolation::inspect(path,discovered,false,{},budgetMs);
+        while(outcome==ScanIsolation::Outcome::busy){
+            const auto elapsed=static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now()-started).count());
+            if(elapsed>=juce::jmin(1500,budgetMs-25))break;
+            juce::Thread::sleep(25);
+            outcome=ScanIsolation::inspect(path,discovered,false,{},juce::jmax(1,budgetMs-elapsed-25));
+        }
+        if(outcome!=ScanIsolation::Outcome::ok||stamp!=moduleStamp(juce::File(path)))return {};
         remember(discovered);
         return choose(discovered,uid,name);
     }

@@ -5,6 +5,9 @@ on:
       - 'engine/core/RuntimeFxMailbox.h'
       - 'engine/core/RuntimeFxProcessWin.h'
       - 'src/RuntimeVst3Process.h'
+      - 'src/PluginCatalog.h'
+      - 'src/Vst3ScanIsolation.h'
+      - 'tests/plugin_catalog_persistence_test.cpp'
       - 'src/RuntimeVst3GraphProcessor.h'
       - 'src/NativeMixerSessionFxRestore.h'
       - 'src/RuntimeVst3SessionRestoreBatch.h'
@@ -100,7 +103,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'SCOPED_CONFIGURE_FAILED' }
           Write-Host "SCOPED_CONFIGURE_SECONDS=$($timer.Elapsed.TotalSeconds)"
           $timer.Restart()
-          cmake --build build/runtime-vst3 --config Release --target runtime_vst3_process_test --parallel $jobs
+          cmake --build build/runtime-vst3 --config Release --target runtime_vst3_process_test ARMixPluginCatalogTests --parallel $jobs
           if ($LASTEXITCODE) { throw 'SCOPED_COMPILE_FAILED' }
           Write-Host "SCOPED_COMPILE_SECONDS=$($timer.Elapsed.TotalSeconds)"
           if ($cache) {
@@ -109,8 +112,10 @@ jobs:
           }
       # Preserve successful numeric OFF/ON and worker receipt evidence in CI.
       # This changes reporting only; the same scoped test/repeat policy runs.
+      - name: Run real catalog cancellation and persistence regression
+        run: ctest --test-dir build/runtime-vst3 -C Release -R NativePluginCatalogScanFolderPersistence --output-on-failure --verbose
       - name: Run real VST3 regression and publish numerical profiling evidence
-        run: ctest --test-dir build/runtime-vst3 -C Release --output-on-failure --repeat until-fail:3 --verbose
+        run: ctest --test-dir build/runtime-vst3 -C Release -E NativePluginCatalogScanFolderPersistence --output-on-failure --repeat until-fail:3 --verbose
       - name: Save verified compilation cache
         if: steps.compiler-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
