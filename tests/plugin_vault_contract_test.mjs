@@ -91,6 +91,8 @@ test('catalog scan coordinator is cancellable and does not stat presentation pat
   assert.match(catalog,/cancel\.store\(true,std::memory_order_release\)/);
   assert.match(scan,/childWatchdog\(timeoutMs\+5000/);
   assert.match(scan,/processLease\.enter\(0\)/);
+  assert.match(catalog,/cancel\.request/);
+  assert.match(catalog,/ScanIsolation::inspect\(path,descriptions,explicitRetry,shouldCancel\)/);
   assert.match(manager,/Cancel scan/);
   assert.match(picker,/add\(catalog\.getProperty\("items",\{\}\),false\)/);
   assert.match(main,/PluginCatalog::worker\(args\)/);

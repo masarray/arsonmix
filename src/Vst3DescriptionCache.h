@@ -77,7 +77,7 @@ public:
     // Never resolve a cache miss by loading the vendor in the mixer.
     std::optional<juce::PluginDescription> findOrScanOnIo(
             const juce::String& path,int uid,const juce::String& name,int budgetMs) const {
-        if(budgetMs<=0||!juce::File::isAbsolutePath(path)||ScanIsolation::blocked(path))return {};
+        if(budgetMs<=0||!juce::File::isAbsolutePath(path))return {}; // inspect resolves quarantine after the discovery lease
         auto known=read(path);
         // An attested current inventory with no exact match is authoritative.
         // Do not repeatedly scan a WaveShell for an ambiguous/missing UID.

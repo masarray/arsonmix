@@ -2379,7 +2379,7 @@
        nativeFxCatalogScanning)return;
     nativeFxDiscoveryRequested=true;
     status("FX · scanning installed VST3 on background worker; picker updates automatically");
-    backend.emitEvent("arMixAction",{action:"scanVst3"});
+    backend.emitEvent("arMixAction",{action:"scanVst3",automatic:true});
   }
   const pendingSlotPowers=new Map(); // ACK/readback, never demo FX flags
   // The rack header restores exact prior per-insert state, including

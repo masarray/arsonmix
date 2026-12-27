@@ -191,6 +191,7 @@ public:
     // and favorite flags for saved sessions, and never delete or unload modules.
     juce::String removeDirectoryAndUnlist (const juce::String& path)
     {
+        if(busy())return "Wait for the current VST3 scan to finish.";
         const auto ignoreCase = !juce::File::areFileNamesCaseSensitive();
         const auto system = defaultFolders_.indexOf (path, ignoreCase);
         const auto custom = customFolders_.indexOf (path, ignoreCase);
@@ -557,13 +558,13 @@ private:
         }
 
         static Isolation::Outcome enumerateFolder(const juce::File& root,juce::StringArray& candidates,
-                                                    bool& available) {
+                                                    bool& available,const Isolation::Cancel& cancel={}) {
             const auto nonce=newNonce();const auto dir=workDir(folderPrefix,nonce);
             if(dir.exists()||dir.createDirectory().failed())return Isolation::Outcome::unavailable;
             Cleanup cleanup{dir};
             const auto exe=juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFullPathName();
             const auto result=Isolation::launchAndWait({exe,folderFlag,root.getFullPathName(),nonce,
-                                                      Isolation::processToken()},folderBudgetMs);
+                                                      Isolation::processToken()},folderBudgetMs,cancel);
             if(result!=Isolation::Outcome::ok)return result;
             juce::var receipt;
             if(!readJson(dir.getChildFile("result.json"),maxReceiptBytes,receipt)||
@@ -634,15 +635,23 @@ private:
             } cleanupChild{child};
             auto lastProgress=std::chrono::steady_clock::now();
             int lastSeq=0;
+            std::optional<std::chrono::steady_clock::time_point> cancelSent;
+            const auto cancelFile=dir.getChildFile("cancel.request");
             while(child.isRunning()) {
                 if(readProgress(dir,nonce,lastSeq))lastProgress=std::chrono::steady_clock::now();
                 const bool stopping=cancel.load(std::memory_order_acquire);
-                // A normal vendor probe has 30s + 1s cleanup, plus bounded
-                // lease retry. A Vault copy has a longer inactivity budget.
-                // Directory enumeration has its own shorter process limit.
-                const auto stalled=std::chrono::steady_clock::now()-lastProgress>=
-                    std::chrono::seconds(copyToVault?120:45);
-                if(stopping||stalled) {
+                const auto now=std::chrono::steady_clock::now();
+                // Cooperative cancel first lets the module probe terminate,
+                // release its discovery lease and remove a transient marker.
+                // Force only this coordinator process as a bounded fallback
+                // for genuinely stuck filesystem work (never a JUCE thread).
+                bool cancelSignalFailed=false;
+                if(stopping&&!cancelSent){
+                    cancelSent=now;cancelSignalFailed=!cancelFile.replaceWithText(nonce);
+                }
+                const bool cancelOverdue=cancelSent&&now-*cancelSent>=std::chrono::milliseconds(1500);
+                const auto stalled=now-lastProgress>=std::chrono::seconds(copyToVault?120:45);
+                if(cancelSignalFailed||cancelOverdue||(!stopping&&stalled)) {
                     if(child.isRunning()){child.kill();child.waitForProcessToFinish(1000);}
                     cancelled=stopping;
                     if(!stopping)errors="VST3 scan stopped: no progress. Previous catalog preserved.";
@@ -728,6 +737,7 @@ private:
                 result->setProperty("ok",job.dataFolder.getChildFile("plugin-catalog.json").replaceWithText(payload.toString()));
             } else {
                 job.executeScan(dir,nonce);
+                if(dir.getChildFile("cancel.request").existsAsFile())return 0; // parent discards the scan
                 juce::Array<juce::var> items,observations;
                 for(const auto& e:job.results)items.add(e.toVar());
                 for(const auto& [path,available]:job.availability){
@@ -742,6 +752,8 @@ private:
         }
 
         void executeScan(const juce::File& dir,const juce::String& nonce) {
+            const auto cancelPath=dir.getChildFile("cancel.request");
+            const auto shouldCancel=[cancelPath]{return cancelPath.existsAsFile();};
             auto& found=results;
             juce::VST3PluginFormat format;
             juce::StringArray allCandidates;
@@ -778,6 +790,7 @@ private:
                     appendCandidate(item.path);
             for (const auto& requested : paths)
             {
+                if(shouldCancel())return;
                 juce::File file (requested);
                 publishProgress(dir,nonce,1,0,0,0,file.getFileName());
                 if (copyToVault)
@@ -797,7 +810,8 @@ private:
                     candidates.add (file.getFullPathName());
                 else {
                     bool available=false;
-                    const auto outcome=enumerateFolder(file,candidates,available);
+                    const auto outcome=enumerateFolder(file,candidates,available,shouldCancel);
+                    if(outcome==Isolation::Outcome::cancelled)return;
                     if(outcome==armix::vst::ScanIsolation::Outcome::ok)
                         availability[folderKey(requested)]=available;
                     else {
@@ -816,6 +830,7 @@ private:
             bool inventoryLimit=false;
             for (int n = 0; n < allCandidates.size()&&!inventoryLimit; ++n)
             {
+                if(shouldCancel())return;
                 const auto path = allCandidates[n];
                 publishProgress(dir,nonce,2,n,allCandidates.size(),static_cast<int>(found.size()),juce::File(path).getFileName());
                 const bool explicitRetry = !factoryOnly && (retryQuarantined ||
@@ -867,14 +882,15 @@ private:
                         });
                     if(descriptions.isEmpty()||missingFactoryType) {
                         descriptions.clear();
-                        auto outcome=armix::vst::ScanIsolation::inspect(path,descriptions,explicitRetry);
+                        auto outcome=armix::vst::ScanIsolation::inspect(path,descriptions,explicitRetry,shouldCancel);
                         // A simultaneous session/FX cache miss gets the same
                         // lease. Briefly retry BUSY on this background process,
                         // not on the mixer or audio callback.
-                        for(int retry=0;retry<50&&outcome==armix::vst::ScanIsolation::Outcome::busy;++retry){
+                        for(int retry=0;retry<50&&!shouldCancel()&&outcome==armix::vst::ScanIsolation::Outcome::busy;++retry){
                             juce::Thread::sleep(100);
-                            outcome=armix::vst::ScanIsolation::inspect(path,descriptions,explicitRetry);
+                            outcome=armix::vst::ScanIsolation::inspect(path,descriptions,explicitRetry,shouldCancel);
                         }
+                        if(shouldCancel()||outcome==Isolation::Outcome::cancelled)return;
                         if(outcome!=armix::vst::ScanIsolation::Outcome::ok) {
                             importErrors << (importErrors.isNotEmpty() ? " | " : "")
                                          << juce::File(path).getFileName() << ": "

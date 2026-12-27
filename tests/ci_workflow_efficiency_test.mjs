@@ -476,8 +476,9 @@ test('real VST3 scoped CI caches compiler objects, never skips actual repeated r
   assert.match(real,/-G Ninja[\s\S]*?@launcher/);
   assert.match(real,/CMAKE_CXX_COMPILER_LAUNCHER=\$cache/);
   assert.match(real,/\$env:CMAKE_BUILD_PARALLEL_LEVEL = "\$jobs"/);
-  assert.match(real,/--target runtime_vst3_process_test --parallel \$jobs/);
-  assert.match(real,/ctest --test-dir build\/runtime-vst3 -C Release --output-on-failure --repeat until-fail:3/);
+  assert.match(real,/--target runtime_vst3_process_test ARMixPluginCatalogTests --parallel \$jobs/);
+  assert.match(real,/ctest --test-dir build\/runtime-vst3 -C Release -E NativePluginCatalogScanFolderPersistence --output-on-failure --repeat until-fail:3/);
+  assert.match(real,/ctest --test-dir build\/runtime-vst3 -C Release -R NativePluginCatalogScanFolderPersistence --output-on-failure --verbose/);
   assert.ok(real.indexOf('--repeat until-fail:3')<real.indexOf('actions/cache/save@'));
   assert.doesNotMatch(real,/path:.*build\/runtime-vst3/);
 });

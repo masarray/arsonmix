@@ -46,6 +46,12 @@ int main(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI juce;
     juce::StringArray args;
     for(int i=1;i<argc;++i)args.add(juce::String::fromUTF8(argv[i]));
+    if(armix::vst::ScanIsolation::isWorker(args)&&args.size()==4&&
+       juce::File(args[1]).getFileName()=="HungScanPlugin.vst3"){
+        armix::vst::ScanIsolation::childWatchdog(30000,args[3]);
+        if(!juce::File(args[1]).getSiblingFile("vendor-started.txt").replaceWithText("started"))return 2;
+        juce::Thread::sleep(30000);return 3;
+    }
     if(armix::vst::ScanIsolation::isWorker(args))return armix::vst::ScanIsolation::worker(args);
     // Deliberately stall a real spawned folder helper only in this fixture.
     // The production coordinator must remain cancellable and kill it.
@@ -326,6 +332,38 @@ int main(int argc,char** argv){
         catalog.reset();
         assert(std::chrono::steady_clock::now()-closeAt<std::chrono::milliseconds(250));
         waitOrphanExit();
+    }
+    // A cooperative cancellation of an active probe must remove its new
+    // crash marker before releasing the lease. A previous real quarantine
+    // remains authoritative even when the user cancels an explicit retry.
+    const auto vendorFolder=root.getChildFile("VendorStall");
+    assert(vendorFolder.createDirectory().wasOk());
+    const auto module=vendorFolder.getChildFile("HungScanPlugin.vst3");
+    assert(module.replaceWithText("stub, fixture worker deliberately stalls"));
+    const auto modulePath=module.getFullPathName();
+    const auto vendorStarted=vendorFolder.getChildFile("vendor-started.txt");
+    auto runVendorCancel=[&](PluginCatalog& catalog,bool wasQuarantined){
+        const auto until=juce::Time::getMillisecondCounter()+5000u;
+        while(!vendorStarted.existsAsFile()&&juce::Time::getMillisecondCounter()<until)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+        assert(vendorStarted.existsAsFile()&&armix::vst::ScanIsolation::blocked(modulePath));
+        catalog.cancelScan();waitForScan(catalog,3000);
+        assert(armix::vst::ScanIsolation::blocked(modulePath)==wasQuarantined);
+        juce::InterProcessLock lease("ArSonMix-VST3-discovery-v1");
+        assert(lease.enter(0));lease.exit();
+        assert(vendorStarted.deleteFile());
+    };
+    {
+        // Separate studio: only this explicitly chosen module, never a
+        // commercial plugin or the previously registered hung folders.
+        PluginCatalog catalog(root.getChildFile("VendorCancelStudio"));
+        catalog.importVst3(module,false);
+        runVendorCancel(catalog,false);
+        const auto stamp=armix::vst::ScanIsolation::moduleStamp(module);
+        assert(armix::vst::ScanIsolation::markFailure(modulePath,stamp));
+        catalog.importVst3(module,false);
+        runVendorCancel(catalog,true);
+        assert(armix::vst::ScanIsolation::quarantineFile(modulePath).deleteFile());
     }
     assert(root.deleteRecursively());
     std::cout<<"PASS: real native chained scan retirement, scan-folder persistence, favorite rollback and restart\n";

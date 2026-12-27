@@ -23233,6 +23233,9 @@ private:
         }
         else if (action == "scanVst3")
         {
+            if(args.getProperty("automatic",{})==juce::var(true)){
+                catalog_.scanDefaultsOnFirstUse();return;
+            }
             if (catalog_.busy()){
                 (void)rejectPluginCatalogAction(action,args,"Wait for the current VST3 scan to finish.");
                 return;
