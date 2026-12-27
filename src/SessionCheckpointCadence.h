@@ -51,4 +51,43 @@ private:
     bool wasDisarmed_=false,dirty_=true;
     std::uint64_t quietSince_=0,lastAttempt_=0,retryAt_=0,dirtySince_=0;
 };
+// Pure, CONTROL-only close lifecycle shared by the native quit entry point
+// and deterministic regression. Only the caller performs a capture or IO;
+// observing a pending state/receipt can never sleep or run vendor code.
+class GracefulCheckpointLifecycle final {
+public:
+    enum class Action { idle,capture,finish,fail };
+    static constexpr std::uint64_t retryMs=250,noticeMs=300,deadlineMs=12000;
+    explicit GracefulCheckpointLifecycle(std::uint64_t now) noexcept :started_(now),nextPoll_(now){}
+    bool noticeDue(std::uint64_t now) noexcept {
+        if(announced_||now<started_||now-started_<noticeMs)return false;
+        announced_=true;return true;
+    }
+    Action observe(std::uint64_t now,bool blocked,CheckpointStamp current,std::uint64_t workspace) noexcept {
+        if(completed_){
+            if(!accepted_)return Action::fail;
+            if(!blocked&&current==savedStamp_&&workspace==savedWorkspace_)return Action::finish;
+            submitted_=false;completed_=false; // changed during IO: save latest
+        }
+        // A submitted immutable commit must finish; its completion is the
+        // authority, and the GUI remains responsive past the receipt deadline.
+        if(submitted_)return Action::idle;
+        if(now>=started_&&now-started_>=deadlineMs)return Action::fail;
+        if(blocked||now<nextPoll_)return Action::idle;
+        nextPoll_=now>UINT64_MAX-retryMs?UINT64_MAX:now+retryMs;
+        return Action::capture;
+    }
+    void beginCapture(CheckpointStamp stamp,std::uint64_t workspace) noexcept {
+        savedStamp_=stamp;savedWorkspace_=workspace;
+        submitted_=true;completed_=false;accepted_=false;
+    }
+    void pending() noexcept {submitted_=false;completed_=false;}
+    void complete(bool accepted) noexcept {
+        if(submitted_){completed_=true;accepted_=accepted;}
+    }
+private:
+    std::uint64_t started_,nextPoll_,savedWorkspace_=0;
+    CheckpointStamp savedStamp_{};
+    bool submitted_=false,completed_=false,accepted_=false,announced_=false;
+};
 } // namespace armix::session

@@ -4102,18 +4102,6 @@ public:
     juce::String prepareQualifiedRuntimeStateCapture() {
         return prepareQualifiedRuntimeStateCapture(false);
     }
-    // Graceful exit only: outputs are already disarmed, but the separate
-    // VST3 process still owns its UI/control mailbox. Do not destroy it
-    // until the last request has returned or the single global budget ends.
-    juce::String completeQualifiedRuntimeStateCaptureAtShutdown() {
-        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
-        do {
-            auto result=prepareQualifiedRuntimeStateCapture(true);
-            if(result!="RUNTIME_VST3_STATE_PENDING")return result;
-            juce::Thread::sleep(5);
-        }while(std::chrono::steady_clock::now()<deadline);
-        return "Isolated VST3 shutdown state timed out; last verified mixer preserved";
-    }
     juce::String prepareQualifiedRuntimeRackStateCapture(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t roster,armix::mixer::ChannelId target,int slot,const juce::String& token) {
         if(!runtimeVst3IsolationRequired())return {};

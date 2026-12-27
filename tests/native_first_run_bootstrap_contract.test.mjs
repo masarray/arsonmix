@@ -833,7 +833,7 @@ test('a running autosave neither aborts initial vocal setup nor starts a competi
   const drive=host.split('void serviceGuidedVocal(){')[1].split('std::uint64_t assistantFocusSerial')[0];
   assert.match(start,/guidedVocal_->started=[\s\S]*?canSubmitVocalSetup\(\)[\s\S]*?submitGuidedVocal\("name"/);
   assert.match(drive,/!canSubmitVocalSetup\(\)\)return;[\s\S]*?token.isEmpty\(\)[\s\S]*?submitGuidedVocal\("name"/);
-  assert.match(main,/serviceQueuedMixerOpen\(\);[\s\S]*?assistantApplying=nativeMixerHost_&&nativeMixerHost_->starterWorkInFlight\(\);[\s\S]*?const bool checkpointReady=!queuedMixerOpen_&&!assistantApplying/);
+  assert.match(main,/serviceQueuedMixerOpen\(\);[\s\S]*?assistantApplying=nativeMixerHost_&&nativeMixerHost_->starterWorkInFlight\(\);[\s\S]*?const bool checkpointReady=!gracefulClose_&&!queuedMixerOpen_&&!assistantApplying/);
 });
 
 test('explicit vocal goals retain an accepted CH 01 stereo pair instead of claiming the mic is missing',()=>{

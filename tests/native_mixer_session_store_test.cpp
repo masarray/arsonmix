@@ -12,6 +12,7 @@
 #include "../src/NativeSoundPadStreamReader.h"
 #include "../src/NativeMixerSessionRecovery.h"
 #include "../src/SessionCheckpointCadence.h"
+#include "graceful_checkpoint_lifecycle_test.h"
 #include "../src/LiveDryRoutingLab.h"
 #include "../src/NativeMixerSessionFxRestore.h"
 #include "../src/NativeLogicalMixerControl.h"
@@ -3745,6 +3746,7 @@ static void verifyLiveSameNameMixerSave(){
     assert(directory.deleteRecursively());
 }
 static void checkCheckpointCadenceAndRecoveredMute() {
+    checkGracefulCheckpointLifecycle();
     SessionCheckpointCadence cadence;
     CheckpointStamp stamp;
     assert(!cadence.observe(0,false,true,stamp));
@@ -3894,7 +3896,10 @@ static void checkLiveControlsCheckpoint() {
     auto cleanWorkspace=live;
     cleanWorkspace.id="33333333-4444-4555-8666-777777777777";
     const auto cleanFile=studio.getChildFile("Recovered mixer.smix");
-    assert(store.exportLiveSnapshot(cleanFile,cleanWorkspace,portable).isEmpty());
+    assert(store.exportLiveSnapshot(cleanFile,cleanWorkspace,portable).isNotEmpty());
+    assert(!cleanFile.exists()&&!portable.usedVerifiedFx&&portable.omittedFx==0);
+    // An explicitly requested recovery copy remains separate from Save.
+    assert(store.exportLiveSnapshot(cleanFile,cleanWorkspace,portable,true).isEmpty());
     assert(!portable.usedVerifiedFx&&portable.omittedFx==1);
     assert(NativeMixerSessionStore::readFile(cleanFile,loaded,states).isEmpty());
     assert(loaded.id==cleanWorkspace.id&&loaded.inserts.empty()&&states.empty());
@@ -3906,7 +3911,9 @@ static void checkLiveControlsCheckpoint() {
     assert(store.exportLiveSnapshot(exactFile,unknown,portable).isNotEmpty());
     assert(juce::SHA256(exactFile)==exactHash);
     const auto partialFile=studio.getChildFile("controls-live.smix");
-    assert(store.exportLiveSnapshot(partialFile,unknown,portable).isEmpty());
+    assert(store.exportLiveSnapshot(partialFile,unknown,portable).isNotEmpty());
+    assert(!partialFile.exists()&&!portable.usedVerifiedFx&&portable.omittedFx==0);
+    assert(store.exportLiveSnapshot(partialFile,unknown,portable,true).isEmpty());
     assert(!portable.usedVerifiedFx&&portable.omittedFx==1);
     assert(NativeMixerSessionStore::readFile(partialFile,loaded,states).isEmpty());
     assert(loaded.masterGain==.21f&&loaded.roster.find({1})->faderLinear==.32f);

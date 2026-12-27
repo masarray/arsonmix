@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {execFileSync} from 'node:child_process';
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const main=read('src/Main.cpp');
 const engine=read('src/LiveAudioEngine.h');
@@ -1470,7 +1474,7 @@ test('persistent endpoint loss offers existing setup without automatic output or
 
 test('live-safe complete session snapshot does not mute or take a render permit',()=>{
  const save=main.split('juce::String saveMixerSession(bool resumeMain')[1].split('void openMixerFile(')[0];
- assert.match(save,/save\.liveCapture=!shutdownCheckpoint&&\(!automatic\|\|!engine_\.allOutputsDisarmed\(\)\)&&\s*engine_\.canCaptureLiveMixerSession\(!automatic\)/);
+ assert.match(save,/save\.liveCapture=\(!shutdownCheckpoint\|\|closeCompletion\)&&\s*\(!automatic\|\|!engine_\.allOutputsDisarmed\(\)\)&&\s*engine_\.canCaptureLiveMixerSession\(!automatic\)/);
  const live=save.split('if(save.liveCapture){')[1].split('}else{')[0];
  assert.match(live,/captureNativeMixerSession\(doc,states,false,true,!automatic\)/);
  assert.doesNotMatch(live,/setOutputMuted|setMonitorEnabled|disarmSecondaryOutput/);
@@ -1503,31 +1507,71 @@ test('isolated state is automatically checkpointed and normal exit drains fresh 
  assert.match(hint,/if\(!shared\)return false;[\s\S]*?parameterRevision\.load\(std::memory_order_acquire\)/);
  assert.match(hint,/generation==checkpointObservedGeneration_&&revision==checkpointObservedRevision_/);
  const save=main.split('juce::String saveMixerSession(bool resumeMain')[1].split('void openMixerFile(')[0];
- assert.match(save,/shutdownCheckpoint\?\s*engine_\.completeQualifiedRuntimeStateCaptureAtShutdown\(\):\s*engine_\.prepareQualifiedRuntimeStateCapture\(\)/);
- const drain=engine.split('juce::String completeQualifiedRuntimeStateCaptureAtShutdown()')[1].split('juce::String prepareQualifiedRuntimeRackStateCapture')[0];
- assert.match(drain,/seconds\(3\)[\s\S]*?prepareQualifiedRuntimeStateCapture\(true\)[\s\S]*?now\(\)<deadline/);
- const prepare=engine.split('juce::String prepareQualifiedRuntimeStateCapture(')[1].split('juce::String completeQualifiedRuntimeStateCaptureAtShutdown()')[0];
+ assert.match(save,/shutdownCheckpoint&&!closeCompletion\?\s*engine_\.prepareQualifiedRuntimeStateCapture\(true\):\s*engine_\.prepareQualifiedRuntimeStateCapture\(\)/);
+ assert.doesNotMatch(engine,/completeQualifiedRuntimeStateCaptureAtShutdown/);
+ const prepare=engine.split('juce::String prepareQualifiedRuntimeStateCapture(')[1].split('juce::String prepareQualifiedRuntimeRackStateCapture')[0];
  assert.match(prepare,/shutdownDrain\?isolated->serviceShutdownStateCapture\(\):\s*isolated->requestFreshState\(\)/);
  const close=runtime.split('FreshState serviceShutdownStateCapture()')[1].split('// CONTROL-only stable-ID')[0];
  assert.match(close,/runtimeUnavailableForControl\(\)[\s\S]*?controllerStalled\(\)[\s\S]*?serviceEditorControl\(\);[\s\S]*?requestFreshState\(\)/);
  assert.doesNotMatch(close,/serviceRecovery\(|start\(|requestTermination\(/);
- assert.doesNotMatch(drain,/runDispatchLoop|MessageManager|engine_\.stop/);
+ const lifecycle=main.split('void serviceGracefulMixerClose()')[1].split('struct QueuedMixerOpen')[0];
+ assert.match(lifecycle,/close\.lifecycle\.observe\(now,blocked,stamp,workspaceGeneration_\)/);
+ assert.match(lifecycle,/if\(action==Action::finish\)\{finishGracefulMixerClose\(\)/);
+ assert.match(lifecycle,/saveMixerSession\(engine_\.wantsMainContinuation\(\)&&!operatorOutputMuted_,\{\},true,[\s\S]*?lifecycle\.complete\(failure\.isEmpty\(\)\)/);
+ const closeState=cadence.split('class GracefulCheckpointLifecycle')[1];
+ assert.match(closeState,/if\(completed_\)\{[\s\S]*?if\(!accepted_\)return Action::fail;[\s\S]*?current==savedStamp_&&workspace==savedWorkspace_\)return Action::finish/);
+ assert.match(closeState,/if\(submitted_\)return Action::idle/);
+ assert.doesNotMatch(closeState,/sleep|waitForThread|runDispatchLoop/);
+ assert.match(lifecycle,/RUNTIME_VST3_STATE_PENDING/);
+ assert.doesNotMatch(lifecycle,/Thread::sleep|sleep_for|runDispatchLoop|waitForThreadToExit|finishForShutdown/);
+ const destructor=main.split('~ConsoleWindow() override')[1].split('void closeButtonPressed()')[0];
+ assert.match(destructor,/!updaterProbeMode_ && !closeCheckpointHandled_/);
+ const closeEditor=main.split('void saveClosedLogicalVendorEditor(bool shutdown=false)')[1].split('template<class Processor>')[0];
+ assert.doesNotMatch(closeEditor,/sleep_for|Thread::sleep|while\(logicalVendorEditor_/);
+ assert.match(main,/void systemRequestedQuit\(\) override[\s\S]*?window_->requestGracefulMixerClose\(\)/);
+});
+
+// The regular Linux FAST lane runs the exact pure C++ lifecycle used by
+// the native mixer; Windows native session tests exercise the same header.
+test('real close checkpoint policy: pending state and slow IO keep timer responsive', {skip:process.platform!=='linux'},()=>{
+ const dir=mkdtempSync(join(tmpdir(),'arsonmix-close-'));
+ try{
+   const exe=join(dir,'close-checkpoint');
+   execFileSync(process.env.CXX||'c++',['-std=c++20','-Wall','-Wextra','-Werror','-I',fileURLToPath(new URL('../',import.meta.url)),'-x','c++','-','-o',exe],{
+     input:'#include "tests/graceful_checkpoint_lifecycle_test.h"\nint main(){checkGracefulCheckpointLifecycle();}\n',
+     encoding:'utf8',timeout:20000
+   });
+   execFileSync(exe,[],{encoding:'utf8',timeout:2000});
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
 test('portable Save waits for an occupied IO worker but never commits to another workspace',()=>{
- const manual=main.split('if(pendingRuntimeSave_){')[1].split('if(pendingRuntimeRackCapture_)')[0];
+ const manual=main.split('void servicePendingPortableMixerSave()')[1].split('void serviceDeferredRetirementControl()')[0];
  assert.match(manual,/job\.workspaceGeneration!=workspaceGeneration_/);
  assert.match(manual,/now\(\)>=job\.deadline/);
- assert.match(manual,/else if\(busy\|\|catalog_\.busy\(\)\|\|engine_\.isGraphSwitchPending\(\)\)[\s\S]*?error="RUNTIME_VST3_STATE_PENDING"/);
+ assert.ok(manual.indexOf('logicalEditorSaveFailure_.isNotEmpty()')<manual.indexOf('now()>=job.deadline'));
+ assert.match(manual,/logicalVendorEditor_\?juce::String\("Offline FX settings not ready; previous mixer preserved"\)/);
+ assert.match(manual,/else if\(logicalVendorEditor_\)\{\s*serviceLogicalEditorForSave\(\);/);
+ assert.match(manual,/else if\(busy\|\|catalog_\.mutating\(\)\|\|engine_\.isGraphSwitchPending\(\)\)[\s\S]*?error="RUNTIME_VST3_STATE_PENDING"/);
  const chooser=main.split('void chooseMixerFile(')[1].split('// Versioned setlist')[0];
  assert.match(chooser,/emitMixerSessionAck\("SAVE",\{\},file,true\)/);
+ assert.match(chooser,/if\(logicalVendorEditor_&&!save\)return emitMixerSessionAck\("OPEN"/);
+ assert.doesNotMatch(chooser,/if\(logicalVendorEditor_\)return emitMixerSessionAck/);
+ const start=chooser.split('void startPortableMixerSave(')[1];
+ assert.match(start,/pendingRuntimeSave_\.emplace\(PendingRuntimeSave/);
+ assert.doesNotMatch(start,/saveMixerSession\(/);
+ assert.match(main,/servicePendingPortableMixerSave\(\);\s*serviceGracefulMixerClose\(\)/);
  assert.doesNotMatch(chooser,/lastMixerFile_=file/);
  const finish=main.split('void finishMixerFileSave(')[1].split('juce::String resolveMixerSessionCatalog')[0];
  assert.match(finish,/if\(error\.isEmpty\(\)\)lastMixerFile_=file/);
  assert.match(main,/if\(portableMixerSaveTarget_\)\{portableQuitAfterSave_=true;return;\}/);
  assert.match(finish,/portableMixerSaveTarget_\.reset\(\)/);
  assert.match(finish,/if\(requestedClose&&error\.isEmpty\(\)&&!sessionLifecycleShuttingDown_\)/);
- assert.match(main,/checkpointReady=!queuedMixerOpen_&&!assistantApplying&&!liveNewSessionPreparing_&&!manualSavePreparing&&/);
+ assert.match(main,/checkpointReady=!gracefulClose_&&!queuedMixerOpen_&&!assistantApplying&&!liveNewSessionPreparing_&&!manualSavePreparing&&/);
+ assert.match(main,/save\.catalogBusy=catalog_\.mutating\(\)/);
+ const checkpoint=main.split('const bool checkpointReady=')[1].split('const auto checkpointNow')[0];
+ assert.match(checkpoint,/!catalog_\.mutating\(\)/);
+ assert.doesNotMatch(checkpoint,/!catalog_\.busy\(\)/);
  const store=read('src/NativeMixerSessionStore.h');
  assert.match(store,/createOutputStream\(\)[\s\S]*?output->write\(payload\.toRawUTF8\(\),bytes\)[\s\S]*?output->flush\(\)[\s\S]*?output\.reset\(\)[\s\S]*?juce::SHA256\(staging\.getFile\(\)\)!=expected[\s\S]*?overwriteTargetFileWithTemporary/);
  assert.match(chooser,/file\.withFileExtension\("\.smix"\)[\s\S]*?if\(suggested!=juce::File\{\}\)[\s\S]*?emitMixerSessionAck[\s\S]*?chooseMixerFile\(true,false,file\)/);
@@ -1839,7 +1883,7 @@ test('explicit live Save falls back to a read-only portable copy without muting 
   const exportBody=store.split('juce::String exportLiveSnapshot(')[1].split('// Read normal HEAD')[0];
   assert.match(exportBody,/if\(count\)\{[\s\S]*?if\(file\.exists\(\)\)[\s\S]*?Previous mixer preserved[\s\S]*?attachLiveHashes/);
   assert.match(exportBody,/attachLiveHashes\(verified,candidate\)/);
-  assert.match(exportBody,/draft.inserts.clear\(\)[\s\S]*?insertCatalogIds.clear\(\)/);
+  assert.match(exportBody,/bool allowOmittedFx=false[\s\S]*?if\(!allowOmittedFx\)return[\s\S]*?draft.inserts.clear\(\)[\s\S]*?insertCatalogIds.clear\(\)/);
   assert.doesNotMatch(exportBody,/\bcommit\(/);
 });
 
