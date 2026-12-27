@@ -57,7 +57,7 @@ public:
                 safe->run(actions[choice-1]);
             });
         };
-        scan.onClick=[this]{run("scanVst3");};
+        scan.onClick=[this]{if(busy&&canCancel)run("scanVst3","cancel",true,nullptr,{},true);else run("scanVst3");};
         addFolder.onClick=[this]{run("addScanFolder");};
         listed.onClick=[this]{if(const auto* row=selected())applyRowAction(row->id,true);};
         favorite.onClick=[this]{if(const auto* row=selected())applyRowAction(row->id,false);};
@@ -111,6 +111,8 @@ public:
         }
         const bool availabilityChanged=!ready||busy!=bool(snapshot.getProperty("scanning",false));
         ready=true;busy=bool(snapshot.getProperty("scanning",false));
+        mutating=bool(snapshot.getProperty("mutating",busy));
+        canCancel=bool(snapshot.getProperty("canCancel",false));
         auto nextRows=readFxChoices(snapshot,false);
         auto nextFolders=readFolders(snapshot.getProperty("scanPaths",{}));
         if(nextRows!=rows){
@@ -193,7 +195,7 @@ public:
         return false;
     }
 private:
-    struct Folder{juce::String path;bool custom,enabled,available;bool operator==(const Folder&)const=default;};
+    struct Folder{juce::String path;bool custom,enabled,available,availabilityKnown;bool operator==(const Folder&)const=default;};
 
     enum class KeyGlyph { importFile, scan, folder, trash, power, list, star, refresh, load };
     class ManagerKey final:public juce::TextButton{
@@ -262,7 +264,7 @@ private:
         }
         void bind(const Folder& folder,bool authorized,int index,std::function<void()> changed,std::function<void(juce::Point<int>)> menu){
             contextMenu=std::move(menu);
-            title=folderName(folder)+(folder.enabled?(folder.available?"":" | Missing"):" | Off");
+            title=folderName(folder)+(folder.enabled?(folder.availabilityKnown&&!folder.available?" | Missing":""):" | Off");
             path=folder.path;parity=index%2!=0;
             setTitle(title);setTooltip(path);
             action.setGlyph(folder.custom?KeyGlyph::trash:KeyGlyph::power);
@@ -345,7 +347,7 @@ private:
     juce::Label emptyFolders{"empty scan folders","No scan folders"};
     juce::Rectangle<int> library,inventory,heading,folderHeading;
     std::vector<FxCatalogChoice> rows;std::vector<Folder> folders;std::vector<std::size_t> visible;
-    juce::String message;bool ready=false,busy=false,listening=false,inside=false,folderActionsEnabled=false;
+    juce::String message;bool ready=false,busy=false,mutating=false,canCancel=false,listening=false,inside=false,folderActionsEnabled=false;
     std::function<void(juce::String)> requestLoad;
     juce::String insertCaption,insertDetail;bool insertAvailable=false;
     unsigned focusTicket=0;
@@ -366,7 +368,8 @@ private:
         if(const auto* values=data.getArray())for(const auto& row:*values){
             const auto path=row.getProperty("path",{}).toString();
             if(path.isNotEmpty()&&result.size()<256)result.push_back({path,bool(row.getProperty("custom",false)),
-                bool(row.getProperty("enabled",false)),bool(row.getProperty("available",false))});
+                bool(row.getProperty("enabled",false)),bool(row.getProperty("available",false)),
+                bool(row.getProperty("availabilityKnown",true))});
         }
         return result;
     }
@@ -445,7 +448,7 @@ private:
         g.setColour(juce::Colour(0xff8ee3f4));g.strokePath(p,juce::PathStrokeType(1.25f));
     }
     juce::String rowStatus(const FxCatalogChoice& fx)const{
-        return fx.hidden?"Removed":fx.favorite?"Favorite":busy&&!fx.builtin?"Updating":"Listed";
+        return fx.hidden?"Removed":fx.favorite?"Favorite":"Listed";
     }
     juce::String sortValue(const FxCatalogChoice& fx)const{
         switch(sortColumn){
@@ -566,13 +569,15 @@ private:
         if(item(row)==selected())loadSelected();
     }
     void syncStatus(){
-        const auto next=!ready?juce::String("Catalogue unavailable"):busy?"Scanning VST3...  "+message:
+        const auto next=!ready?juce::String("Catalogue unavailable"):busy?(message.isNotEmpty()?message:juce::String("Scanning VST3...")):
             insertDetail.isNotEmpty()?insertDetail:message.isNotEmpty()?message:juce::String(visible.size())+" shown / "+juce::String(rows.size())+" listed";
         if(status.getText()!=next)status.setText(next,juce::dontSendNotification);
     }
     void syncButtons(){
         const auto* row=selected();const bool writable=ready&&bool(dispatch)&&!busy;
-        for(auto* b:{&importFx,&scan,&addFolder})b->setEnabled(writable);
+        for(auto* b:{&importFx,&addFolder})b->setEnabled(writable);
+        scan.setButtonText(busy&&canCancel?"Cancel scan":"Scan VST3");
+        scan.setEnabled(writable||(ready&&bool(dispatch)&&busy&&canCancel));
         if(folderActionsEnabled!=writable){folderActionsEnabled=writable;folderList.updateContent();}
         const bool writableRow=ready&&bool(dispatch)&&row&&(!busy||row->builtin);
         listed.setEnabled(writableRow&&!row->managed);
@@ -580,7 +585,7 @@ private:
         favorite.setEnabled(writableRow&&!row->hidden);
         favorite.setButtonText(row&&row->favorite?"Remove favorite":"Favorite");
         favorite.setToggleState(row&&row->favorite,juce::dontSendNotification);
-        loadFx.setEnabled(ready&&insertAvailable&&bool(requestLoad)&&row&&!row->hidden&&(!busy||row->builtin));
+        loadFx.setEnabled(ready&&insertAvailable&&bool(requestLoad)&&row&&!row->hidden&&(!mutating||row->builtin));
         const auto loadHelp=insertCaption.isNotEmpty()?"Load into "+insertCaption:juce::String("Load selected FX");
         loadFx.setTooltip(loadHelp);
         loadFx.setTitle(loadHelp);

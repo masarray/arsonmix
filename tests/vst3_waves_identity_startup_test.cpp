@@ -176,5 +176,48 @@ int main(int argc,char** argv) {
         juce::String::repeatedString("</x>",100)+"</ROOT>"));
     assert(!Isolation::readReceipt(receipt,"abc",modulePath,parsed));
     assert(parsed.size()==1&&parsed[0]->uniqueId==42);
+   #if JUCE_WINDOWS
+    // Reproduce the actual JUCE 8.0.15 slow discovery shape: a bundle with
+    // no moduleinfo reports the native inner executable for each class.
+    // Preserve all classes/UIDs in the outer bundle receipt and cache.
+    const auto bundle=temp.getChildFile("WaveShell Fixture.vst3");
+    const auto bundlePath=bundle.getFullPathName();
+    const auto native=Isolation::windowsBundleBinary(bundle);
+    assert(native.getParentDirectory().createDirectory().wasOk());
+    assert(native.replaceWithText("fixture, not a real native module"));
+    auto classA=d,classB=d;
+    classA.fileOrIdentifier=native.getFullPathName();
+    classA.name="Shell Mono";classA.uniqueId=101;classA.deprecatedUid=11;
+    classB.fileOrIdentifier=native.getFullPathName();
+    classB.name="Shell Stereo";classB.uniqueId=102;classB.deprecatedUid=12;
+    assert(!Isolation::validDescription(classA,bundlePath)); // old rejection
+    assert(Isolation::normalizeScannedDescription(classA,bundlePath));
+    assert(Isolation::normalizeScannedDescription(classB,bundlePath));
+    assert(classA.fileOrIdentifier==bundlePath&&classB.fileOrIdentifier==bundlePath);
+    auto wrong=classA;
+    wrong.fileOrIdentifier=modulePath;
+    assert(!Isolation::normalizeScannedDescription(wrong,bundlePath));
+    wrong.fileOrIdentifier=native.getParentDirectory().getChildFile("Different.vst3").getFullPathName();
+    assert(!Isolation::normalizeScannedDescription(wrong,bundlePath));
+    wrong.fileOrIdentifier=native.getParentDirectory().getFullPathName()+"\\..\\"+
+        native.getParentDirectory().getFileName()+"\\"+native.getFileName();
+    assert(!Isolation::normalizeScannedDescription(wrong,bundlePath));
+    juce::XmlElement bundleResponse("ARSONMIX_VST3_SCAN_V1");
+    bundleResponse.setAttribute("nonce","bundle-nonce");
+    bundleResponse.setAttribute("path",bundlePath);
+    bundleResponse.addChildElement(classA.createXml().release());
+    bundleResponse.addChildElement(classB.createXml().release());
+    assert(receipt.replaceWithText(bundleResponse.toString()));
+    Isolation::Descriptions bundleParsed;
+    assert(Isolation::readReceipt(receipt,"bundle-nonce",bundlePath,bundleParsed));
+    assert(bundleParsed.size()==2);
+    DescriptionCache bundleCache(temp.getChildFile("bundle-cache"));
+    bundleCache.remember(bundleParsed);
+    const auto recoveredA=bundleCache.find(bundlePath,101,"Shell Mono");
+    const auto recoveredB=bundleCache.find(bundlePath,102,"Shell Stereo");
+    assert(recoveredA&&recoveredA->deprecatedUid==11&&recoveredA->fileOrIdentifier==bundlePath);
+    assert(recoveredB&&recoveredB->deprecatedUid==12&&recoveredB->fileOrIdentifier==bundlePath);
+    assert(!bundleCache.find(bundlePath,101,"Shell Stereo"));
+   #endif
     assert(temp.deleteRecursively());
 }

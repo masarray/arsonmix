@@ -6,11 +6,18 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from patch_juce_vst3_waveshell import OLD, NEW, RELATIVE, apply_patch, patch_root
+from patch_juce_vst3_waveshell import (
+    OLD, NEW, DISCOVERY_OLD, DISCOVERY_NEW, RELATIVE, apply_patch, patch_root,
+)
 
 
 def vulnerable_fixture():
     return """
+struct DescriptionLister {
+    static auto findDescriptionsSlow(VST3HostContextHeadless& host, IPluginFactory& factory) {
+        auto numClasses = factory.countClasses();
+    }
+};
 struct VST3ModuleHandle final {
     static VST3ModuleHandle create (const File& pluginFile, const PluginDescription& desc)
     {
@@ -34,6 +41,18 @@ class WaveShellContextOrderTest(unittest.TestCase):
         self.assertIn(NEW[2], fixed)
         self.assertLess(fixed.index("pf3->setHostContext (hostContext)"),
                         fixed.index("findClassMatchingDescription (factory, desc)"))
+        self.assertIn(DISCOVERY_NEW, fixed)
+        self.assertLess(fixed.index("pf3->setHostContext (host.getFUnknown())"),
+                        fixed.index(DISCOVERY_OLD))
+        self.assertEqual((fixed, False), apply_patch(fixed))
+
+    def test_upgrades_existing_host_only_backport(self):
+        host_only = vulnerable_fixture()
+        for before, after in zip(OLD, NEW):
+            host_only = host_only.replace(before, after, 1)
+        fixed, modified = apply_patch(host_only)
+        self.assertTrue(modified)
+        self.assertIn(DISCOVERY_NEW, fixed)
         self.assertEqual((fixed, False), apply_patch(fixed))
 
     def test_unknown_or_partial_source_fails_closed(self):

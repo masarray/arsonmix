@@ -77,7 +77,7 @@ public:
     // Never resolve a cache miss by loading the vendor in the mixer.
     std::optional<juce::PluginDescription> findOrScanOnIo(
             const juce::String& path,int uid,const juce::String& name,int budgetMs) const {
-        if(budgetMs<=0||!juce::File::isAbsolutePath(path)||ScanIsolation::blocked(path))return {};
+        if(budgetMs<=0||!juce::File::isAbsolutePath(path))return {}; // inspect resolves quarantine after the discovery lease
         auto known=read(path);
         // An attested current inventory with no exact match is authoritative.
         // Do not repeatedly scan a WaveShell for an ambiguous/missing UID.
@@ -85,8 +85,19 @@ public:
         const auto stamp=moduleStamp(juce::File(path));
         if(stamp.isEmpty())return {};
         Descriptions discovered;
-        if(ScanIsolation::inspect(path,discovered,false,{},budgetMs)!=ScanIsolation::Outcome::ok||
-           stamp!=moduleStamp(juce::File(path)))return {};
+        // A user insert/Open can cancel a background catalog coordinator.
+        // Its probe/lease may take one short OS retirement interval to exit.
+        // Retry ONLY BUSY, within the caller's existing IO deadline.
+        const auto started=std::chrono::steady_clock::now();
+        auto outcome=ScanIsolation::inspect(path,discovered,false,{},budgetMs);
+        while(outcome==ScanIsolation::Outcome::busy){
+            const auto elapsed=static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now()-started).count());
+            if(elapsed>=juce::jmin(1500,budgetMs-25))break;
+            juce::Thread::sleep(25);
+            outcome=ScanIsolation::inspect(path,discovered,false,{},juce::jmax(1,budgetMs-elapsed-25));
+        }
+        if(outcome!=ScanIsolation::Outcome::ok||stamp!=moduleStamp(juce::File(path)))return {};
         remember(discovered);
         return choose(discovered,uid,name);
     }

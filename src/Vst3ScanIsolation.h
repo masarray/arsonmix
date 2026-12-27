@@ -8,6 +8,14 @@
 #include <thread>
 #include <chrono>
 #include <cstdlib>
+#if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#else
+ #include <unistd.h>
+#endif
 
 namespace armix::vst {
 // Process isolation for discovery only. Native FX processing stays in-process.
@@ -22,6 +30,46 @@ struct ScanIsolation final {
     static constexpr const char* workerFlag = "--arsonmix-vst3-scan-worker";
     static constexpr const char* tempPrefix = "arsonmix-vst3-probe-";
 
+    // A helper watches exactly its spawning process; no runtime DSP worker
+    // is touched. The optional time limit bounds vendor probes as before.
+    static juce::String processToken() {
+       #if JUCE_WINDOWS
+        return juce::String(static_cast<juce::int64>(GetCurrentProcessId()));
+       #else
+        return juce::String(static_cast<juce::int64>(getpid()));
+       #endif
+    }
+    static bool validProcessToken(const juce::String& token) {
+        return token.length()>0&&token.length()<=10&&token.containsOnly("0123456789")&&
+            token.getLargeIntValue()>0&&token.getLargeIntValue()<=0xffffffffLL;
+    }
+    static void childWatchdog(int budgetMs,const juce::String& parent={}) {
+        std::thread([budgetMs,parent] {
+            const auto started=std::chrono::steady_clock::now();
+           #if JUCE_WINDOWS
+            HANDLE owner=nullptr;
+            if (parent.isNotEmpty()) {
+                owner=OpenProcess(SYNCHRONIZE,FALSE,static_cast<DWORD>(parent.getLargeIntValue()));
+                if (!owner) std::_Exit(124);
+            }
+           #endif
+            while (true) {
+                if (budgetMs>0 && std::chrono::steady_clock::now()-started>=
+                        std::chrono::milliseconds(budgetMs)) std::_Exit(124);
+               #if JUCE_WINDOWS
+                if (owner) {
+                    if (WaitForSingleObject(owner,250)!=WAIT_TIMEOUT) std::_Exit(124);
+                } else
+                    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+               #else
+                if (parent.isNotEmpty()&&static_cast<juce::int64>(getppid())!=parent.getLargeIntValue())
+                    std::_Exit(124);
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+               #endif
+            }
+        }).detach();
+    }
+
     static juce::String message(Outcome o) {
         switch(o) {
             case Outcome::ok: return {};
@@ -30,7 +78,7 @@ struct ScanIsolation final {
             case Outcome::cancelled: return "VST3 scan cancelled";
             case Outcome::timeout: return "VST3 scan timed out; quarantined";
             case Outcome::failed: return "VST3 scan failed or crashed; quarantined";
-            case Outcome::quarantined: return "VST3 quarantined; explicitly import to retry";
+            case Outcome::quarantined: return "VST3 scan previously failed. Scan VST3 again or import in place to retry.";
             case Outcome::changed: return "VST3 changed during scan; rescan required";
         }
         return "VST3 scan failed";
@@ -61,8 +109,10 @@ struct ScanIsolation final {
                     add(entry.getFile());
                 }
             }
-            const auto manifest=contents.getChildFile("Resources/moduleinfo.json");
-            if (manifest.existsAsFile()) add(manifest);
+            for (const auto& name : juce::StringArray{"Resources/moduleinfo.json","moduleinfo.json"}) {
+                const auto manifest=contents.getChildFile(name);
+                if (manifest.existsAsFile()) add(manifest);
+            }
         }
         parts.sort(false);
         const auto stamp=parts.joinIntoString("\n");
@@ -118,6 +168,40 @@ struct ScanIsolation final {
             d.category.length()<=512 && d.version.length()<=128 &&
             d.numInputChannels>=0 && d.numInputChannels<=4096 &&
             d.numOutputChannels>=0 && d.numOutputChannels<=4096;
+    }
+
+    // JUCE 8.0.15 discovers a Windows bundle without moduleinfo.json by
+    // enumerating its embedded native .vst3 binary; its PluginDescription
+    // then names that binary, rather than the outer bundle requested by the
+    // scanner. Keep ONE catalog/cache/session identity (the requested bundle)
+    // and only accept the exact VST3-standard native member. Never accept an
+    // arbitrary descendant or other module returned by a discovery helper.
+   #if JUCE_WINDOWS
+    static juce::File windowsBundleBinary(const juce::File& bundle) {
+       #if defined(_M_ARM64) || defined(__aarch64__)
+        constexpr auto architecture="arm64-win";
+       #elif JUCE_64BIT
+        constexpr auto architecture="x86_64-win";
+       #else
+        constexpr auto architecture="x86-win";
+       #endif
+        return bundle.getChildFile("Contents").getChildFile(architecture)
+            .getChildFile(bundle.getFileName());
+    }
+   #endif
+    static bool normalizeScannedDescription(juce::PluginDescription& d,const juce::String& path) {
+        if (validDescription(d,path)) return true;
+       #if JUCE_WINDOWS
+        const juce::File bundle(path);
+        const auto binary=windowsBundleBinary(bundle);
+        if (bundle.hasFileExtension("vst3") && bundle.isDirectory() &&
+            binary.existsAsFile() &&
+            d.fileOrIdentifier.equalsIgnoreCase(binary.getFullPathName())) {
+            d.fileOrIdentifier=path;
+            return validDescription(d,path);
+        }
+       #endif
+        return false;
     }
 
     static bool receiptStructure(const juce::String& data) {
@@ -190,6 +274,12 @@ struct ScanIsolation final {
         static std::mutex serial;
         const std::unique_lock<std::mutex> lock(serial,std::try_to_lock);
         if (!lock.owns_lock()) return Outcome::busy;
+        // The catalog coordinator now lives in another process. Preserve
+        // the original single discovery owner across that boundary without
+        // making cache-miss or CONTROL callers wait on a scan.
+        juce::InterProcessLock processLease("ArSonMix-VST3-discovery-v1");
+        if (!processLease.enter(0)) return Outcome::busy;
+        struct Release { juce::InterProcessLock& lock; ~Release(){lock.exit();} } release{processLease};
         const bool previouslyBlocked=blocked(path);
         if (!explicitRetry && previouslyBlocked) return Outcome::quarantined;
         if (cancel && cancel()) return Outcome::cancelled;
@@ -204,7 +294,7 @@ struct ScanIsolation final {
         if (!markFailure(path,stamp)) return Outcome::unavailable;
         const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
         auto result=launchAndWait(juce::StringArray{executable.getFullPathName(),
-                       workerFlag,path,nonce},juce::jmin(timeoutMs,budgetMs),cancel);
+                       workerFlag,path,nonce,processToken()},juce::jmin(timeoutMs,budgetMs),cancel);
         // A caller's shorter transaction deadline is not evidence of a
         // vendor hang. Only the full scanner timeout may quarantine it.
         if(result==Outcome::timeout&&budgetMs<timeoutMs)result=Outcome::cancelled;
@@ -232,15 +322,16 @@ struct ScanIsolation final {
     }
    #if JUCE_PLUGINHOST_VST3
     static int worker(const juce::StringArray& args) {
-        if (args.size()!=3 || !isWorker(args) || !juce::File::isAbsolutePath(args[1]) ||
+        if ((args.size()!=3&&args.size()!=4) || !isWorker(args) || !juce::File::isAbsolutePath(args[1]) ||
             args[1].length()>4096 || args[2].length()!=32 ||
-            args[2].retainCharacters("0123456789abcdefABCDEF")!=args[2]) return 2;
-        // Child-only last resort if the supervising mixer disappears. No
-        // shared references, no audio threads, no wait in normal shutdown.
-        std::thread([] {
-            std::this_thread::sleep_for(std::chrono::milliseconds(timeoutMs+5000));
-            std::_Exit(124);
-        }).detach();
+            args[2].retainCharacters("0123456789abcdefABCDEF")!=args[2] ||
+            (args.size()==4&&!validProcessToken(args[3]))) return 2;
+        // Parent disappearance kills the discovery probe even if a vendor
+        // hangs. Direct test invocation without a parent still has a deadline.
+        childWatchdog(timeoutMs+5000,args.size()==4?args[3]:juce::String{});
+       #if JUCE_WINDOWS
+        (void)SetPriorityClass(GetCurrentProcess(),BELOW_NORMAL_PRIORITY_CLASS);
+       #endif
         const auto path=args[1], nonce=args[2];
         const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
             .getChildFile(juce::String(tempPrefix)+nonce);
@@ -254,8 +345,8 @@ struct ScanIsolation final {
         juce::XmlElement xml("ARSONMIX_VST3_SCAN_V1");
         xml.setAttribute("nonce",nonce);
         xml.setAttribute("path",path);
-        for (const auto* item:descriptions) {
-            if (!item || !validDescription(*item,path)) return 4;
+        for (auto* item:descriptions) {
+            if (!item || !normalizeScannedDescription(*item,path)) return 4;
             xml.addChildElement(item->createXml().release());
         }
         const auto data=xml.toString();

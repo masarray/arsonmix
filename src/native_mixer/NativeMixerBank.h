@@ -1427,6 +1427,7 @@ public:
     }
     std::function<void(juce::var)> onIntent;
     std::function<juce::var(bool includeScanFolders)> readFxCatalog;
+    std::function<void()> onFxManagerPresented; // local discovery owner only
     using FxShortcutEditor = std::function<std::unique_ptr<juce::Component>(
         std::uint64_t, int, const juce::String&, const juce::String&, const juce::String&)>;
     FxShortcutEditor editFxShortcut;
@@ -2071,6 +2072,7 @@ public:
         if(fxManager->present()){
             syncFxManagerInsert();
             fxManager->panel.focusSearch();
+            if(onFxManagerPresented)onFxManagerPresented();
         }else managerTarget.reset();
     }
     void showWireRibbon(bool enable){auto s=fold;s.wire=enable;setFold(s);}

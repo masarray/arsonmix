@@ -57,13 +57,13 @@ test('native has six consistent empty inserts and one DSP reorder per drop',()=>
  // Unpatched channels must open a real input patch, not an inert FX picker.
  assert.match(bridge,/window\.__arMixOpenChannelPatch\?\.\(id,"input"\)/);
  assert.doesNotMatch(bridge,/openPicker\(el,id,Math.max\(0,slot\)\)/);
- // Only the two narrowly identified helpers may coexist with the mixer.
- assert.match(native,/moreThanOneInstanceAllowed\(\) override \{[\s\S]*?return true;[\s\S]*?const auto args=getCommandLineParameterArray\(\);[\s\S]*?return armix::vst::ScanIsolation::isWorker\(args\);/);
+ // Only narrowly identified runtime and discovery helper modes may coexist with the mixer.
+ assert.match(native,/moreThanOneInstanceAllowed\(\) override \{[\s\S]*?return true;[\s\S]*?const auto args=getCommandLineParameterArray\(\);[\s\S]*?return armix::vst::ScanIsolation::isWorker\(args\)\|\|PluginCatalog::isWorker\(args\);/);
  assert.match(native,/juceAppLock_ArSonMix/);
  assert.match(native,/InterProcessLock/);
  const init=native.slice(native.indexOf('void initialise (const juce::String& commandLine) override'));
  const helper=init.indexOf('if (armix::vst::RuntimeVst3Worker::isWorker(args))');
- assert.ok(helper>=0&&helper<init.indexOf('if (armix::vst::ScanIsolation::isWorker(args))'));
+ assert.ok(helper>=0&&helper<init.indexOf('if (armix::vst::ScanIsolation::isWorker(args)||PluginCatalog::isWorker(args))'));
  assert.ok(helper<init.indexOf('const bool supervised=')&&helper<init.indexOf('updateRunningMutex_ = ::CreateMutexW'));
  assert.match(init,/runtimeWorker_=armix::vst::RuntimeVst3Worker::start\(args\);/);
  assert.match(init,/if \(!runtimeWorker_\) \{\s*setApplicationReturnValue\(2\);\s*quit\(\);\s*\}\s*return;/);
@@ -174,7 +174,17 @@ test('isolated physical mixer Open stages workers before the canonical graph tra
  assert.match(restore,/deadline-std::chrono::steady_clock::now\(\)/);
  const cache=readFileSync('src/Vst3DescriptionCache.h','utf8');
  const scan=cache.slice(cache.indexOf('findOrScanOnIo('),cache.indexOf('Descriptions read('));
- assert.match(scan,/ScanIsolation::blocked\(path\)/);
+ // A marker can be transient while an isolated catalog probe owns the
+ // cross-process lease. Preserve quarantine for cache reads, but classify
+ // it only under the probe lease on an IO cache miss.
+ assert.match(cache.slice(cache.indexOf('Descriptions read(')),/ScanIsolation::blocked\(path\)/);
+ const isolatedScan=readFileSync('src/Vst3ScanIsolation.h','utf8');
+ const inspect=isolatedScan.slice(isolatedScan.indexOf('static Outcome inspect('),isolatedScan.indexOf('static bool isWorker('));
+ assert.match(inspect,/processLease\.enter\(0\)/);
+ assert.match(inspect,/previouslyBlocked=blocked\(path\)/);
+ assert.ok(inspect.indexOf('processLease.enter(0)')<inspect.indexOf('previouslyBlocked=blocked(path)'));
+ assert.match(inspect,/if \(!explicitRetry && previouslyBlocked\) return Outcome::quarantined/);
+ assert.match(scan,/while\(outcome==ScanIsolation::Outcome::busy\)/);
  assert.match(scan,/if\(!known.isEmpty\(\)\)return choose\(known,uid,name\)/);
  assert.match(scan,/ScanIsolation::inspect\(path,discovered,false,\{\},budgetMs\)/);
  assert.doesNotMatch(scan,/createPluginInstance|findAllTypesForFile/);
