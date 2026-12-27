@@ -103,6 +103,33 @@ int main(int argc,char** argv){
     // identifier. Resolve it before crossing the process/format boundary.
     const auto bundle=juce::File(args[0]);
     assert(bundle.exists()&&bundle.hasFileExtension(".vst3"));
+    // Exercise the production scan worker on an actual VST3 binary through
+    // JUCE's no-manifest Windows bundle discovery path. Never modify the
+    // build artifact or request an installed commercial plugin/license.
+    {
+        const auto copy=dir.getChildFile(bundle.getFileName());
+        assert(bundle.copyDirectoryTo(copy));
+        for(const auto& relative:juce::StringArray{"Contents/Resources/moduleinfo.json","Contents/moduleinfo.json"}) {
+            const auto manifest=copy.getChildFile(relative);
+            if(manifest.exists())assert(manifest.deleteFile());
+        }
+        assert(ScanIsolation::windowsBundleBinary(copy).existsAsFile());
+        const auto nonce=juce::Uuid().toString().removeCharacters("-{}");
+        const auto scanDir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile(juce::String(ScanIsolation::tempPrefix)+nonce);
+        assert(scanDir.createDirectory().wasOk());
+        Cleanup receiptCleanup{scanDir};
+        assert(ScanIsolation::launchAndWait({workerExecutable.getFullPathName(),
+            ScanIsolation::workerFlag,copy.getFullPathName(),nonce},ScanIsolation::timeoutMs)==
+            ScanIsolation::Outcome::ok);
+        ScanIsolation::Descriptions found;
+        assert(ScanIsolation::readReceipt(scanDir.getChildFile("result.xml"),nonce,copy.getFullPathName(),found));
+        assert(found.size()==1&&found[0]->fileOrIdentifier==copy.getFullPathName());
+        DescriptionCache cache(dir.getChildFile("scanned-bundle-cache"));
+        cache.remember(found);
+        assert(cache.find(copy.getFullPathName(),found[0]->uniqueId,found[0]->name).has_value());
+        std::cout<<"ISOLATED_MANIFESTLESS_BUNDLE_DISCOVERY_PASS\n";
+    }
     assert(prepare.start({executable.getFullPathName(),"--prepare-fixture",
         bundle.getFullPathName(),dir.getFullPathName()},
         juce::ChildProcess::wantStdOut|juce::ChildProcess::wantStdErr));

@@ -64,3 +64,17 @@ test('VST3 discovery is process-isolated on catalog and cache miss, never an in-
   assert.match(cache,/VST3_DESCRIPTIONS_V2/);
   assert.match(read('tests/vst3_waves_identity_startup_test.cpp'),/Outcome::timeout/);
 });
+
+test('manifestless native bundles keep one catalog identity and initial discovery is local-manager-only',()=>{
+  const scan=read('src/Vst3ScanIsolation.h');
+  const bank=read('src/native_mixer/NativeMixerBank.h');
+  assert.match(scan,/normalizeScannedDescription\(\*item,path\)/);
+  assert.match(scan,/binary\.existsAsFile\(\)/);
+  assert.match(scan,/d\.fileOrIdentifier\.equalsIgnoreCase\(binary\.getFullPathName\(\)\)/);
+  assert.match(scan,/d\.fileOrIdentifier=path;/);
+  assert.match(main,/onFxManagerPresented=\[this\]\{[\s\S]{0,500}catalog_\.scanDefaultsOnFirstUse\(\)/);
+  assert.match(bank,/if\(onFxManagerPresented\)onFxManagerPresented\(\)/);
+  assert.match(catalog,/scanDefaultFolders\(false\)/); // automatic scan cannot retry quarantine
+  assert.match(catalog,/scanDefaultFolders\(true\)/); // explicit scan can
+  assert.match(catalog,/defaultScanAttempted_ = json\.getProperty/);
+});

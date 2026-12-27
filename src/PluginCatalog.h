@@ -247,8 +247,29 @@ public:
             scan ({}, false, true);
     }
 
+    // The first actual Plugin Manager visit is a sensible discovery point,
+    // not mixer startup. A saved library or an earlier default scan (even
+    // an empty inventory) avoids repeated background scans on every visit.
+    void scanDefaultsOnFirstUse()
+    {
+        if (defaultScanAttempted_ || std::any_of(entries_.begin(), entries_.end(),
+                [](const CatalogEntry& entry) { return !entry.factory; })) return;
+        if (busy()) { initialScanRequested_ = true; return; }
+        scanDefaultFolders(false);
+    }
+
     void scanDefaults()
     {
+        // User's explicit Scan VST3 command; retry each quarantined module
+        // once in the existing isolated worker. Automatic/cache/restore
+        // paths never retry quarantined native modules.
+        scanDefaultFolders(true);
+    }
+
+private:
+    void scanDefaultFolders(bool explicitRetry)
+    {
+        if (busy()) return;
         juce::StringArray paths;
         const auto ignoreCase = !juce::File::areFileNamesCaseSensitive();
         for (const auto& path : defaultFolders_)
@@ -256,9 +277,15 @@ public:
         for (const auto& path : customFolders_)
             if (! defaultFolders_.contains (path, ignoreCase))
                 paths.addIfNotAlreadyThere (path, ignoreCase);
-        scan (paths);
+        // A Waves Central repair can change vendor payloads without
+        // changing the installed WaveShell itself. Explicit retry is allowed
+        // under the same cancellation, timeout and quarantine rules.
+        defaultScanInFlight_ = true;
+        scan (paths, false, false, explicitRetry);
+        if (!busy()) defaultScanInFlight_ = false;
     }
 
+public:
     // Direct VST3 file/bundle import (no forced recursive system scan).
     // Native .dll is legacy VST2 and is deliberately not mislabeled as VST3.
     void importVst3 (const juce::File& file, bool copyToVault = true)
@@ -398,6 +425,7 @@ private:
         juce::StringArray requested_;
         bool copyToVault_ = false;
         bool factoryOnly_ = false;
+        bool retryQuarantined_ = false;
 
         void run() override
         {
@@ -458,7 +486,7 @@ private:
                 else if (file.hasFileExtension (".vst3"))
                     candidates.add (file.getFullPathName());
                 for (const auto& path : candidates)
-                    allCandidates.addIfNotAlreadyThere (path);
+                    allCandidates.addIfNotAlreadyThere (path, !juce::File::areFileNamesCaseSensitive());
             }
 
             // 2. Inspect actual plugins; progress denominator is now real.
@@ -472,8 +500,8 @@ private:
                     const juce::ScopedLock lock (owner_.progressLock_);
                     owner_.current_ = juce::File (path).getFileName();
                 }
-                const bool explicitRetry = !factoryOnly_ && requested_.size()==1 &&
-                    juce::File(requested_[0]).hasFileExtension("vst3");
+                const bool explicitRetry = !factoryOnly_ && (retryQuarantined_ ||
+                    (requested_.size()==1 && juce::File(requested_[0]).hasFileExtension("vst3")));
                 if (!explicitRetry && armix::vst::ScanIsolation::blocked(path)) {
                     importErrors << (importErrors.isNotEmpty() ? " | " : "")
                                  << juce::File(path).getFileName() << ": "
@@ -531,6 +559,15 @@ private:
                             continue;
                         }
                         cache.remember(descriptions);
+                        if (descriptions.isEmpty()) {
+                            // A library can exist yet expose no classes (for
+                            // example, missing vendor payload or wrong bitness).
+                            // Do not advertise a successful scan merely
+                            // because other VST3 modules were discovered.
+                            importErrors << (importErrors.isNotEmpty() ? " | " : "")
+                                << juce::File(path).getFileName()
+                                << ": No VST3 classes found; check vendor installation and 64-bit compatibility.";
+                        }
                     }
                     for (int i = 0; i < descriptions.size(); ++i)
                     {
@@ -628,6 +665,8 @@ private:
                 : "Ready: " + juce::String (results.size()) + " VST3 variants inspected");
         scanReported_ = ! wasFactoryScan;
         scanIssues_ = importErrors.isNotEmpty();
+        if (defaultScanInFlight_) defaultScanAttempted_ = true;
+        defaultScanInFlight_ = false;
         if (! save())
         {
             scanIssues_ = true;
@@ -636,9 +675,16 @@ private:
         phase_.store (0, std::memory_order_release);
         scanning_.store (false);
         if (onChanged) onChanged();
+        // If the first manager visit coincided with FactoryFX discovery,
+        // continue afterwards instead of asking the user to click again.
+        if (initialScanRequested_) {
+            initialScanRequested_ = false;
+            scanDefaultsOnFirstUse();
+        }
     }
 
-    void scan (const juce::StringArray& paths, bool copyToVault = false, bool factoryOnly = false)
+    void scan (const juce::StringArray& paths, bool copyToVault = false, bool factoryOnly = false,
+               bool retryQuarantined = false)
     {
         if (busy()) return;
         completed_.store (0);
@@ -655,6 +701,7 @@ private:
         worker_.requested_ = paths;
         worker_.copyToVault_ = copyToVault;
         worker_.factoryOnly_ = factoryOnly;
+        worker_.retryQuarantined_ = retryQuarantined;
         if (! worker_.startThread())
         {
             scanMessage_ = "Could not start the VST3 scan. Retry.";
@@ -673,6 +720,7 @@ private:
         for (int i = 0; i < defaults.getNumPaths(); ++i)
             defaultFolders_.addIfNotAlreadyThere (defaults[i].getFullPathName());
         auto json = juce::JSON::parse (dataFolder_.getChildFile ("plugin-catalog.json"));
+        defaultScanAttempted_ = json.getProperty ("defaultScanAttempted", {}) == juce::var(true);
         const auto storedItems = json.getProperty ("items", {});
         if (auto* items = storedItems.getArray())
             for (const auto& item : *items)
@@ -718,7 +766,9 @@ private:
         };
         loadBuiltIns ("builtInFavorites", builtInFavorites_);
         loadBuiltIns ("hiddenBuiltIns", hiddenBuiltIns_);
-        scanMessage_ = "Ready - " + juce::String (entries_.size()) + " cached VST3 effects";
+        scanMessage_ = entries_.empty()
+            ? juce::String ("No external VST3 effects listed. Select Scan VST3 to find installed plugins.")
+            : "Ready - " + juce::String (entries_.size()) + " cached VST3 effects";
     }
 
     bool save()
@@ -741,6 +791,7 @@ private:
         }
         for (const auto& folder : customFolders_) folders.add (folder);
         o->setProperty ("schemaVersion", 1);
+        o->setProperty ("defaultScanAttempted", defaultScanAttempted_);
         o->setProperty ("items", juce::var (list));
         o->setProperty ("folders", juce::var (folders));
         juce::Array<juce::var> disabled;
@@ -768,5 +819,6 @@ private:
     std::atomic<int> phase_ { 0 }, total_ { 0 }, completed_ { 0 }, found_ { 0 };
     juce::String scanMessage_ = "Ready";
     bool scanReported_ = false, scanIssues_ = false;
+    bool defaultScanAttempted_ = false, defaultScanInFlight_ = false, initialScanRequested_ = false;
     Scanner worker_;
 };

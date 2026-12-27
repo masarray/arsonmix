@@ -62,6 +62,8 @@ int main(){
     {
         PluginCatalog catalog(studio);
         const auto original=catalog.entries().front().key();
+        catalog.scanDefaultsOnFirstUse(); // retained external library: no auto scan
+        assert(!catalog.busy());
         assert(!customPath(catalog,folder.getFullPathName()));
         assert(!catalog.builtInFavorite("fixture-builtin")&&!catalog.builtInHidden("fixture-builtin"));
         assert(catalog.setBuiltInPreference("fixture-builtin",true,false));
@@ -203,6 +205,36 @@ int main(){
         assert(catalog.find(inside.key()) && !catalog.findListed(inside.key()));
         assert(catalog.findListed(siblingEntry.key()) && keepFile.existsAsFile());
         assert(!systemEnabled(catalog,systemPath(catalog)));
+    }
+    // First-use discovery is bounded to one attempt for a genuinely empty
+    // external inventory; never scan during ordinary construction/startup.
+    // Disable system paths in this fixture so no installed vendors execute.
+    const auto fresh=root.getChildFile("FreshStudio");
+    {
+        PluginCatalog catalog(fresh);
+        assert(!catalog.busy()&&catalog.entries().empty());
+        const auto rows=catalog.snapshot().getProperty("scanPaths",{});
+        for(const auto& row:*rows.getArray())
+            if(!bool(row.getProperty("custom",false)))
+                assert(catalog.setSystemDirectoryEnabled(row.getProperty("path",{}).toString(),false).isEmpty());
+        int scans=0;
+        catalog.onChanged=[&] { if(catalog.busy())++scans; };
+        catalog.scanDefaultsOnFirstUse();
+        catalog.scanDefaultsOnFirstUse(); // repeated manager open during scan
+        assert(catalog.busy());
+        waitForScan(catalog);
+        catalog.scanDefaultsOnFirstUse();
+        assert(!catalog.busy()&&scans==1);
+        assert(juce::JSON::parse(fresh.getChildFile("plugin-catalog.json"))
+            .getProperty("defaultScanAttempted",{})==juce::var(true));
+    }
+    {
+        PluginCatalog catalog(fresh);
+        catalog.scanDefaultsOnFirstUse();
+        assert(!catalog.busy()); // attempt survives restart even with no effects
+        catalog.scanDefaults(); // explicit retry is never suppressed
+        assert(catalog.busy());
+        waitForScan(catalog);
     }
     assert(root.deleteRecursively());
     std::cout<<"PASS: real native chained scan retirement, scan-folder persistence, favorite rollback and restart\n";

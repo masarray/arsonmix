@@ -1642,6 +1642,13 @@ public:
             else if(wasDlms)resized();
         };
         nativeMixerHost_->nativeSurface().setFxCatalogReader([this](bool includeScanFolders){return canonicalFxCatalog(includeScanFolders);});
+        nativeMixerHost_->nativeSurface().routingBank().onFxManagerPresented=[this]{
+            // User opened the local plugin library. Never launch an installed
+            // vendor scan as part of mixer startup or automatic session restore.
+            if(!updaterProbeMode_&&!sessionLifecycleShuttingDown_&&
+               !mixerSessionWorker_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!deviceApply_.busy())
+                catalog_.scanDefaultsOnFirstUse();
+        };
 #if defined(_WIN32)
         nativeMixerHost_->nativeSurface().setFxShortcutEditor(
             [this](auto channel,int slot,const auto& instance,const auto& name,const auto& operation) {

@@ -30,7 +30,7 @@ struct ScanIsolation final {
             case Outcome::cancelled: return "VST3 scan cancelled";
             case Outcome::timeout: return "VST3 scan timed out; quarantined";
             case Outcome::failed: return "VST3 scan failed or crashed; quarantined";
-            case Outcome::quarantined: return "VST3 quarantined; explicitly import to retry";
+            case Outcome::quarantined: return "VST3 scan previously failed. Scan VST3 again or import in place to retry.";
             case Outcome::changed: return "VST3 changed during scan; rescan required";
         }
         return "VST3 scan failed";
@@ -61,8 +61,10 @@ struct ScanIsolation final {
                     add(entry.getFile());
                 }
             }
-            const auto manifest=contents.getChildFile("Resources/moduleinfo.json");
-            if (manifest.existsAsFile()) add(manifest);
+            for (const auto& name : juce::StringArray{"Resources/moduleinfo.json","moduleinfo.json"}) {
+                const auto manifest=contents.getChildFile(name);
+                if (manifest.existsAsFile()) add(manifest);
+            }
         }
         parts.sort(false);
         const auto stamp=parts.joinIntoString("\n");
@@ -118,6 +120,40 @@ struct ScanIsolation final {
             d.category.length()<=512 && d.version.length()<=128 &&
             d.numInputChannels>=0 && d.numInputChannels<=4096 &&
             d.numOutputChannels>=0 && d.numOutputChannels<=4096;
+    }
+
+    // JUCE 8.0.15 discovers a Windows bundle without moduleinfo.json by
+    // enumerating its embedded native .vst3 binary; its PluginDescription
+    // then names that binary, rather than the outer bundle requested by the
+    // scanner. Keep ONE catalog/cache/session identity (the requested bundle)
+    // and only accept the exact VST3-standard native member. Never accept an
+    // arbitrary descendant or other module returned by a discovery helper.
+   #if JUCE_WINDOWS
+    static juce::File windowsBundleBinary(const juce::File& bundle) {
+       #if defined(_M_ARM64) || defined(__aarch64__)
+        constexpr auto architecture="arm64-win";
+       #elif JUCE_64BIT
+        constexpr auto architecture="x86_64-win";
+       #else
+        constexpr auto architecture="x86-win";
+       #endif
+        return bundle.getChildFile("Contents").getChildFile(architecture)
+            .getChildFile(bundle.getFileName());
+    }
+   #endif
+    static bool normalizeScannedDescription(juce::PluginDescription& d,const juce::String& path) {
+        if (validDescription(d,path)) return true;
+       #if JUCE_WINDOWS
+        const juce::File bundle(path);
+        const auto binary=windowsBundleBinary(bundle);
+        if (bundle.hasFileExtension("vst3") && bundle.isDirectory() &&
+            binary.existsAsFile() &&
+            d.fileOrIdentifier.equalsIgnoreCase(binary.getFullPathName())) {
+            d.fileOrIdentifier=path;
+            return validDescription(d,path);
+        }
+       #endif
+        return false;
     }
 
     static bool receiptStructure(const juce::String& data) {
@@ -254,8 +290,8 @@ struct ScanIsolation final {
         juce::XmlElement xml("ARSONMIX_VST3_SCAN_V1");
         xml.setAttribute("nonce",nonce);
         xml.setAttribute("path",path);
-        for (const auto* item:descriptions) {
-            if (!item || !validDescription(*item,path)) return 4;
+        for (auto* item:descriptions) {
+            if (!item || !normalizeScannedDescription(*item,path)) return 4;
             xml.addChildElement(item->createXml().release());
         }
         const auto data=xml.toString();
