@@ -35,6 +35,13 @@ public:
     bool observeLive(std::uint64_t now,bool live,bool ready,CheckpointStamp stamp) noexcept {
         return observe(now,live,ready,stamp,10000);
     }
+    // An asynchronous isolated receipt is progress, not a failed save.
+    // Poll on the existing timer (4 Hz max), while worker health and state
+    // revision fences retain authority. Never introduce a new audio wait.
+    void pending(std::uint64_t now) noexcept {
+        constexpr std::uint64_t pollMs=250;
+        dirty_=true;retryAt_=now>UINT64_MAX-pollMs?UINT64_MAX:now+pollMs;
+    }
     void failed(std::uint64_t now) noexcept {
         dirty_=true;retryAt_=now>UINT64_MAX-retryMs?UINT64_MAX:now+retryMs;
     }

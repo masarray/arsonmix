@@ -9,6 +9,7 @@
 #include "../../engine/core/NativeFxRackTransaction.h"
 #include "../../src/RuntimeVst3SessionRestoreBatch.h"
 #include "../../src/NativeMixerSessionStore.h"
+#include "../../src/SessionCheckpointCadence.h"
 #include "../../src/NativeDryShowChannelMigration.h"
 #include <cassert>
 #include <iostream>
@@ -604,6 +605,77 @@ int main(int argc,char** argv){
         assert(std::abs(pcm.getSample(0,63)-.25f)<1.e-6f);
         assert(std::abs(pcm.getSample(1,63)+.25f)<1.e-6f);
         std::cout<<"ISOLATED_SESSION_PREPARED_IDENTITY_AND_RESTORED_PCM_PASS\n";
+        {
+            // Ordinary running-session checkpoint: a newly inserted vendor
+            // owner must survive launch without an explicit Save command.
+            // Use fresh receipts from both actual isolated DLLs; change the
+            // first gain, retain the second owner's independent state and bypass.
+            using Fresh=RuntimeVst3GraphProcessor::FreshState;
+            const auto params=proxy->browseParameters();
+            const auto gain=std::find_if(params.begin(),params.end(),[](const auto& p){return p.name=="Gain";});
+            assert(gain!=params.end()&&proxy->queueParameterValue(gain->id,.75f));
+            await([&]{proxy->serviceRecovery();return proxy->acceptedParameterWrites()==1;});
+            armix::session::SessionCheckpointCadence cadence;
+            armix::session::CheckpointStamp stamp;stamp.epoch=1;stamp.graph=2;
+            assert(!cadence.observe(0,true,true,stamp));
+            assert(cadence.observe(2000,true,true,stamp));
+            assert(proxy->requestFreshState()==Fresh::pending);
+            assert(cloneProxy->requestFreshState()==Fresh::pending);
+            cadence.pending(2000);
+            assert(!cadence.observe(2249,true,true,stamp));
+            assert(cadence.observe(2250,true,true,stamp));
+            await([&]{
+                proxy->serviceRecovery();cloneProxy->serviceRecovery();
+                const auto a=proxy->requestFreshState(),b=cloneProxy->requestFreshState();
+                return a==Fresh::ready&&b==Fresh::ready;
+            });
+            juce::MemoryBlock firstBytes,cloneBytes;
+            assert(proxy->captureQualifiedSessionState(firstBytes)&&!firstBytes.isEmpty());
+            assert(cloneProxy->captureQualifiedSessionState(cloneBytes)&&!cloneBytes.isEmpty());
+            juce::MemoryBlock consumed;
+            assert(!proxy->captureQualifiedSessionState(consumed)&&consumed.isEmpty());
+            assert(firstBytes!=binary.bytes&&cloneBytes==binary.bytes);
+            auto checkpoint=doc;
+            checkpoint.inserts[0].sha256=juce::SHA256(firstBytes).toHexString();
+            checkpoint.inserts[1].sha256=juce::SHA256(cloneBytes).toHexString();
+            checkpoint.inserts[1].bypass=true;
+            const auto folder=dir.getChildFile("AutoCheckpoint");
+            armix::session::NativeMixerSessionStore checkpoints(folder);
+            // Persist the previous zero-FX generation, as a fresh user has.
+            auto before=checkpoint;before.inserts.clear();
+            auto rows=before.roster.channels();
+            for(auto& row:rows)row.insertCatalogIds.clear();
+            assert(before.roster.restoreExact(before.acceptedRevision,rows));
+            assert(checkpoints.commit(before,{}).isEmpty());
+            assert(checkpoints.commit(checkpoint,{{checkpoint.inserts[0].sha256,firstBytes},
+                {checkpoint.inserts[1].sha256,cloneBytes}}).isEmpty());
+            armix::session::MixerSessionDocument reopened;
+            std::vector<armix::shows::BinaryState> savedStates;
+            assert(armix::session::NativeMixerSessionStore(folder).load(reopened,savedStates).isEmpty());
+            assert(armix::session::Codec::encode(reopened)==armix::session::Codec::encode(checkpoint));
+            assert(reopened.inserts.size()==2&&reopened.inserts[1].bypass);
+            Restore restart;
+            std::thread restartIo([&]{error=restart.stage(reopened,savedStates,workerExecutable,
+                48000.,64,[](const juce::String&){return false;},cache);});
+            restartIo.join();assert(error.isEmpty());
+            const auto state=std::find_if(savedStates.begin(),savedStates.end(),[&](const auto& b){
+                return b.sha256==reopened.inserts[0].sha256;});
+            assert(state!=savedStates.end());
+            std::unique_ptr<juce::AudioProcessor> restarted;
+            assert(restart.take(reopened.inserts[0],*state,restarted).isEmpty());
+            auto* freshProxy=dynamic_cast<RuntimeVst3GraphProcessor*>(restarted.get());
+            assert(freshProxy&&freshProxy->activeSharedForControl()!=proxy->activeSharedForControl());
+            for(int block=0;block<4;++block){
+                for(int i=0;i<64;++i){pcm.setSample(0,i,.125f);pcm.setSample(1,i,-.125f);}
+                freshProxy->processBlock(pcm,midi);
+                await([&]{return slotState(freshProxy->activeSharedForControl()->pcm,Box::ready);});
+            }
+            assert(std::abs(pcm.getSample(0,63)-.375f)<1.e-6f);
+            // Restore the original fixture value for subsequent existing tests.
+            assert(proxy->queueParameterValue(gain->id,.5f));
+            await([&]{proxy->serviceRecovery();return proxy->acceptedParameterWrites()==2;});
+            std::cout<<"AUTOMATIC_FRESH_VENDOR_CHECKPOINT_AND_COLD_DLL_REOPEN_PASS\n";
+        }
         {
             Restore changed;
             std::thread changeIo([&]{error=changed.stage(doc,binaries,workerExecutable,44100.,128,

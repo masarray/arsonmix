@@ -4070,19 +4070,37 @@ public:
     }
     // Poll all accepted isolated owners before taking any output/render
     // capture gate. A partially ready rack never starts a muted transaction.
-    juce::String prepareQualifiedRuntimeStateCapture() {
+    juce::String prepareQualifiedRuntimeStateCapture(bool shutdownDrain=false) {
         if(!runtimeVst3IsolationRequired())return {};
         using Proxy=armix::vst::RuntimeVst3GraphProcessor;
         bool pending=false,rejected=false;
         forEachNativeProcessor([&](armix::mixer::ChannelId,juce::AudioProcessor* processor){
             if(auto* isolated=dynamic_cast<Proxy*>(processor)){
-                const auto result=isolated->requestFreshState();
-                pending|=result==Proxy::FreshState::pending;
-                rejected|=result==Proxy::FreshState::rejected;
+                try {
+                    // The regular CONTROL timer is already stopped in the
+                    // destructor. Service the separate worker's editor-close
+                    // and capture receipts, NOT a nested JUCE event loop.
+                    if(shutdownDrain)isolated->serviceRecovery();
+                    const auto result=isolated->requestFreshState();
+                    pending|=result==Proxy::FreshState::pending;
+                    rejected|=result==Proxy::FreshState::rejected;
+                }catch(...){rejected=true;}
             }
         });
         if(rejected)return "Isolated VST3 state unavailable; existing mixer and audio unchanged";
         return pending?juce::String("RUNTIME_VST3_STATE_PENDING"):juce::String{};
+    }
+    // Graceful exit only: outputs are already disarmed, but the separate
+    // VST3 process still owns its UI/control mailbox. Do not destroy it
+    // until the last request has returned or the single global budget ends.
+    juce::String completeQualifiedRuntimeStateCaptureAtShutdown() {
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(3);
+        do {
+            auto result=prepareQualifiedRuntimeStateCapture(true);
+            if(result!="RUNTIME_VST3_STATE_PENDING")return result;
+            juce::Thread::sleep(5);
+        }while(std::chrono::steady_clock::now()<deadline);
+        return "Isolated VST3 shutdown state timed out; last verified mixer preserved";
     }
     juce::String prepareQualifiedRuntimeRackStateCapture(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t roster,armix::mixer::ChannelId target,int slot,const juce::String& token) {

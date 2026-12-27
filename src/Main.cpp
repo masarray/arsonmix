@@ -14347,7 +14347,9 @@ private:
         // while waiting for vendor state, and no stale recovery checkpoint.
         if(LiveAudioEngine::runtimeVst3IsolationRequired()){
             if(automatic&&(pendingRuntimeSave_||fxRackFileChooser_))return "Explicit FX or mixer file operation pending";
-            const auto preparation=engine_.prepareQualifiedRuntimeStateCapture();
+            const auto preparation=shutdownCheckpoint?
+                engine_.completeQualifiedRuntimeStateCaptureAtShutdown():
+                engine_.prepareQualifiedRuntimeStateCapture();
             if(preparation.isNotEmpty()){
                 if(!automatic&&save.channelIdInstalled&&preparation!="RUNTIME_VST3_STATE_PENDING")
                     return savePortableLiveSnapshot(exportFile);
@@ -25599,7 +25601,10 @@ private:
         if(sessionCheckpointCadence_.observe(checkpointNow,engine_.allOutputsDisarmed()||liveFullCheckpoint,
                  checkpointReady&&!engine_.hasRuntimeFxFault(),engine_.sessionCheckpointStamp())) {
             const auto error=saveMixerSession(false);
-            if(error.isNotEmpty())sessionCheckpointCadence_.failed(checkpointNow);
+            if(error=="RUNTIME_VST3_STATE_PENDING"){
+                sessionCheckpointCadence_.pending(checkpointNow);
+                fullCheckpointSubmitted=true; // prioritize fresh FX receipt over metadata-only IO
+            }else if(error.isNotEmpty())sessionCheckpointCadence_.failed(checkpointNow);
             else fullCheckpointSubmitted=true;
         }
         // A pending native edit can reject full capture; retain the ordinary

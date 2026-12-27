@@ -1479,11 +1479,29 @@ test('live-safe complete session snapshot does not mute or take a render permit'
  assert.match(cap,/if\(!live\)\{[\s\S]*?renderPermit\.emplace\(rendering_\)/);
  assert.match(cap,/live\?captureAcceptedLiveFxState\(\*\*owner,bytes,explicitPortable\):\s*\(\*owner\)->tryCaptureState\(bytes\)/);
  const capture=dry.split('static bool captureAcceptedLiveFxState(')[1].split('juce::String captureNativeMixerSession(')[0];
- assert.match(capture,/if\(explicitPortable\)[\s\S]*?proxy->stateSnapshotQuiescent\(\)[\s\S]*?proxy->getStateInformation\(bytes\)/);
+ assert.match(capture,/proxy->captureQualifiedSessionState\(bytes\)&&!fx\.processFaulted\(\)/);
  assert.doesNotMatch(capture,/RealtimeRenderPermit|tryCaptureState|Thread::sleep/);
- assert.match(dry,/if\(fx\.processFaulted\(\)\)return false;[\s\S]*?if\(fx\.supportsLiveStateSnapshot\(\)\)return true;[\s\S]*?return explicitPortable&&/);
+ const proxy=read('src/RuntimeVst3GraphProcessor.h');
+ const qualified=proxy.split('bool captureQualifiedSessionState(')[1].split('void setStateInformation(')[0];
+ assert.match(qualified,/if\(!stateSnapshotQuiescent\(\)\)return false;[\s\S]*?getStateInformation\(out\)/);
+ const capability=dry.split('static bool supportsSessionLiveCapture(')[1].split('static bool captureAcceptedLiveFxState(')[0];
+ assert.match(capability,/if\(fx\.processFaulted\(\)\)return false;[\s\S]*?if\(fx\.supportsLiveStateSnapshot\(\)\)return true;[\s\S]*?return dynamic_cast<const armix::vst::RuntimeVst3GraphProcessor\*>/);
+ assert.doesNotMatch(capability,/return explicitPortable&&/);
  assert.match(save,/!shutdownCheckpoint&&!engine_\.allOutputsDisarmed\(\)&&!save\.liveCapture/);
  assert.match(main,/const bool liveFullCheckpoint=checkpointReady&&!engine_\.allOutputsDisarmed\(\)&&\s*engine_\.canCaptureLiveMixerSession\(\)/);
+});
+
+test('isolated state is automatically checkpointed and normal exit drains fresh receipts before engine teardown',()=>{
+ const cadence=read('src/SessionCheckpointCadence.h');
+ assert.match(cadence,/void pending\(std::uint64_t now\)[\s\S]*?pollMs=250/);
+ assert.match(main,/if\(error=="RUNTIME_VST3_STATE_PENDING"\)\{\s*sessionCheckpointCadence_\.pending\(checkpointNow\);/);
+ const save=main.split('juce::String saveMixerSession(bool resumeMain')[1].split('void openMixerFile(')[0];
+ assert.match(save,/shutdownCheckpoint\?\s*engine_\.completeQualifiedRuntimeStateCaptureAtShutdown\(\):\s*engine_\.prepareQualifiedRuntimeStateCapture\(\)/);
+ const drain=engine.split('juce::String completeQualifiedRuntimeStateCaptureAtShutdown()')[1].split('juce::String prepareQualifiedRuntimeRackStateCapture')[0];
+ assert.match(drain,/seconds\(3\)[\s\S]*?prepareQualifiedRuntimeStateCapture\(true\)[\s\S]*?now\(\)<deadline/);
+ const prepare=engine.split('juce::String prepareQualifiedRuntimeStateCapture(')[1].split('juce::String completeQualifiedRuntimeStateCaptureAtShutdown()')[0];
+ assert.match(prepare,/if\(shutdownDrain\)isolated->serviceRecovery\(\);[\s\S]*?isolated->requestFreshState\(\)/);
+ assert.doesNotMatch(drain,/runDispatchLoop|MessageManager|engine_\.stop/);
 });
 
 test('portable Save waits for an occupied IO worker but never commits to another workspace',()=>{

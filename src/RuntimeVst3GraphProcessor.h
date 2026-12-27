@@ -88,6 +88,18 @@ public:
         }
         invalidateFreshState();
     }
+    // Used by both automatic live checkpoints and explicit Save. This
+    // consumes only the current, generation/revision-bound worker receipt.
+    bool captureQualifiedSessionState(juce::MemoryBlock& out) noexcept {
+        out.reset();
+        if(!stateSnapshotQuiescent())return false;
+        try {
+            getStateInformation(out);
+            if(!out.isEmpty()&&out.getSize()<=8U*1024U*1024U)return true;
+        }catch(...){}
+        out.reset();
+        return false;
+    }
     void setStateInformation(const void*,int) override {
         throw std::runtime_error("Isolated state restore requires a prepared worker");
     }
