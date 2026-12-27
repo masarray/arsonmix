@@ -222,7 +222,7 @@ test('late WASAPI cold startup binds the device before one guarded FX restore',(
  const s=main.split('void serviceWasapiDeviceContinuity()')[1].split('void protectKnownFeedbackLoop(')[0];
  assert.match(s,/else if\(pendingStartupWasapi_\)\s*\{[\s\S]*?if\(!engine_\.finishManualAudioSetup\(\)\)/);
  assert.match(s,/pendingStartupWasapi_=false;\s*startupError_\.clear\(\)/);
- assert.match(main,/!pendingStartupAsioSettings_ && !pendingStartupWasapi_ && !catalog_\.factoryPending\(\) && !catalog_\.mutating\(\)/);
+ assert.match(main,/!pendingStartupAsioSettings_ && !pendingStartupWasapi_ && !catalog_\.factoryPending\(\)\s*&&\s*!catalog_\.mutating\(\)/);
  assert.match(main,/pendingStartupWasapi_=saved&&startupError_\.isNotEmpty\(\)/);
 });
 test('MON persistence retries newest accepted intent without reusing stale preference',()=>{

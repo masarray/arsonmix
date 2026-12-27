@@ -174,7 +174,17 @@ test('isolated physical mixer Open stages workers before the canonical graph tra
  assert.match(restore,/deadline-std::chrono::steady_clock::now\(\)/);
  const cache=readFileSync('src/Vst3DescriptionCache.h','utf8');
  const scan=cache.slice(cache.indexOf('findOrScanOnIo('),cache.indexOf('Descriptions read('));
- assert.match(scan,/ScanIsolation::blocked\(path\)/);
+ // A marker can be transient while an isolated catalog probe owns the
+ // cross-process lease. Preserve quarantine for cache reads, but classify
+ // it only under the probe lease on an IO cache miss.
+ assert.match(cache.slice(cache.indexOf('Descriptions read(')),/ScanIsolation::blocked\(path\)/);
+ const isolatedScan=readFileSync('src/Vst3ScanIsolation.h','utf8');
+ const inspect=isolatedScan.slice(isolatedScan.indexOf('static Outcome inspect('),isolatedScan.indexOf('static bool isWorker('));
+ assert.match(inspect,/processLease\.enter\(0\)/);
+ assert.match(inspect,/previouslyBlocked=blocked\(path\)/);
+ assert.ok(inspect.indexOf('processLease.enter(0)')<inspect.indexOf('previouslyBlocked=blocked(path)'));
+ assert.match(inspect,/if \(!explicitRetry && previouslyBlocked\) return Outcome::quarantined/);
+ assert.match(scan,/while\(outcome==ScanIsolation::Outcome::busy\)/);
  assert.match(scan,/if\(!known.isEmpty\(\)\)return choose\(known,uid,name\)/);
  assert.match(scan,/ScanIsolation::inspect\(path,discovered,false,\{\},budgetMs\)/);
  assert.doesNotMatch(scan,/createPluginInstance|findAllTypesForFile/);
