@@ -409,43 +409,6 @@ jobs:
         run: |
           cmake --build build --config Release --parallel 2 --target ARMixConsole
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Qualify the exact Windows Beta18 FX persistence and VST3 worker
-        if: ${{ needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.18' }}
-        shell: pwsh
-        run: |
-          $expected = @('NativePluginCatalogScanFolderPersistence','P0DynamicMixerSessionDocumentAndCrashSafeRecovery','P0LivePortableMixerSaveOverwriteAndRecovery','WavesVst3IdentityAndStartupCrashRecovery','Vst3WaveShellHostContextOrderingFixture','ProductVst3RuntimeProcessStateHangCrash')
-          $selection = '^(' + ($expected -join '|') + ')$'
-          $evidence = Join-Path $PWD 'beta18-fx-evidence'
-          New-Item -ItemType Directory -Force -Path $evidence | Out-Null
-          cmake --build build --config Release --parallel 2 --target ARMixDurableMixerSessionTests ARMixPluginCatalogTests ARMixVst3StartupSafetyTests runtime_vst3_process_test
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $listed = ctest --test-dir build -C Release --show-only=json-v1 -R $selection
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $listed | Set-Content -LiteralPath (Join-Path $evidence 'selected-tests.json') -Encoding utf8
-          $names = @(($listed | Out-String | ConvertFrom-Json).tests | ForEach-Object { $_.name })
-          if ($names.Count -ne 6 -or @(Compare-Object -ReferenceObject $expected -DifferenceObject $names -CaseSensitive).Count -ne 0) { throw 'BETA18_EXACT_SIX_FX_TESTS_REQUIRED' }
-          $junit = Join-Path $evidence 'results.xml'
-          ctest --test-dir build -C Release --output-on-failure --output-junit $junit -R $selection
-          $result = $LASTEXITCODE
-          if (Test-Path -LiteralPath build/Testing/Temporary/LastTest.log) {
-            Copy-Item -LiteralPath build/Testing/Temporary/LastTest.log -Destination $evidence
-          }
-          if ($result -ne 0) { exit $result }
-          if (!(Test-Path -LiteralPath $junit -PathType Leaf)) { throw 'BETA18_FX_RESULTS_MISSING' }
-          [xml]$report = Get-Content -LiteralPath $junit -Raw
-          $cases = @($report.SelectNodes('//testcase'))
-          if ($cases.Count -ne 6 -or @($report.SelectNodes('//testcase/failure | //testcase/error | //testcase/skipped')).Count -ne 0) { throw 'BETA18_FX_RESULTS_INCOMPLETE' }
-          $resultNames = @($cases | ForEach-Object { $_.name })
-          if (@(Compare-Object -ReferenceObject $expected -DifferenceObject $resultNames -CaseSensitive).Count -ne 0) { throw 'BETA18_FX_RESULTS_MISMATCH' }
-          @{ sourceCommit=$env:EXPECTED_SOURCE_SHA; tests=$resultNames; pass=$true; scope='TARGETED_SIX_FX_CTESTS_NOT_FULL_CTEST' } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence 'receipt.json') -Encoding utf8
-      - name: Store exact Beta18 FX CTest evidence
-        if: ${{ always() && needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.18' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: Beta18-exact-FX-CTest-${{ github.event.pull_request.head.sha }}
-          path: beta18-fx-evidence/
-          if-no-files-found: error
-          retention-days: 30
       - name: Canonical portable package and approved FactoryFX inventory
         shell: pwsh
         run: |
@@ -495,6 +458,59 @@ jobs:
         run: |
           & ./scripts/verify_native_mixer_normal_launch.ps1 -OutputDir dist -EvidenceDir native-startup-evidence -ExpectedSha $env:EXPECTED_SOURCE_SHA -NativeSvgField
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # The no-argument startup fixture requires a genuinely absent machine
+      # AppData tree. Real VST scan/crash tests legitimately create its
+      # quarantine directory; run them only after startup has finished.
+      # No machine or user-data deletion, and the downstream Setup job starts
+      # on a separate hosted runner. Portable upload remains gated on all six.
+      - name: Qualify the exact Windows Beta18 FX persistence and VST3 worker
+        if: ${{ needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.18' }}
+        shell: pwsh
+        run: |
+          $expected = @('NativePluginCatalogScanFolderPersistence','P0DynamicMixerSessionDocumentAndCrashSafeRecovery','P0LivePortableMixerSaveOverwriteAndRecovery','WavesVst3IdentityAndStartupCrashRecovery','Vst3WaveShellHostContextOrderingFixture','ProductVst3RuntimeProcessStateHangCrash')
+          $selection = '^(' + ($expected -join '|') + ')$'
+          $evidence = Join-Path $PWD 'beta18-fx-evidence'
+          New-Item -ItemType Directory -Force -Path $evidence | Out-Null
+          cmake --build build --config Release --parallel 2 --target ARMixDurableMixerSessionTests ARMixPluginCatalogTests ARMixVst3StartupSafetyTests runtime_vst3_process_test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $listed = ctest --test-dir build -C Release --show-only=json-v1 -R $selection
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $listed | Set-Content -LiteralPath (Join-Path $evidence 'selected-tests.json') -Encoding utf8
+          $names = @(($listed | Out-String | ConvertFrom-Json).tests | ForEach-Object { $_.name })
+          if ($names.Count -ne 6 -or @(Compare-Object -ReferenceObject $expected -DifferenceObject $names -CaseSensitive).Count -ne 0) { throw 'BETA18_EXACT_SIX_FX_TESTS_REQUIRED' }
+          $junit = Join-Path $evidence 'results.xml'
+          ctest --test-dir build -C Release --output-on-failure --output-junit $junit -R $selection
+          $result = $LASTEXITCODE
+          if (Test-Path -LiteralPath build/Testing/Temporary/LastTest.log) {
+            Copy-Item -LiteralPath build/Testing/Temporary/LastTest.log -Destination $evidence
+          }
+          if ($result -ne 0) { exit $result }
+          if (!(Test-Path -LiteralPath $junit -PathType Leaf)) { throw 'BETA18_FX_RESULTS_MISSING' }
+          [xml]$report = Get-Content -LiteralPath $junit -Raw
+          $cases = @($report.SelectNodes('//testcase'))
+          if ($cases.Count -ne 6 -or @($report.SelectNodes('//testcase/failure | //testcase/error | //testcase/skipped')).Count -ne 0) { throw 'BETA18_FX_RESULTS_INCOMPLETE' }
+          $resultNames = @($cases | ForEach-Object { $_.name })
+          if (@(Compare-Object -ReferenceObject $expected -DifferenceObject $resultNames -CaseSensitive).Count -ne 0) { throw 'BETA18_FX_RESULTS_MISMATCH' }
+          # Tests use the native machine-local scan quarantine and the build
+          # application, not the staged package. Prove the shipped application
+          # remains byte-identical to the actual app exercised by the worker.
+          $manifest = Get-Content -LiteralPath dist/BUILD_PROVENANCE.json -Raw -Encoding UTF8 | ConvertFrom-Json
+          $stagedExe = Join-Path 'dist' $manifest.executable
+          $buildExe = 'build/ARMixConsole_artefacts/Release/AR MIX Studio.exe'
+          foreach ($exe in @($stagedExe,$buildExe)) {
+            if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifest.exeSha256) { throw 'BETA18_FX_QUALIFIED_APP_PAYLOAD_CHANGED' }
+          }
+          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist -NativeMixerPrimary -NativeSvgField -BrowserRuntimeStaging
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @{ sourceCommit=$env:EXPECTED_SOURCE_SHA; exeSha256=$manifest.exeSha256; tests=$resultNames; pass=$true; scope='TARGETED_SIX_FX_CTESTS_NOT_FULL_CTEST' } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence 'receipt.json') -Encoding utf8
+      - name: Store exact Beta18 FX CTest evidence
+        if: ${{ always() && needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.18' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Beta18-exact-FX-CTest-${{ github.event.pull_request.head.sha }}
+          path: beta18-fx-evidence/
+          if-no-files-found: error
+          retention-days: 30
       - name: Store actual Windows native startup receipt and raster
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

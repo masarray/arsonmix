@@ -203,10 +203,11 @@ test('Beta.18 is standard CEF only, migration uses previously scanned Beta.16', 
  assert.match(s,/elseif\(\$nativeBeta18\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA16'\}/);
 });
 
-test('Beta.18 qualifies exactly six FX CTests with the same release application build before packaging', () => {
+test('Beta.18 qualifies exactly six FX CTests with the same release application build after clean startup and before portable upload', () => {
  const w=read('.github/workflows/native-mixer-hardware.yml');
  assert.match(w,/\$testFlag = if \(\$env:ARMIX_NATIVE_RC_VERSION -ceq '0\.5\.0-beta\.18'\) \{ 'ON' \} else \{ 'OFF' \}/);
  assert.match(w,/\$expectedTesting = if \(\$env:ARMIX_NATIVE_BETA7_RC -ceq 'true' -and \$env:ARMIX_NATIVE_RC_VERSION -ceq '0\.5\.0-beta\.18'\) \{ 'BUILD_TESTING:BOOL=ON' \} else \{ 'BUILD_TESTING:BOOL=OFF' \}/);
- assert.match(w,/--target ARMixConsole[\s\S]*--target ARMixDurableMixerSessionTests ARMixPluginCatalogTests ARMixVst3StartupSafetyTests runtime_vst3_process_test[\s\S]*--show-only=json-v1[\s\S]*BETA18_EXACT_SIX_FX_TESTS_REQUIRED[\s\S]*--output-junit[\s\S]*BETA18_FX_RESULTS_INCOMPLETE[\s\S]*TARGETED_SIX_FX_CTESTS_NOT_FULL_CTEST[\s\S]*Beta18-exact-FX-CTest-[\s\S]*Canonical portable package/);
+ assert.match(w,/--target ARMixConsole[\s\S]*--target ARMixDurableMixerSessionTests ARMixPluginCatalogTests ARMixVst3StartupSafetyTests runtime_vst3_process_test[\s\S]*--show-only=json-v1[\s\S]*BETA18_EXACT_SIX_FX_TESTS_REQUIRED[\s\S]*--output-junit[\s\S]*BETA18_FX_RESULTS_INCOMPLETE[\s\S]*BETA18_FX_QUALIFIED_APP_PAYLOAD_CHANGED[\s\S]*TARGETED_SIX_FX_CTESTS_NOT_FULL_CTEST[\s\S]*Beta18-exact-FX-CTest-[\s\S]*Upload private-to-repository pilot FIELD evidence/);
+ assert.match(w,/Canonical portable package[\s\S]*verify_native_mixer_primary_startup\.ps1[\s\S]*verify_native_mixer_normal_launch\.ps1[\s\S]*Qualify the exact Windows Beta18 FX persistence[\s\S]*Upload private-to-repository pilot FIELD evidence/);
  assert.match(w,/FIELD_PREVIEW_FULL_CTEST_NOT_RUN/);
 });
