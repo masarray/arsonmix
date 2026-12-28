@@ -265,3 +265,15 @@ test('Beta14 native preview cards retain compatibility and notarization notes af
     assert.ok(result.cards[2].nodes['[data-release-note]'].textContent.includes(mac));
   }
 });
+
+test('Beta16 native preview cards retain compatibility and notarization notes after live refresh', async()=>{
+  const old=tag(34),beta='v0.5.0-beta.16';
+  const candidate=release(34,['Linux-x86_64.tar.gz','macOS-universal.dmg']);
+  candidate.tag_name=beta;
+  candidate.assets=candidate.assets.map(a=>({...a,name:a.name.replaceAll(old,beta),browser_download_url:a.browser_download_url.replaceAll(old,beta)}));
+  for(const [lang,linux,mac] of [['en','Ubuntu 24.04','Not notarized'],['id','Ubuntu 24.04','Belum dinotarisi Apple']]){
+    const result=await render(null,[candidate],false,true,null,lang);
+    assert.ok(result.cards[1].nodes['[data-release-note]'].textContent.includes(linux));
+    assert.ok(result.cards[2].nodes['[data-release-note]'].textContent.includes(mac));
+  }
+});

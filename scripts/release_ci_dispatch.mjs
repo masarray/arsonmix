@@ -28,7 +28,11 @@ export function parsePortCommand(body) {
 // One explicit OS upload after an identical-source Windows prerelease exists.
 // No matrix, no third-party code signing, no tag creation from this command.
 const NATIVE_BETA14_SHA = '143f15feff70b3a5f2502fc5002f3ea939635e61';
+const NATIVE_BETA16_SHA = '9f619e1419e548d98a4c67534086774663fbe596';
+const NATIVE_BETA16_WINDOWS_DIGEST = 'sha256:1cb305762221574ac5d38d6b351a3e8d64de97988695251b34423393d364dec5';
 export function parsePublicPortCommand(body) {
+  const beta16=/^\/arsonmix-publish (linux|macos) v0\.5\.0-beta\.16 ([0-9a-f]{40})(?: retry ([0-9a-f]{40}))?$/.exec(typeof body==='string'?body.trim():'');
+  if(beta16) return beta16[2]===NATIVE_BETA16_SHA ? {platform:beta16[1],tag:'v0.5.0-beta.16',sha:beta16[2],branch:'main',nativeBeta16:true,...(beta16[3]?{retryOrchestrationSha:beta16[3]}:{})}:null;
   const beta=/^\/arsonmix-publish (linux|macos) v0\.5\.0-beta\.14 ([0-9a-f]{40})(?: retry ([0-9a-f]{40}))?$/.exec(typeof body==='string'?body.trim():'');
   if(beta) return beta[2]===NATIVE_BETA14_SHA ? {platform:beta[1],tag:'v0.5.0-beta.14',sha:beta[2],branch:'main',nativeBeta14:true,...(beta[3]?{retryOrchestrationSha:beta[3]}:{})}:null;
   const m=/^\/arsonmix-publish (linux|macos) (v\d+\.\d+\.\d+-alpha\.\d+) ([0-9a-f]{40})$/.exec(
@@ -159,7 +163,7 @@ export async function portDispatch({event,api}) {
   const publish=parsePublicPortCommand(event.comment.body);
   const cmd=publish || parsePortCommand(event.comment.body);
   if (!cmd) return {kind:'ignored'};
-  if(cmd.nativeBeta14){
+  if(cmd.nativeBeta14 || cmd.nativeBeta16){
     const ref=await api('/git/ref/tags/'+cmd.tag);
     if(ref?.object?.type!=='commit'||ref?.object?.sha!==cmd.sha)throw Error('PORT_STALE_TAG');
     if(cmd.retryOrchestrationSha){
@@ -198,7 +202,7 @@ export async function portDispatch({event,api}) {
       throw Error('PORT_RELEASE_SOURCE_SHA_MISMATCH');
     if(release.immutable===true)throw Error('PORT_IMMUTABLE_RELEASE_CANNOT_APPEND');
     if(!release?.assets?.some(a=>a.name?.endsWith('Windows-x64-Setup.exe')
-                                    &&a.state==='uploaded'))
+                                    &&a.state==='uploaded' && (!cmd.nativeBeta16 || a.digest===NATIVE_BETA16_WINDOWS_DIGEST)))
       throw Error('PORT_WINDOWS_ASSET_MISSING');
     const osPrefix='ArSonMix-'+cmd.tag+(cmd.platform==='linux'?'-Linux-':'-macOS-');
     if(release.assets.some(a=>a.name?.startsWith(osPrefix)))
@@ -206,14 +210,14 @@ export async function portDispatch({event,api}) {
   }
   // Workflow run-name includes platform+SHA. Avoid repeats even if an owner
   // posts a differently worded request or Actions already started.
-  const workflow=cmd.nativeBeta14?'native-beta14-port-publish.yml':'crossplatform-native-qualification.yml';
+  const workflow=cmd.nativeBeta16?'native-beta16-port-publish.yml':cmd.nativeBeta14?'native-beta14-port-publish.yml':'crossplatform-native-qualification.yml';
   const path='/actions/workflows/'+workflow+'/runs'
     +'?event=workflow_dispatch&branch='+encodeURIComponent(cmd.branch)+'&per_page=100';
   const runs=(await api(path)).workflow_runs||[];
   // A qualification run is NOT a publication. Preserve reuse/anti-duplicate
   // within each mode while allowing one later publish from the same SHA.
   const runLabel='Port '+cmd.platform+' '+(publish?cmd.tag:'QUALIFY')+' ';
-  const previous=runs.filter(r=>cmd.nativeBeta14 ? r.display_title===`Beta14 native port ${cmd.platform} 143f15fe` : (r.head_sha===cmd.sha && String(r.display_title||'').startsWith(runLabel)));
+  const previous=runs.filter(r=>cmd.nativeBeta16 ? r.display_title===`Beta16 native port ${cmd.platform} 9f619e14` : cmd.nativeBeta14 ? r.display_title===`Beta14 native port ${cmd.platform} 143f15fe` : (r.head_sha===cmd.sha && String(r.display_title||'').startsWith(runLabel)));
   if(previous.some(r=>r.status!=='completed'))
     return {kind:'skipped',reason:'OS qualification already running',...cmd};
   if(previous.some(r=>r.conclusion==='success'))
@@ -223,7 +227,7 @@ export async function portDispatch({event,api}) {
     if(previous.some(r=>r.head_sha===cmd.retryOrchestrationSha))throw Error('PORT_RETRY_REQUIRES_CHANGED_ORCHESTRATION');
   }else if(previous.length)throw Error('PORT_FAILED_SAME_SHA_REQUIRES_FIX_NOT_RETRY');
   await api('/actions/workflows/'+workflow+'/dispatches','POST',
-    {ref:cmd.branch,inputs:cmd.nativeBeta14?{platform:cmd.platform,...(cmd.retryOrchestrationSha?{retry_orchestration_sha:cmd.retryOrchestrationSha}:{})}:{platform:cmd.platform,source_branch:cmd.branch,
+    {ref:cmd.branch,inputs:(cmd.nativeBeta14||cmd.nativeBeta16)?{platform:cmd.platform,...(cmd.retryOrchestrationSha?{retry_orchestration_sha:cmd.retryOrchestrationSha}:{})}:{platform:cmd.platform,source_branch:cmd.branch,
                              expected_sha:cmd.sha,release_tag:publish?cmd.tag:''}});
   return {kind:'dispatched',...cmd};
 }
