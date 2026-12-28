@@ -373,6 +373,30 @@ class ReleaseCatalogContract(unittest.TestCase):
         self.assertEqual(mod.catalog([new, old])["platforms"]["windows"]["tag"],
                          "v0.5.0-beta.14")
 
+    def test_beta16_custody_verifier_rejects_modified_archive_and_receipts(self):
+        # Publication uses the immutable candidate rather than a reconstructed Setup.
+        receipt_spec = importlib.util.spec_from_file_location(
+            "verify_beta16_receipt", ROOT / "scripts/verify_native_beta16_receipt.py")
+        receipt = importlib.util.module_from_spec(receipt_spec)
+        receipt_spec.loader.exec_module(receipt)
+        with tempfile.TemporaryDirectory() as folder:
+            candidate = Path(folder) / "unqualified.zip"
+            candidate.write_bytes(b"not the qualified archive")
+            with self.assertRaisesRegex(ValueError, "archive SHA-256 mismatch"):
+                receipt.verify(candidate)
+        # A textual truth value cannot stand in for a tested boolean receipt.
+        with self.assertRaisesRegex(ValueError, "preservedUserFiles"):
+            receipt.require_equal({"preservedUserFiles": "true"},
+                                  {"preservedUserFiles": True}, "Migration")
+        # An unverified draft may not replace the publicly downloadable Beta.15.
+        old = release("v0.5.0-beta.15")
+        old["assets"][1]["digest"] = "sha256:e849eb69701c45be1ef50ca0db60e0270e3ca4e63fe286fe49628b6a82f24807"
+        new = release("v0.5.0-beta.16")
+        new["draft"] = True
+        new["assets"][1]["digest"] = "sha256:" + receipt.PIN["setup"]
+        self.assertEqual(mod.catalog([new, old])["platforms"]["windows"]["tag"],
+                         "v0.5.0-beta.15")
+
     def test_beta15_security_floor_never_falls_back_to_old_or_wrong_bytes(self):
         html = (ROOT / "site/index.html").read_text("utf-8")
         self.assertIn(mod.WINDOWS_MIN_MARKER, html)
