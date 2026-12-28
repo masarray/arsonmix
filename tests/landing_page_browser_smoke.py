@@ -667,6 +667,8 @@ def main():
             page.wait_for_function(
                 "document.querySelectorAll('.os-card.is-available').length === " + ("2" if held else "3"))
             browser_check(page)
+            dates = page.locator(".os-card.is-available [data-release-date]")
+            assert dates.all_inner_texts() == ["Released 8 Nov 2026 · 00:00 UTC"] * (2 if held else 3)
             counter = page.locator("#download-stat")
             counter.scroll_into_view_if_needed()
             page.wait_for_function("document.querySelectorAll('#download-stat .download-reel').length === 5")
@@ -733,6 +735,9 @@ def main():
                 if held:
                     assert localized.locator("[data-platform=windows] [data-release-link]").get_attribute("href") is None
                 assert localized.locator("#release-summary").inner_text().startswith("Siap diunduh")
+                dates = localized.locator(".os-card.is-available [data-release-date]")
+                assert dates.all_inner_texts() == ["Rilis 8 Nov 2026 · 07:00 WIB"] * (2 if held else 3)
+                assert dates.evaluate_all("els => els.every(e => e.scrollWidth <= e.clientWidth + 1 && e.dateTime === '2026-11-08T00:00:00Z')")
                 counter = localized.locator("#download-stat")
                 assert counter.is_visible()
                 assert counter.locator("strong").evaluate("el => el.firstElementChild?.textContent ?? el.textContent") == "17.137"
