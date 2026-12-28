@@ -6,6 +6,7 @@ unverified / absent OS binaries.
 """
 import argparse
 import json
+from datetime import datetime, timedelta, timezone
 from html import escape
 import os
 import re
@@ -92,6 +93,45 @@ def app_downloads(releases):
     return total if 0 < total <= 2**53 - 1 else None
 
 
+def valid_release_time(value):
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value):
+        return False
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return True
+    except ValueError:
+        return False
+
+
+def platform_release_time(release, binary, platform):
+    """The tag becomes public once published; appended native ports have their own upload time."""
+    published = release["published_at"]
+    names = {binary["name"], PROVENANCE[platform]}
+    if platform != "windows":
+        names.update({"SHA256SUMS-Linux.txt" if platform == "linux" else "SHA256SUMS-macOS.txt",
+                      f"RELEASE_TRUST-{platform}.json"})
+    appended = []
+    for asset in release["assets"]:
+        if not isinstance(asset, dict) or asset.get("name") not in names:
+            continue
+        if not signed_asset(asset, asset["name"], release["tag_name"]):
+            continue
+        created, updated = asset.get("created_at"), asset.get("updated_at")
+        if valid_release_time(created) and created > published:
+            appended.append(updated if valid_release_time(updated) and updated >= created else created)
+    return max([published, *appended])
+
+
+def format_release_date(published, indonesia=False):
+    instant = datetime.fromisoformat(published.replace("Z", "+00:00"))
+    if indonesia:
+        instant = instant.astimezone(timezone(timedelta(hours=7)))
+    months = ("Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des" if indonesia else
+              "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec").split()
+    return (f"{'Rilis' if indonesia else 'Released'} {instant.day} {months[instant.month - 1]} "
+            f"{instant.year} · {instant:%H:%M} {'WIB' if indonesia else 'UTC'}")
+
+
 def catalog(releases):
     if not isinstance(releases, list):
         raise ValueError("Release API response must be an array")
@@ -106,7 +146,7 @@ def catalog(releases):
         tag, assets = release.get("tag_name"), release.get("assets")
         if (not isinstance(tag, str) or not TAG.fullmatch(tag) or
                 not isinstance(assets, list) or
-                not isinstance(release.get("published_at"), str) or
+                not valid_release_time(release.get("published_at")) or
                 not isinstance(release.get("target_commitish"), str) or
                 not SHA.fullmatch(release["target_commitish"])):
             continue
@@ -136,7 +176,7 @@ def catalog(releases):
                     "tag": tag, "name": name, "url": a["browser_download_url"],
                     "size": a["size"], "sha256": DIGEST.fullmatch(a["digest"]).group(1),
                     "prerelease": bool(release.get("prerelease")),
-                    "publishedAt": release["published_at"],
+                    "publishedAt": platform_release_time(release, a, platform),
                 }
                 break
     return {"schemaVersion": 1, "platforms": selected, "appDownloads": app_downloads(releases)}
@@ -224,8 +264,7 @@ def hydrate_landing(html_source, verified):
                 type(size) is not int or size < 2097152 or
                 not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{64}", sha) or
                 type(item.get("prerelease")) is not bool or
-                not isinstance(published, str) or
-                not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", published)):
+                not valid_release_time(published)):
             raise ValueError("Unverified download cannot be embedded: " + platform)
         attrib = {
             "release-tag": tag, "release-name": name,
@@ -265,6 +304,11 @@ def hydrate_landing(html_source, verified):
             card = card.replace(old, new, 1)
         card = replace_plain_text(card, '<span data-link-label>', '</span>', label)
         card = replace_plain_text(card, '<div class="os-note" data-release-note>', '</div>', note)
+        date_slot = '<time class="os-release-date" data-release-date hidden></time>'
+        if card.count(date_slot) != 1:
+            raise ValueError("Landing release-date slot changed: " + platform)
+        card = card.replace(date_slot, '<time class="os-release-date" data-release-date datetime="' +
+                            escape(published, quote=True) + '">' + format_release_date(published) + '</time>', 1)
         rendered = rendered[:left] + card + rendered[right:]
         available.append((platform, tag))
     if available:

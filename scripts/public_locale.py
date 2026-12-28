@@ -329,6 +329,10 @@ def publish_home_locale(destination):
     html = html.replace('<a class="header-cta"', '<a class="locale-switch" href="./id/?lang=id" lang="id" aria-label="Bahasa Indonesia">ID</a><a class="header-cta"', 1)
     home.write_text(html, encoding="utf-8")
     localized = localize_copy(html).replace('<html lang="en">','<html lang="id">',1).replace('content="en_US"','content="id_ID"',1)
+    # Keep the machine-readable UTC instant, but show Indonesian users WIB.
+    from build_release_catalog import format_release_date
+    localized = re.sub(r'(<time class="os-release-date" data-release-date datetime="([^"]+)">)[^<]*(</time>)',
+                       lambda m: m[1] + format_release_date(m[2], indonesia=True) + m[3], localized)
     localized = localized.replace('href="./id/?lang=id" lang="id" aria-label="Bahasa Indonesia">ID','href="../?lang=en" lang="en" aria-label="English">EN')
     localized = localized.replace('href="./id/learn/" lang="id"', 'href="../learn/" lang="en"')
     localized = localized.replace('href="./id/learn/"', 'href="../learn/"')
