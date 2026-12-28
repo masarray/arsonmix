@@ -664,3 +664,30 @@ test('Beta16 native macOS retry requires new reviewed orchestration and previous
   assert.equal((await portDispatch({event,api:makeApi([{...run,conclusion:'success'}])})).kind,'skipped');
   assert.equal((await portDispatch({event,api:makeApi([run],retry,[{name:'ArSonMix-'+tag+'-macOS-universal.dmg',state:'uploaded',digest:'sha256:1cb305762221574ac5d38d6b351a3e8d64de97988695251b34423393d364dec5'}])})).kind,'skipped');
 });
+
+
+test('Beta17 port-only publication requires canonical corrected source and intact Beta16 Windows', async()=>{
+  const sha='8a8f591b6c524a4c596f44d8926fd079577179a2',tag='v0.5.0-beta.17',main='a'.repeat(40);
+  assert.equal(parsePublicPortCommand('/arsonmix-publish linux '+tag+' '+SHA),null);
+  const calls=[];
+  const event=ev('/arsonmix-publish linux '+tag+' '+sha);
+  const makeApi=(valid=true,windows=true)=>async(path,method='GET',data)=>{
+    calls.push({path,method,data});
+    if(path==='/git/ref/heads/main')return {object:{sha:main}};
+    if(path==='/compare/'+sha+'...'+main)return {status:valid?'ahead':'diverged',behind_by:valid?0:1};
+    if(path.startsWith('/issues/450/comments'))return [];
+    if(path==='/releases/tags/v0.5.0-beta.16')return {target_commitish:'9f619e1419e548d98a4c67534086774663fbe596',draft:false,assets:[{name:'ArSonMix-v0.5.0-beta.16-Windows-x64-Setup.exe',state:'uploaded',digest:windows?'sha256:1cb305762221574ac5d38d6b351a3e8d64de97988695251b34423393d364dec5':'sha256:'+'0'.repeat(64)}]};
+    if(path==='/releases/tags/'+tag)throw Error('GITHUB_API_404');
+    if(path.includes('/native-beta17-port-publish.yml/runs?'))return {workflow_runs:[]};
+    if(path==='/actions/workflows/native-beta17-port-publish.yml/dispatches')return null;
+    throw Error(path);
+  };
+  await assert.rejects(portDispatch({event,api:makeApi(false)}),/PORT_SOURCE_NOT_CANONICAL/);
+  await assert.rejects(portDispatch({event,api:makeApi(true,false)}),/PORT_WINDOWS_BASELINE_MISMATCH/);
+  assert.equal((await portDispatch({event,api:makeApi()})).kind,'dispatched');
+  assert.deepEqual(calls.at(-1).data,{ref:'main',inputs:{platform:'linux'}});
+  const wf=readFileSync(new URL('../.github/workflows/native-beta17-port-publish.yml',import.meta.url),'utf8');
+  assert.match(wf,/needs: \[native, linux-runtime\]/);
+  assert.match(wf,/--prerelease --latest=false/);
+  assert.doesNotMatch(wf,/--clobber|ARMIX_RELEASE_TAG=/);
+});

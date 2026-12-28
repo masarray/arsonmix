@@ -54,6 +54,7 @@
         || !/^[a-f0-9]{64}$/.test(data.sha256)
         || !Number.isSafeInteger(data.size) || data.size < 2097152
         || typeof data.name !== "string" || unsafe.test(data.name.toLowerCase())) return false;
+    if (platform === "windows" && data.tag === "v0.5.0-beta.17") return false;
     if (platform === "windows" && windowsMinRelease) {
       if (!versionParts(windowsMinRelease) || compareTags(data.tag, windowsMinRelease) < 0) return false;
       if (data.tag === "v0.5.0-beta.16" && (data.sha256 !== beta16SetupSha || !data.name.endsWith("-Setup.exe"))) return false;
@@ -211,8 +212,15 @@
           || !/^[a-f0-9]{40}$/.test(release.target_commitish)
           || !Array.isArray(release.assets)) continue;
       const tag = release.tag_name, assets = release.assets;
-      if (assets.filter(a => signedAsset(a, "SHA256SUMS.txt", tag)).length !== 1) continue;
+      const nativeOnly = tag === "v0.5.0-beta.17";
+      if (nativeOnly && (release.target_commitish !== "8a8f591b6c524a4c596f44d8926fd079577179a2" || !release.prerelease)) continue;
+      if (!nativeOnly && assets.filter(a => signedAsset(a, "SHA256SUMS.txt", tag)).length !== 1) continue;
       for (const platform of keys) {
+        if (nativeOnly) {
+          if (platform === "windows") continue;
+          const sums = platform === "linux" ? "SHA256SUMS-Linux.txt" : "SHA256SUMS-macOS.txt";
+          if ([sums, "RELEASE_TRUST-" + platform + ".json"].some(name => assets.filter(a => signedAsset(a, name, tag)).length !== 1)) continue;
+        }
         if (assets.filter(a => signedAsset(a, provenance[platform], tag)).length !== 1) continue;
         for (const suffix of suffixes[platform]) {
           const name = "ArSonMix-" + tag + "-" + suffix;
@@ -268,7 +276,7 @@
     link.removeAttribute("tabindex");
     link.setAttribute("aria-label", tr("Download verified ", "Unduh paket terverifikasi ") + item.name);
     const stage = tagPattern.exec(item.tag)?.[4];
-    const nativePortPreview = ["v0.5.0-beta.14", "v0.5.0-beta.16"].includes(item.tag) && card.dataset.platform !== "windows";
+    const nativePortPreview = ["v0.5.0-beta.14", "v0.5.0-beta.16", "v0.5.0-beta.17"].includes(item.tag) && card.dataset.platform !== "windows";
     const stageLabel = nativePortPreview ? (card.dataset.platform === "linux"
       ? tr(" · Native preview · Ubuntu 24.04 · Extract and open", " · Versi uji · Ubuntu 24.04 · Ekstrak lalu buka")
       : tr(" · Native preview · macOS 13.3+ target · Not notarized", " · Versi uji · Target macOS 13.3+ · Belum dinotarisi Apple")) : {

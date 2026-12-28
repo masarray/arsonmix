@@ -277,3 +277,25 @@ test('Beta16 native preview cards retain compatibility and notarization notes af
     assert.ok(result.cards[2].nodes['[data-release-note]'].textContent.includes(mac));
   }
 });
+
+
+test('Beta17 native-only live refresh accepts exact-source OS receipts and keeps Windows separate', async()=>{
+  const old=tag(34),beta='v0.5.0-beta.17';
+  const candidate=release(34,['Linux-x86_64.tar.gz','macOS-universal.dmg']);
+  candidate.tag_name=beta;
+  candidate.target_commitish='8a8f591b6c524a4c596f44d8926fd079577179a2';
+  candidate.prerelease=true;
+  candidate.assets=candidate.assets.map(a=>({...a,name:a.name.replaceAll(old,beta),browser_download_url:a.browser_download_url.replaceAll(old,beta)}));
+  const sidecar=candidate.assets.find(a=>a.name==='SHA256SUMS.txt');
+  assert.ok(sidecar);
+  candidate.assets=candidate.assets.filter(a=>a!==sidecar);
+  for(const name of ['SHA256SUMS-Linux.txt','SHA256SUMS-macOS.txt','RELEASE_TRUST-linux.json','RELEASE_TRUST-macos.json'])
+    candidate.assets.push({...sidecar,name,browser_download_url:'https://github.com/masarray/arsonmix/releases/download/'+beta+'/'+name});
+  const result=await render(null,[candidate],false,true,null,'en');
+  assert.ok(result.cards[1].nodes['[data-release-note]'].textContent.includes('Ubuntu 24.04'));
+  assert.ok(result.cards[2].nodes['[data-release-note]'].textContent.includes('Not notarized'));
+  assert.equal(result.cards[0].nodes['[data-release-link]'].href,undefined);
+  candidate.assets=candidate.assets.filter(a=>a.name!=='RELEASE_TRUST-macos.json');
+  const partial=await render(null,[candidate],false,true,null,'en');
+  assert.equal(partial.cards[2].nodes['[data-release-link]'].href,undefined);
+});

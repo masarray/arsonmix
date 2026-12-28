@@ -110,9 +110,18 @@ def catalog(releases):
                 not isinstance(release.get("target_commitish"), str) or
                 not SHA.fullmatch(release["target_commitish"])):
             continue
-        if sum(signed_asset(a, "SHA256SUMS.txt", tag) for a in assets) != 1:
+        native_only = tag == "v0.5.0-beta.17"
+        if native_only and (release["target_commitish"] != "8a8f591b6c524a4c596f44d8926fd079577179a2" or not release.get("prerelease")):
+            continue
+        if not native_only and sum(signed_asset(a, "SHA256SUMS.txt", tag) for a in assets) != 1:
             continue
         for platform, suffixes in SUFFIXES.items():
+            if native_only:
+                if platform == "windows":
+                    continue
+                sums = "SHA256SUMS-Linux.txt" if platform == "linux" else "SHA256SUMS-macOS.txt"
+                if any(sum(signed_asset(a, name, tag) for a in assets) != 1 for name in (sums, f"RELEASE_TRUST-{platform}.json")):
+                    continue
             if selected[platform] is not None:
                 continue
             if sum(signed_asset(a, PROVENANCE[platform], tag) for a in assets) != 1:
@@ -239,7 +248,7 @@ def hydrate_landing(html_source, verified):
                   "rc": " · Release candidate"}.get(tag.partition("-")[2].partition(".")[0], "")
                  if item["prerelease"] else "") +
                 (" · Extract ZIP, run Setup" if label == "Download installer ZIP" else ""))
-        if tag in ("v0.5.0-beta.14", "v0.5.0-beta.16") and platform != "windows":
+        if tag in ("v0.5.0-beta.14", "v0.5.0-beta.16", "v0.5.0-beta.17") and platform != "windows":
             note = tag + " · " + format(size / 1048576, ".1f") + " MB" + (
                 " · Native preview · Ubuntu 24.04 · Extract and open" if platform == "linux" else
                 " · Native preview · macOS 13.3+ target · Not notarized")
