@@ -1,0 +1,180 @@
+name: Beta16 exact application - protected-volume Defender scan
+on:
+  push:
+    branches: [qualification/beta16-app-9f619e1-av]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  scan:
+    name: Verify immutable input ${{ matrix.kind }} (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-11-arm
+            kind: beta16-app
+            artifact: 18017570743
+            digest: b6e7f903759cdb740f90ae0f80a4cb8fb30fff1633ec52e4366801cc886e717c
+            source: 9f619e1419e548d98a4c67534086774663fbe596
+    steps:
+      - name: Verify scan engine and update signatures
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $state = Get-MpComputerStatus
+          if (-not $state.AMServiceEnabled -or -not $state.AntivirusEnabled -or -not $state.RealTimeProtectionEnabled) { throw 'ANTIVIRUS_SCAN_UNAVAILABLE' }
+          $platform = Get-ChildItem -LiteralPath "$env:ProgramData\Microsoft\Windows Defender\Platform" -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | ForEach-Object { Join-Path $_.FullName 'MpCmdRun.exe' } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $platform) { $platform = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe' }
+          if (-not (Test-Path -LiteralPath $platform)) { throw 'ANTIVIRUS_CLI_UNAVAILABLE' }
+          # Direct official MMPC service instead of the failed WMI/RPC cmdlet.
+          & $platform -SignatureUpdate -MMPC
+          $updateCode = $LASTEXITCODE
+          Write-Host "DEFENDER_UPDATE_RESULT $updateCode"
+          $state = Get-MpComputerStatus
+          if (-not $state.AMServiceEnabled -or -not $state.AntivirusEnabled -or -not $state.RealTimeProtectionEnabled) { throw 'ANTIVIRUS_SCAN_UNAVAILABLE' }
+          if (-not $state.AntivirusSignatureVersion -or -not $state.AntivirusSignatureLastUpdated) { throw 'ANTIVIRUS_SIGNATURE_UNKNOWN' }
+          if ($updateCode -ne 0 -and $state.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-1)) { throw 'ANTIVIRUS_UPDATE_FAILED_AND_SIGNATURE_STALE' }
+          if ($updateCode -ne 0) { Write-Warning 'Update failed; testing only with independently verified signatures less than 24 hours old.' }
+          "MP_COMMAND=$platform" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $state | Select-Object AMProductVersion, AMEngineVersion, AntivirusSignatureVersion, AntivirusSignatureLastUpdated, AntivirusEnabled, RealTimeProtectionEnabled | Format-List
+          if ($state.AntivirusSignatureLastUpdated -lt (Get-Date).AddDays(-3)) { throw 'ANTIVIRUS_SIGNATURE_STALE' }
+      - name: Provision dedicated temporary NTFS scan volume; never modify host exclusions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vhd = Join-Path $env:RUNNER_TEMP ("arsonmix-audit-" + [guid]::NewGuid().ToString('N') + ".vhdx")
+          if (Test-Path -LiteralPath $vhd) { throw 'TEMP_VOLUME_ALREADY_EXISTS' }
+          $script = Join-Path $env:RUNNER_TEMP 'create-arsonmix-audit-vhd.txt'
+          @("create vdisk file=`"$vhd`" maximum=2048 type=expandable","exit") | Set-Content -LiteralPath $script -Encoding ascii
+          & diskpart.exe /s $script
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $vhd -PathType Leaf)) { throw 'ISOLATED_SCAN_VHD_CREATE_FAILED' }
+          "ARSON_SCAN_VHD=$vhd" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $image = Mount-DiskImage -ImagePath $vhd -StorageType VHDX -Access ReadWrite -PassThru
+          $disk = @($image | Get-Disk)
+          # Format only the newly created virtual image, never any named physical host disk.
+          if ($disk.Count -ne 1 -or $disk[0].IsBoot -or $disk[0].IsSystem -or $disk[0].PartitionStyle -ne 'RAW' -or $disk[0].Size -ne 2GB) { throw 'ISOLATED_SCAN_DISK_IDENTITY_MISMATCH' }
+          $number = $disk[0].Number
+          $disk[0] | Initialize-Disk -PartitionStyle GPT
+          $partition = New-Partition -DiskNumber $number -UseMaximumSize -AssignDriveLetter
+          $volume = Format-Volume -Partition $partition -FileSystem NTFS -NewFileSystemLabel "ArsonSecurityAudit" -Confirm:$false
+          $letter = $partition.DriveLetter
+          if (-not $letter -or $letter -in @('C','D') -or $volume.FileSystemLabel -ne 'ArsonSecurityAudit') { throw 'ISOLATED_SCAN_VOLUME_IDENTITY_MISMATCH' }
+          $root = Join-Path ('{0}:\' -f $letter) 'browser-audit-${{ matrix.artifact }}'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $check = (& $env:MP_COMMAND -CheckExclusion -Path $root | Out-String)
+          $code = $LASTEXITCODE
+          Write-Host $check
+          if ($code -ne 1 -or $check -notmatch '(?i)is not excluded') { throw 'SCAN_COVERAGE_UNVERIFIED_OR_EXCLUDED' }
+          "ARSON_SCAN_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # CheckExclusion is expected to return 1 for protected paths. Do not let the shell wrapper interpret that verified success as a step failure.
+          exit 0
+      - name: Verify exact Beta16 app without execution
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT: ${{ matrix.artifact }}
+          EXPECTED_DIGEST: ${{ matrix.digest }}
+          EXPECTED_SOURCE: ${{ matrix.source }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:ARSON_SCAN_ROOT
+          $zip = Join-Path $root 'input.zip'
+          $payload = Join-Path $root 'payload'
+          $url = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:ARTIFACT/zip"
+          $start = Get-Date
+          try {
+            curl.exe --silent --show-error --fail --location --max-time 180 --header "Authorization: Bearer $env:GH_TOKEN" --header 'Accept: application/vnd.github+json' --output $zip $url
+            if ($LASTEXITCODE -ne 0) { throw 'ARTIFACT_DOWNLOAD_FAILED' }
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED_DIGEST) { throw 'ARTIFACT_DIGEST_MISMATCH' }
+            Write-Host "EXACT_INPUT_ARCHIVE $env:EXPECTED_DIGEST"
+            Expand-Archive -LiteralPath $zip -DestinationPath $payload
+            $all = @(Get-ChildItem -LiteralPath $payload -Recurse -File)
+            if (!$all.Count) { throw 'EMPTY_INPUT' }
+            if ($env:KIND -eq 'beta16-app') {
+              $manifest = @($all | Where-Object Name -eq 'BUILD_PROVENANCE.json')
+              if ($manifest.Count -ne 1) { throw 'APP_MANIFEST_MISSING' }
+              $proof = Get-Content -LiteralPath $manifest[0].FullName -Raw | ConvertFrom-Json
+              if ($proof.sourceCommit -cne $env:EXPECTED_SOURCE) { throw 'APP_SOURCE_MISMATCH' }
+              $exe = @($all | Where-Object { $_.Extension -eq '.exe' -and (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $proof.exeSha256 })
+              if ($exe.Count -ne 1 -or $proof.exeSha256 -cne '393d280471c765c0952ac63149b85f6740737613c1f77be80001e7cc0afaf6a3') { throw 'APP_EXE_MISSING_OR_HASH_MISMATCH' }
+              Write-Host "BETA15_EXE_SHA256 $($proof.exeSha256)"
+            } else { throw 'UNKNOWN_INPUT' }
+            $hashes = @{}
+            foreach ($target in @($payload) + @($all.FullName)) {
+              $check = (& $env:MP_COMMAND -CheckExclusion -Path $target | Out-String)
+              $code = $LASTEXITCODE
+              if ($code -ne 1 -or $check -notmatch '(?i)is not excluded') { throw 'SCAN_COVERAGE_UNVERIFIED_OR_EXCLUDED' }
+            }
+            foreach ($file in $all) { $hashes[$file.FullName] = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash }
+            Write-Host 'DEFENDER_SCAN_PATHS_NOT_EXCLUDED'
+            & $env:MP_COMMAND -Scan -ScanType 3 -File $payload
+            if ($LASTEXITCODE -ne 0) { throw "TARGETED_ANTIVIRUS_SCAN_FAILED_OR_DETECTED_$LASTEXITCODE" }
+            foreach ($file in $all) {
+              if (!(Test-Path -LiteralPath $file.FullName -PathType Leaf) -or (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -cne $hashes[$file.FullName]) { throw 'INPUT_CHANGED_OR_QUARANTINED' }
+            }
+            $archiveDisabled = (Get-MpPreference).DisableArchiveScanning
+            if ($null -eq $archiveDisabled) { throw 'ARCHIVE_SCAN_POLICY_UNKNOWN' }
+            Write-Host "DEFENDER_DISABLE_ARCHIVE_SCANNING $archiveDisabled"
+            $check = (& $env:MP_COMMAND -CheckExclusion -Path $zip | Out-String)
+            $code = $LASTEXITCODE
+            if ($code -ne 1 -or $check -notmatch '(?i)is not excluded') { throw 'ARCHIVE_EXCLUSION_UNVERIFIED' }
+            if (-not $archiveDisabled) {
+              & $env:MP_COMMAND -Scan -ScanType 3 -File $zip
+              if ($LASTEXITCODE -ne 0) { throw 'TARGETED_ARCHIVE_SCAN_FAILED_OR_DETECTED' }
+              Write-Host 'INPUT_ARCHIVE_SCAN_COMPLETED'
+            }
+            # Explicitly extract and scan nested ZIPs regardless of Defender archive policy.
+            $nestedRoot = Join-Path $root 'nested'
+            $queue = [System.Collections.Generic.Queue[string]]::new()
+            foreach ($archive in @(Get-ChildItem -LiteralPath $payload -Recurse -File | Where-Object Extension -eq '.zip')) { $queue.Enqueue($archive.FullName) }
+            $otherArchives = @(Get-ChildItem -LiteralPath $payload -Recurse -File | Where-Object { $_.Name -match '(?i)\.(7z|rar|tar|gz|tgz|xz|bz2|cab|iso|dmg)\z' })
+            if ($otherArchives.Count) { throw 'UNINSPECTED_ARCHIVE_FORMAT' }
+            $archiveCount = 0
+            $nestedHashes = @{}
+            while ($queue.Count) {
+              $archiveCount++
+              if ($archiveCount -gt 16) { throw 'NESTED_ARCHIVE_LIMIT' }
+              $archive = $queue.Dequeue()
+              $dest = Join-Path $nestedRoot "$archiveCount"
+              Expand-Archive -LiteralPath $archive -DestinationPath $dest
+              $nestedFiles = @(Get-ChildItem -LiteralPath $dest -Recurse -File)
+              if (!$nestedFiles.Count) { throw 'EMPTY_NESTED_ARCHIVE' }
+              foreach ($target in @($dest) + @($nestedFiles.FullName)) {
+                $check = (& $env:MP_COMMAND -CheckExclusion -Path $target | Out-String)
+                $code = $LASTEXITCODE
+                if ($code -ne 1 -or $check -notmatch '(?i)is not excluded') { throw 'NESTED_SCAN_COVERAGE_UNVERIFIED_OR_EXCLUDED' }
+              }
+              foreach ($file in $nestedFiles) {
+                $nestedHashes[$file.FullName] = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+                if ($file.Extension -eq '.zip') { $queue.Enqueue($file.FullName) }
+                elseif ($file.Name -match '(?i)\.(7z|rar|tar|gz|tgz|xz|bz2|cab|iso|dmg)\z') { throw 'UNINSPECTED_NESTED_ARCHIVE_FORMAT' }
+              }
+              & $env:MP_COMMAND -Scan -ScanType 3 -File $dest
+              if ($LASTEXITCODE -ne 0) { throw 'TARGETED_NESTED_SCAN_FAILED_OR_DETECTED' }
+            }
+            foreach ($file in $nestedHashes.Keys) {
+              if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -cne $nestedHashes[$file]) { throw 'NESTED_INPUT_CHANGED_OR_QUARANTINED' }
+            }
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:EXPECTED_DIGEST) { throw 'ARCHIVE_CHANGED_OR_QUARANTINED' }
+            Write-Host "NESTED_ARCHIVES_EXTRACTED_AND_SCANNED $archiveCount files=$($nestedHashes.Count)"
+            $state = Get-MpComputerStatus
+            if (-not $state.AntivirusEnabled -or -not $state.RealTimeProtectionEnabled) { throw 'ANTIVIRUS_SCAN_UNAVAILABLE' }
+          } finally {
+            $events = @(Get-MpThreatDetection | Where-Object { ($_.Resources -join ' ') -like "*browser-audit-$env:ARTIFACT*" -and $_.InitialDetectionTime -ge $start.AddMinutes(-1) })
+            foreach ($event in $events) { $event | Select-Object ThreatID,InitialDetectionTime,ActionSuccess,ThreatStatusID,Resources | Format-List }
+            if ($events.Count -ne 0) { throw 'ARTIFACT_ANTIVIRUS_DETECTION' }
+          }
+          Write-Host "TARGETED_BETA15_INPUT_NO_DETECTIONS_OBSERVED $env:KIND $($all.Count)"
+      - name: Dismount only the disposable scan VHD
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:ARSON_SCAN_VHD -and (Test-Path -LiteralPath $env:ARSON_SCAN_VHD -PathType Leaf)) {
+            $img = Get-DiskImage -ImagePath $env:ARSON_SCAN_VHD -ErrorAction SilentlyContinue
+            if ($img -and $img.Attached) { Dismount-DiskImage -ImagePath $env:ARSON_SCAN_VHD }
+            Remove-Item -LiteralPath $env:ARSON_SCAN_VHD -Force
+          }
