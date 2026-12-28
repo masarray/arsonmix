@@ -111,7 +111,7 @@ def catalog(releases):
                 not SHA.fullmatch(release["target_commitish"])):
             continue
         native_only = tag == "v0.5.0-beta.17"
-        if native_only and (release["target_commitish"] != "027339ecdc30ec19baa3d061e9320416904daef3" or not release.get("prerelease")):
+        if native_only and (release["target_commitish"] != "2650efbe2f8a8c58c2acbd8400c63136bb1c7317" or not release.get("prerelease")):
             continue
         if not native_only and sum(signed_asset(a, "SHA256SUMS.txt", tag) for a in assets) != 1:
             continue

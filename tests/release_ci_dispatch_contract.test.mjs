@@ -667,7 +667,7 @@ test('Beta16 native macOS retry requires new reviewed orchestration and previous
 
 
 test('Beta17 port-only publication requires canonical corrected source and intact Beta16 Windows', async()=>{
-  const sha='027339ecdc30ec19baa3d061e9320416904daef3',tag='v0.5.0-beta.17',main='a'.repeat(40);
+  const sha='2650efbe2f8a8c58c2acbd8400c63136bb1c7317',tag='v0.5.0-beta.17',main='a'.repeat(40);
   assert.equal(parsePublicPortCommand('/arsonmix-publish linux '+tag+' '+SHA),null);
   const calls=[];
   const event=ev('/arsonmix-publish linux '+tag+' '+sha);

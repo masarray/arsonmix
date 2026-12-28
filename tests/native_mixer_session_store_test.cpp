@@ -4965,6 +4965,7 @@ int main(int argc,char** argv){
     maonoSaved.binding.outputNames={"Legacy Main 1","Legacy Main 2"};
     maonoSaved.outputs={2,0,1,-1,-1,false};
     maonoSaved.resumeMain=true;
+    maonoSaved.masterMute=false; // explicit listening intent, not makeSession()'s muted baseline
     auto liveMaono=maono;
     liveMaono.outputNames={"Maono HP Out 1","Maono HP Out 2",
         "Maono VC Out 1","Maono VC Out 2","Maono VC Out 3","Maono VC Out 4",
@@ -5036,6 +5037,10 @@ int main(int argc,char** argv){
         coldField,liveMaono,8,BindingMode::verifiedAsioRestart).valid());
     auto coldStop=coldField;coldStop.resumeMain=false;
     assert(!MixerDeviceBindingPolicy::projectColdAsioMain(coldStop,liveMaono,8));
+    auto coldMuted=coldField;coldMuted.masterMute=true;
+    const auto coldMutedBefore=Codec::encode(coldMuted);
+    assert(!MixerDeviceBindingPolicy::projectColdAsioMain(coldMuted,liveMaono,8));
+    assert(Codec::encode(coldMuted)==coldMutedBefore);
     auto coldConflict=coldField;coldConflict.externalOutputs.front().left=0;
     assert(!MixerDeviceBindingPolicy::projectColdAsioMain(coldConflict,liveMaono,8));
     auto coldUnnamed=coldField;coldUnnamed.binding.outputNames.clear();
