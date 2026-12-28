@@ -29,7 +29,7 @@ Mix your microphone, music and instruments in one place. Balance volume, add eff
 
 
 
-**Windows Native Beta.15** improves audio continuity while playing music in the built-in browser, including simultaneous microphone use. Audio capture scheduling, delivery, and recovery from confirmed packet loss are improved; Signal Check helps diagnose audio gaps and excessive output levels. All Beta.14 features remain, including Audio Assistant, Enhancer V1/V2 and both mixer skins. Standard CEF runtime; experimental Shields is not included. [Release notes](https://github.com/masarray/arsonmix/releases/tag/v0.5.0-beta.15).
+**Windows Native Beta.16** improves external VST3/WaveShell discovery, keeps complete mixer FX settings during Save and Close, and improves recovery from recurring built-in Browser scheduling gaps. Scan runs without blocking the mixer; known effects remain available. All Beta.15 features remain, including Audio Assistant, Enhancer V1/V2 and both mixer skins. Standard CEF runtime; experimental Shields is not included. [Release notes](https://github.com/masarray/arsonmix/releases/tag/v0.5.0-beta.16).
 
 ## Learn with ArSonMix Academy
 
@@ -114,7 +114,7 @@ Sample rate and buffer size are configurable in Audio Setup according to the aud
 <details>
 <summary>Compatibility and release information</summary>
 
-Windows is the primary release platform; earlier Linux/macOS builds have their own feature sets. Native Windows Beta.15 uses the bundled BrowserRuntime and does not require Microsoft Edge WebView2. Older WebView releases have separate requirements. For updates, keep a backup of saved `.smix` sessions. Current ASIO operation uses one primary ASIO audio interface. See [release notes](https://github.com/masarray/arsonmix/releases) for version-specific details.
+Windows is the primary release platform; earlier Linux/macOS builds have their own feature sets. Native Windows Beta.16 uses the bundled BrowserRuntime and does not require Microsoft Edge WebView2. Older WebView releases have separate requirements. For updates, keep a backup of saved `.smix` sessions. Current ASIO operation uses one primary ASIO audio interface. See [release notes](https://github.com/masarray/arsonmix/releases) for version-specific details.
 
 </details>
 
