@@ -4,6 +4,7 @@
 #endif
 #include <cassert>
 #include <iostream>
+#include <memory>
 #include <string_view>
 #include "../src/NativeMixerSessionStore.h"
 #include "../src/NativeMixerSessionFxIdentity.h"
@@ -375,7 +376,7 @@ static void outputOnlyNativeStartup() {
     // ChannelId session, its FX/WIRE bus and physical zero output are valid.
     FixtureDevice playback;
     playback.inputMask.clear();
-    LiveDryRoutingLab mixer;
+    auto mixerStorage=std::make_unique<LiveDryRoutingLab>();auto& mixer=*mixerStorage;
     juce::AudioPluginFormatManager formats;
     mixer.prepareDevice(&playback);
     assert(mixer.startUnpatchedSession(true,false,0,formats,48000.,480).isEmpty());
@@ -470,7 +471,7 @@ static void nativeDeviceRecovery() {
         assert(first&&durable&&*first&&*durable&&(*first)->instanceId!=second.instanceId&&(*durable)->instanceId==second.instanceId);
     }
     {
-        LiveDryRoutingLab fresh;
+        auto freshStorage=std::make_unique<LiveDryRoutingLab>();auto& fresh=*freshStorage;
         fresh.prepareDevice(&device);
         assert(fresh.startUnpatchedSession(true,false,0,formats,48000.,480).isEmpty());
         assert(fresh.ready() && !fresh.hasExplicitRoute());
@@ -523,7 +524,7 @@ static void nativeDeviceRecovery() {
 
     }
 
-    LiveDryRoutingLab mixer;
+    auto mixerStorage=std::make_unique<LiveDryRoutingLab>();auto& mixer=*mixerStorage;
     mixer.prepareDevice(&device);
     const auto restore=[&](const MixerSessionDocument& doc,
                            const std::vector<BinaryState>& states,bool disarmed,
@@ -1013,7 +1014,7 @@ static void verifyVirtualPlayerSessionSerialization() {
 // One native PLAY adds MUSIC -> existing MAIN in one published ChannelId pass.
 static void verifyProductionPlayerFirstSoundWithSourceOnly() {
     FixtureDevice device;
-    LiveDryRoutingLab mixer;
+    auto mixerStorage=std::make_unique<LiveDryRoutingLab>();auto& mixer=*mixerStorage;
     juce::AudioPluginFormatManager formats;
     mixer.prepareDevice(&device);
     assert(mixer.startUnpatchedSession(true,false,0,formats,
@@ -2350,7 +2351,7 @@ static void verifyLogicalInputNativePcm(){
     using R=armix::device::LogicalInputRegistry;
     using P=LogicalInputProjection;
     FixtureDevice device;
-    LiveDryRoutingLab mixer;
+    auto mixerStorage=std::make_unique<LiveDryRoutingLab>();auto& mixer=*mixerStorage;
     mixer.prepareDevice(&device);
     armix::device::JuceActivePortSnapshot pins;
     armix::device::JuceActivePortSnapshot::Fault fault{};
@@ -2640,7 +2641,7 @@ static void verifyLegacyMonitorSinkOutageIsLocal(){
 // Exercise actual JUCE ChannelId render with two active ASIO output pins.
 static void verifyDmxSplitNativePcm(){
     FixtureDevice device(true);device.outputMask.clear();device.outputMask.setRange(0,2,true);
-    LiveDryRoutingLab mixer;mixer.prepareDevice(&device);
+    auto mixerStorage=std::make_unique<LiveDryRoutingLab>();auto& mixer=*mixerStorage;mixer.prepareDevice(&device);
     armix::device::JuceActivePortSnapshot pins;
     armix::device::JuceActivePortSnapshot::Fault fault{};
     assert(armix::device::JuceActivePortSnapshot::capture(&device,mixer.epoch(),pins,fault));
@@ -2752,7 +2753,7 @@ static void verifyDmxSplitNativePcm(){
         // graph and observe PCM and status, not just projection success.
         FixtureDevice freshDevice(true);
         freshDevice.outputMask.clear();freshDevice.outputMask.setRange(0,2,true);
-        LiveDryRoutingLab fresh;fresh.prepareDevice(&freshDevice);
+        auto freshStorage=std::make_unique<LiveDryRoutingLab>();auto& fresh=*freshStorage;fresh.prepareDevice(&freshDevice);
         armix::device::JuceActivePortSnapshot freshPins;
         armix::device::JuceActivePortSnapshot::Fault freshFault{};
         assert(armix::device::JuceActivePortSnapshot::capture(
@@ -2793,7 +2794,7 @@ static void verifyNativeMainSinkOutageIsLocal(){
     FixtureDevice device(true);
     device.outputMask.setRange(6,2,true);
     device.outputNames.add("New MAIN L");device.outputNames.add("New MAIN R");
-    LiveDryRoutingLab mixer;mixer.prepareDevice(&device);
+    auto mixerStorage=std::make_unique<LiveDryRoutingLab>();auto& mixer=*mixerStorage;mixer.prepareDevice(&device);
     armix::device::JuceActivePortSnapshot pins;
     armix::device::JuceActivePortSnapshot::Fault fault{};
     assert(armix::device::JuceActivePortSnapshot::capture(&device,mixer.epoch(),pins,fault));
@@ -2905,7 +2906,7 @@ static void verifyLogicalOutputNativePcm(){
     using R=armix::device::LogicalOutputRegistry;
     using P=LogicalOutputProjection;
     FixtureDevice device(true);
-    LiveDryRoutingLab mixer;mixer.prepareDevice(&device);
+    auto mixerStorage=std::make_unique<LiveDryRoutingLab>();auto& mixer=*mixerStorage;mixer.prepareDevice(&device);
     armix::device::JuceActivePortSnapshot pins;
     armix::device::JuceActivePortSnapshot::Fault fault{};
     assert(armix::device::JuceActivePortSnapshot::capture(&device,mixer.epoch(),pins,fault));
@@ -3057,7 +3058,7 @@ static void verifyIoDefaults(){
     NativeIoDefaults reopened(dir);
     assert(!reopened.readOnly()&&reopened.revision()==1&&reopened.layout().inputs.find(id));
     assert(reopened.layout().definitionsOnly());
-    FixtureDevice device(true);LiveDryRoutingLab mixer;mixer.prepareDevice(&device);
+    FixtureDevice device(true);auto mixerStorage=std::make_unique<LiveDryRoutingLab>();auto& mixer=*mixerStorage;mixer.prepareDevice(&device);
     juce::AudioPluginFormatManager formats;
     assert(mixer.startUnpatchedSession(true,false,0,formats,48000.,480).isEmpty());
     assert(mixer.admitChannelIdFromAcceptedM4(0,480,true,{},true));
@@ -3384,7 +3385,11 @@ static void verifyDetachedPendingRappSonCapture(){
     auto rows=d.roster.channels();
     for(auto& row:rows)if(row.id.value==5)row.insertCatalogIds={Rapp::catalogIdentity,Eq::catalogIdentity};
     assert(d.roster.restoreExact(d.acceptedRevision,rows));
-    Rapp initial;initial.prepareToPlay(48000.,480);
+    // The production engine is a heap-owned processor; the inline history
+    // arrays alone exceed 384 KiB per RappSon. Mirror that ownership in this
+    // fixture rather than consume the Windows 1 MiB default thread stack.
+    auto initialStorage=std::make_unique<Rapp>();auto& initial=*initialStorage;
+    initial.prepareToPlay(48000.,480);
     Eq initialEq;initialEq.prepareToPlay(48000.,480);
     std::vector<BinaryState> blobs;
     for(auto* processor:{static_cast<juce::AudioProcessor*>(&initial),static_cast<juce::AudioProcessor*>(&initialEq)}){
@@ -3411,7 +3416,8 @@ static void verifyDetachedPendingRappSonCapture(){
     assert(done&&rapp->stateSnapshotQuiescent()&&!mixer.channelIdPhysicalPcmActive());
     assert(detached.document.inserts.size()==2&&detached.states.size()==2);
     assert(detached.document.inserts.front().instanceId==owner->instanceId);
-    Rapp reopened;reopened.prepareToPlay(48000.,480);
+    auto reopenedStorage=std::make_unique<Rapp>();auto& reopened=*reopenedStorage;
+    reopened.prepareToPlay(48000.,480);
     const auto& bytes=detached.states.front().bytes;
     assert(reopened.restoreUnpublishedState(bytes.getData(),static_cast<int>(bytes.getSize())));
     assert(reopened.musicSourceChannel()==6);
@@ -4348,7 +4354,7 @@ static void verifyColdWasapiSelectedMediaMainPcm() {
     using Mode=Policy::Mode;
     FixtureDevice playback;
     playback.inputMask.clear();
-    LiveDryRoutingLab mixer;
+    auto mixerStorage=std::make_unique<LiveDryRoutingLab>();auto& mixer=*mixerStorage;
     mixer.prepareDevice(&playback);
     juce::AudioPluginFormatManager formats;
     assert(mixer.startUnpatchedSession(true,false,0,formats,48000.,480).isEmpty());
@@ -4527,52 +4533,64 @@ static void verifyLinkedLogicalScalar(){
 }
 
 int main(int argc,char** argv){
+    // Flush every fixture boundary so a native exception identifies the last
+    // entered case rather than losing buffered output on abrupt termination.
+    const auto runFixture=[](const char* name,auto&& call){
+        std::cerr<<"SESSION_FIXTURE_BEGIN "<<name<<std::endl;
+        call();
+        std::cerr<<"SESSION_FIXTURE_END "<<name<<std::endl;
+    };
+    std::cerr<<"SESSION_FIXTURE_OWNER_BYTES LiveDryRoutingLab="<<sizeof(LiveDryRoutingLab);
+#if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE) && ARMIX_NATIVE_RAPPSON_CANDIDATE
+    std::cerr<<" RappSonProcessor="<<sizeof(armix::builtin_fx::RappSonProcessor);
+#endif
+    std::cerr<<std::endl;
     if(argc==2&&std::string_view(argv[1])=="--live-save-regression"){
-        checkLiveControlsCheckpoint();
-        verifyLiveSameNameMixerSave();
+        runFixture("checkLiveControlsCheckpoint",checkLiveControlsCheckpoint);
+        runFixture("verifyLiveSameNameMixerSave",verifyLiveSameNameMixerSave);
         return 0;
     }
-    verifyLinkedLogicalScalar();
-    verifyAuditedFallbackCheckpoint();
-    checkAuxLimiterSessionRoundTrip();
-    checkFxIdentityPreflight();
-    verifyDlmsLocalProfile();
-    verifyOutputOnlyWindowsStartupBinding();
-    verifyColdWasapiSelectedMediaMainPcm();
-    verifySelectedWasapiTemporaryBrowserPcm();
-    verifyEditionMissingFluxSession();
-    verifyDlmsDetachedRoundtrip();
-    verifySavedBoundVocalThrowOfflineOwner();
-    checkSoundPadSessionBank();
-    checkSoundPadDiskReader();
-    verifySharedRestoreBlobPreflight();
-    verifyLocalInsertRestoreFailure();
-    checkLiveControlsCheckpoint();
-    checkCheckpointCadenceAndRecoveredMute();
-    verifyLiveInsertWithSecondaryMainTap();
-    verifyDetachedPendingEqCapture();
+    runFixture("verifyLinkedLogicalScalar",verifyLinkedLogicalScalar);
+    runFixture("verifyAuditedFallbackCheckpoint",verifyAuditedFallbackCheckpoint);
+    runFixture("checkAuxLimiterSessionRoundTrip",checkAuxLimiterSessionRoundTrip);
+    runFixture("checkFxIdentityPreflight",checkFxIdentityPreflight);
+    runFixture("verifyDlmsLocalProfile",verifyDlmsLocalProfile);
+    runFixture("verifyOutputOnlyWindowsStartupBinding",verifyOutputOnlyWindowsStartupBinding);
+    runFixture("verifyColdWasapiSelectedMediaMainPcm",verifyColdWasapiSelectedMediaMainPcm);
+    runFixture("verifySelectedWasapiTemporaryBrowserPcm",verifySelectedWasapiTemporaryBrowserPcm);
+    runFixture("verifyEditionMissingFluxSession",verifyEditionMissingFluxSession);
+    runFixture("verifyDlmsDetachedRoundtrip",verifyDlmsDetachedRoundtrip);
+    runFixture("verifySavedBoundVocalThrowOfflineOwner",verifySavedBoundVocalThrowOfflineOwner);
+    runFixture("checkSoundPadSessionBank",checkSoundPadSessionBank);
+    runFixture("checkSoundPadDiskReader",checkSoundPadDiskReader);
+    runFixture("verifySharedRestoreBlobPreflight",verifySharedRestoreBlobPreflight);
+    runFixture("verifyLocalInsertRestoreFailure",verifyLocalInsertRestoreFailure);
+    runFixture("checkLiveControlsCheckpoint",checkLiveControlsCheckpoint);
+    runFixture("checkCheckpointCadenceAndRecoveredMute",checkCheckpointCadenceAndRecoveredMute);
+    runFixture("verifyLiveInsertWithSecondaryMainTap",verifyLiveInsertWithSecondaryMainTap);
+    runFixture("verifyDetachedPendingEqCapture",verifyDetachedPendingEqCapture);
 #if defined(ARMIX_NATIVE_RAPPSON_CANDIDATE) && ARMIX_NATIVE_RAPPSON_CANDIDATE
-    verifyDetachedPendingRappSonCapture();
+    runFixture("verifyDetachedPendingRappSonCapture",verifyDetachedPendingRappSonCapture);
 #endif
-    verifyCreatedWetReturnPcmAndRecovery();
+    runFixture("verifyCreatedWetReturnPcmAndRecovery",verifyCreatedWetReturnPcmAndRecovery);
     for(const auto& fx:armix::builtin_fx::nativeBuiltInFx)
-        if(armix::mixer::isWetReturnCatalog(fx.id))verifyDmxWetReturnSession(fx);
-    verifyIoDefaults();
-    checkLogicalOutputSession();
-    verifyLegacyMonitorSinkOutageIsLocal();
-    verifyDmxSplitNativePcm();
-    verifyNativeMainSinkOutageIsLocal();
-    verifyLogicalOutputNativePcm();
-    checkLogicalInputSession();
-    verifyLogicalInputNativePcm();
-    verifyChannelInputGainSessionRoundtrip();
-    verifyDurableNativeFxPowerIdentity();
-    verifyHotkeyDocumentIdentityAndMigration();
-    verifyLogicalControlTransactions();
-    verifyLegacyHarmoniceSessionName();
-    verifyOfflineLogicalSessionAndFile();
-    verifyProductionPlayerFirstSoundWithSourceOnly();
-    verifyVirtualPlayerSessionSerialization();
+        if(armix::mixer::isWetReturnCatalog(fx.id))runFixture(fx.id,[&]{verifyDmxWetReturnSession(fx);});
+    runFixture("verifyIoDefaults",verifyIoDefaults);
+    runFixture("checkLogicalOutputSession",checkLogicalOutputSession);
+    runFixture("verifyLegacyMonitorSinkOutageIsLocal",verifyLegacyMonitorSinkOutageIsLocal);
+    runFixture("verifyDmxSplitNativePcm",verifyDmxSplitNativePcm);
+    runFixture("verifyNativeMainSinkOutageIsLocal",verifyNativeMainSinkOutageIsLocal);
+    runFixture("verifyLogicalOutputNativePcm",verifyLogicalOutputNativePcm);
+    runFixture("checkLogicalInputSession",checkLogicalInputSession);
+    runFixture("verifyLogicalInputNativePcm",verifyLogicalInputNativePcm);
+    runFixture("verifyChannelInputGainSessionRoundtrip",verifyChannelInputGainSessionRoundtrip);
+    runFixture("verifyDurableNativeFxPowerIdentity",verifyDurableNativeFxPowerIdentity);
+    runFixture("verifyHotkeyDocumentIdentityAndMigration",verifyHotkeyDocumentIdentityAndMigration);
+    runFixture("verifyLogicalControlTransactions",verifyLogicalControlTransactions);
+    runFixture("verifyLegacyHarmoniceSessionName",verifyLegacyHarmoniceSessionName);
+    runFixture("verifyOfflineLogicalSessionAndFile",verifyOfflineLogicalSessionAndFile);
+    runFixture("verifyProductionPlayerFirstSoundWithSourceOnly",verifyProductionPlayerFirstSoundWithSourceOnly);
+    runFixture("verifyVirtualPlayerSessionSerialization",verifyVirtualPlayerSessionSerialization);
     // Zero-input is a legitimate saved SOURCE NONE workspace, never a fake mic.
     {
         auto silent=makeSession();
