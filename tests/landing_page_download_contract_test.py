@@ -177,6 +177,8 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertIn("The built-in Browser and some Windows features are not available in these previews", html)
             self.assertIn("Karaoke with YouTube (Windows)", html)
             self.assertIn("Release scans with Microsoft Defender active reported no detections.", html)
+            self.assertNotIn("Notice for users of Beta.10 or Beta.11", html)
+            self.assertNotIn("Beta.10 and Beta.11 are no longer available", html)
             self.assertNotIn("passed independent antivirus scans", html)
             self.assertIn('href="./tutorials/"', html)
             self.assertIn('href="./tutorials/android/"', html)
