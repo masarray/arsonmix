@@ -132,7 +132,7 @@ COPY = json.loads(r'''{
   "Speak into the microphone or play a song. Raise the volume slowly, try an effect, and save your mix.": "Bicara ke mikrofon atau putar lagu. Naikkan volume perlahan, coba satu efek, lalu simpan setelan Anda.",
   "05 / DOWNLOAD": "05 / UNDUH",
   "Download ArSonMix.": "Unduh ArSonMix.",
-  "Windows Beta.18 uses the standard BrowserRuntime. Release scans with Microsoft Defender active reported no detections. The release also passed a 30-minute synthetic playback check.": "Beta.18 Windows memakai BrowserRuntime standar. Uji pemutaran sintetis 30 menit lulus dan pemindaian Microsoft Defender aktif tidak menemukan ancaman.",
+  "Windows Beta.18 uses the standard BrowserRuntime. Release scans with Microsoft Defender active reported no detections. The 30-minute synthetic playback check also passed with the microphone path active.": "Beta.18 Windows memakai BrowserRuntime standar. Dipindai dengan Microsoft Defender aktif; tidak ada deteksi dalam pengujian rilis. Uji pemutaran sintetis 30 menit juga lulus dengan jalur mikrofon tetap aktif.",
   "Notice for users of Beta.10 or Beta.11": "Pemberitahuan untuk pengguna Beta.10 atau Beta.11",
   "Notice for users of Beta.10 or Beta.11:": "Pemberitahuan untuk pengguna Beta.10 atau Beta.11:",
   "If you installed Beta.10 or Beta.11, stop using that version. Use the latest version and run a Windows Security scan.": "Jika pernah memasang Beta.10 atau Beta.11, jangan gunakan lagi versi tersebut. Gunakan versi terbaru dan jalankan pemindaian Windows Security.",
