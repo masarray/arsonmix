@@ -214,13 +214,13 @@ class TrustTests(unittest.TestCase):
 
     def test_beta17_native_preview_requires_exact_product_and_honest_profile(self):
         tag = "v0.5.0-beta.17"
-        sha = "8a8f591b6c524a4c596f44d8926fd079577179a2"
+        sha = "027339ecdc30ec19baa3d061e9320416904daef3"
         for platform in ("linux", "macos"):
             binaries, meta, sums = self.fixture(platform, tag)
             data = trust.json_file(self.root / meta[0])
             data.update(sourceCommit=sha, tag=tag, qualificationOnly=False,
                         releaseProfile="native-platform-preview",
-                        applicationVersion="0.5.0-dev+g8a8f591b", browserWorkspace=False)
+                        applicationVersion="0.5.0-dev+g027339ec", browserWorkspace=False)
             if platform == "macos":
                 data["minimumMacOSDeploymentTarget"] = "13.3"
                 self.write(meta[0], {**data, "minimumMacOSDeploymentTarget": "12.0"})
