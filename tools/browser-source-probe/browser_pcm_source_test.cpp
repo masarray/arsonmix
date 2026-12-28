@@ -114,6 +114,36 @@ static bool recoverBeyondInitialReserve(){
        (unsigned long long)secondLow,(unsigned long long)st.overflowFrames,s.targetMs());
     return beforeSecond==1&&st.underflowFrames==beforeSecond&&secondLow==0&&st.overflowFrames==0&&s.targetMs()==120.;
 }
+// A loaded receiver may drain its backlog over several render quanta,
+// not in a single large wake. After the PI loop settles between three
+// 120ms scheduling stalls, the old one-wake detector repeatedly starved.
+// No source packets are lost in the fixture; only arrival time changes.
+static bool recoverGradualCatchupOverTime(int rate){
+    BrowserPcmSource s;const int period=rate/100;
+    if(!s.prepare(rate,period))return false;
+    s.start(2,48000);
+    std::array<float,480> l{},r{};std::array<float,960> ol{},orr{};
+    l.fill(.25f);r.fill(-.25f);const float* pcm[]={l.data(),r.data()};
+    s.pull(ol.data(),orr.data(),period);
+    int queued=0;std::uint64_t first=0,low=0;
+    for(int ms=0;ms<65000;ms+=10){
+        ++queued;
+        const bool held=(ms>=500&&ms<620)||(ms>=30000&&ms<30120)||(ms>=60000&&ms<60120);
+        if(!held){
+            int quota=2;
+            while(queued&&quota--){if(!s.tryPushPacket(pcm,480))return false;--queued;}
+        }
+        s.pull(ol.data(),orr.data(),period);
+        if(ms==2000)first=s.status().underflowFrames;
+        if(ms>=30000)for(int i=0;i<period;++i)
+            if(ol[i]<.23f||orr[i]>-.23f)++low;
+    }
+    const auto st=s.status();
+    std::printf("Gradual catch-up %d Hz: first=%llu final=%llu later low=%llu reserve=%.0f ms\n",
+        rate,(unsigned long long)first,(unsigned long long)st.underflowFrames,
+        (unsigned long long)low,s.targetMs());
+    return first>0&&st.underflowFrames==first&&low==0&&st.overflowFrames==0&&queued==0&&s.targetMs()==140.;
+}
 static bool packetAdmissionIsAtomic(){
     BrowserPcmSource s;if(!s.prepare(48000,480))return false;s.start(2,48000);
     std::array<float,480> l{},r{},ol{},orr{};const float* pcm[]={l.data(),r.data()};
@@ -338,6 +368,7 @@ int main(){
     // reported 81.02 ms stall. Check the actual stereo PCM, not just counters.
     const bool fieldLong=recoverJitter(48000,480,80);
     const bool adaptive=recoverBeyondInitialReserve(),packet=packetAdmissionIsAtomic(),pause=idlePauseDoesNotLearn();
+    const bool gradual=recoverGradualCatchupOverTime(44100)&&recoverGradualCatchupOverTime(48000)&&recoverGradualCatchupOverTime(96000);
     std::printf("adaptive=%d atomic_packet=%d pause=%d\n", adaptive, packet, pause);
     #if defined(_WIN32)
     armix::browser::BrowserEngineIngress ingress;
@@ -351,7 +382,8 @@ int main(){
     std::printf("timeline=%d seam=%d gap_atomic=%d\n",timeline,seam,gapAtomic);
     const bool visual=pressureOnlyReducesPaint();
     std::printf("audio-first visual governor=%d\n",visual);
-    return steady&&a&&b&&c&&field&&fieldLong&&adaptive&&packet&&pause&&mailbox&&timeline&&seam&&gapAtomic&&visual?0:1;
+    return steady&&a&&b&&c&&field&&fieldLong&&adaptive&&gradual&&packet&&pause&&mailbox&&timeline&&seam&&gapAtomic&&visual?0:1;
 }
+
 
 

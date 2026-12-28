@@ -4440,7 +4440,10 @@ int runBankProbe(int argc,char** argv){
         check(filterFxChoices(choices,"",2).size()==1&&filterFxChoices(choices,"",4).size()==1,"catalog type and favorite filters");
         auto scanning=juce::JSON::parse(juce::JSON::toString(catalog));
         scanning.getDynamicObject()->setProperty("scanning",true);
-        check(readFxChoices(scanning).size()==1,"busy scanner does not admit VST3 picker rows");
+        scanning.getDynamicObject()->setProperty("mutating",false);
+        check(readFxChoices(scanning)==choices,"read-only scan preserves exact cached picker choices");
+        scanning.getDynamicObject()->setProperty("mutating",true);
+        check(readFxChoices(scanning)==choices,"Vault mutation retains browsing; submission is fenced by host");
         {
             // Actual JUCE callout geometry, at the right edge of the visible
             // rack (the window position from the field report).
