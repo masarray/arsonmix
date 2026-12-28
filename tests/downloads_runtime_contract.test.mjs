@@ -283,7 +283,7 @@ test('Beta17 native-only live refresh accepts exact-source OS receipts and keeps
   const old=tag(34),beta='v0.5.0-beta.17';
   const candidate=release(34,['Linux-x86_64.tar.gz','macOS-universal.dmg']);
   candidate.tag_name=beta;
-  candidate.target_commitish='8a8f591b6c524a4c596f44d8926fd079577179a2';
+  candidate.target_commitish='027339ecdc30ec19baa3d061e9320416904daef3';
   candidate.prerelease=true;
   candidate.assets=candidate.assets.map(a=>({...a,name:a.name.replaceAll(old,beta),browser_download_url:a.browser_download_url.replaceAll(old,beta)}));
   const sidecar=candidate.assets.find(a=>a.name==='SHA256SUMS.txt');
