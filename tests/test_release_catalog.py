@@ -437,6 +437,27 @@ class ReleaseCatalogContract(unittest.TestCase):
         self.assertIn("Native preview · macOS 13.3+ target · Not notarized", rendered)
         self.assertIn("built-in Browser and some Windows features are not available", rendered)
 
+    def test_beta17_native_only_catalog_preserves_windows_and_requires_each_port_receipt(self):
+        tag = "v0.5.0-beta.17"
+        r = release(tag, suffixes=[("Linux-x86_64.tar.gz","LINUX_PROVENANCE.json"), ("macOS-universal.dmg","MACOS_PROVENANCE.json")])
+        r["target_commitish"] = "8a8f591b6c524a4c596f44d8926fd079577179a2"
+        r["assets"] = r["assets"][1:]
+        for p, label in (("linux","Linux"), ("macos","macOS")):
+            r["assets"].extend((asset(tag, f"SHA256SUMS-{label}.txt", size=230), asset(tag, f"RELEASE_TRUST-{p}.json", size=450)))
+        windows = release("v0.5.0-beta.16")
+        windows["assets"][1]["digest"] = "sha256:" + mod.BETA16_SETUP_SHA
+        both = mod.catalog([r, windows])
+        self.assertEqual(both["platforms"]["windows"]["tag"], "v0.5.0-beta.16")
+        for platform in ("linux", "macos"):
+            self.assertEqual(both["platforms"][platform]["tag"], tag)
+        self.assertIn("Not notarized", mod.hydrate_landing((ROOT / "site/index.html").read_text("utf-8"), both))
+        r["assets"] = [a for a in r["assets"] if a["name"] != "RELEASE_TRUST-macos.json"]
+        partial = mod.catalog([r, windows])
+        self.assertIsNone(partial["platforms"]["macos"])
+        self.assertEqual(partial["platforms"]["linux"]["tag"], tag)
+        r["target_commitish"] = "f"*40
+        self.assertIsNone(mod.catalog([r, windows])["platforms"]["linux"])
+
     def test_publisher_does_not_replace_last_good_site_with_empty_catalog(self):
         with tempfile.TemporaryDirectory() as folder:
             fixture = Path(folder) / "releases.json"

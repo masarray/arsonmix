@@ -40,6 +40,7 @@ static void waitForScan(PluginCatalog& catalog,unsigned budget=20000u) {
     const auto until=juce::Time::getMillisecondCounter()+budget;
     while(catalog.busy()&&juce::Time::getMillisecondCounter()<until)
         juce::MessageManager::getInstance()->runDispatchLoopUntil(10);
+    if(catalog.busy())std::cerr<<"Scan deadline "<<budget<<"ms: "<<catalog.scanMessage()<<" | "<<juce::JSON::toString(catalog.progress())<<std::endl;
     assert(!catalog.busy());
 }
 int main(int argc,char** argv){
@@ -105,12 +106,24 @@ int main(int argc,char** argv){
         // A premature idle receipt can lose a scan before JUCE retires its thread.
         int completions=0;
         constexpr int cycles=32;
+        constexpr unsigned perCycleMs=5000;
+        auto cycleStart=juce::Time::getMillisecondCounter();
         catalog.onChanged=[&] {
-            if(!catalog.busy() && ++completions<cycles)
-                assert(catalog.addDirectory(folder).isEmpty());
+            if(!catalog.busy()) {
+                const auto elapsed=juce::Time::getMillisecondCounter()-cycleStart;
+                if(elapsed>=perCycleMs)std::cerr<<"Scan cycle "<<completions<<" took "<<elapsed<<"ms"<<std::endl;
+                assert(elapsed<perCycleMs);
+                if(++completions<cycles) {
+                    cycleStart=juce::Time::getMillisecondCounter();
+                    assert(catalog.addDirectory(folder).isEmpty());
+                }
+            }
         };
         assert(catalog.addDirectory(folder).isEmpty());
-        waitForScan(catalog);
+        // Each scan spawns multiple native helpers; qualify every retirement
+        // independently rather than imposing a Windows-shaped total on macOS.
+        // Cancellation still has its independent 3s wall-clock assertion below.
+        waitForScan(catalog,cycles*perCycleMs);
         assert(completions==cycles);
         catalog.onChanged=nullptr;
         assert(catalog.setFavorite(original,true));
@@ -160,6 +173,12 @@ int main(int argc,char** argv){
         // Favorite mutation must not ACK success or alter readback if disk fails.
         assert(catalog.entries().front().favorite);
         assert(!catalog.setFavorite(cached.key(),false));
+        assert(file.isDirectory()); // Never delete a target directory on POSIX.
+        const auto sentinel=file.getChildFile("must-survive.txt");
+        assert(sentinel.replaceWithText("retain"));
+        assert(catalog.addDirectory(folder).isEmpty()); // existing folder: async write
+        waitForScan(catalog);
+        assert(catalog.scanMessage().containsIgnoreCase("Could not save")&&sentinel.loadFileAsString()=="retain");
         assert(catalog.setListed(cached.key(),true).isNotEmpty());
         assert(catalog.find(cached.key())&&!catalog.findListed(cached.key()));
         assert(catalog.entries().front().favorite);

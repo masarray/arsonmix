@@ -3,8 +3,8 @@
 set -euo pipefail
 expected="${1:?expected 40-char SHA}" tag="${2:?prerelease tag}" out="${3:-dist-linux}"
 profile="${4:-legacy-alpha}"
-[[ "$profile" == legacy-alpha || ( "$profile" == native-candidate && "$tag" == v0.5.0-alpha.0 ) || ( "$profile" == native-beta14-port && "$tag" == v0.5.0-beta.14 && "$expected" == 143f15feff70b3a5f2502fc5002f3ea939635e61 ) || ( "$profile" == native-beta16-port && "$tag" == v0.5.0-beta.16 && "$expected" == 9f619e1419e548d98a4c67534086774663fbe596 ) ]] || { echo "Unknown Linux package profile"; exit 2; }
-[[ "$expected" =~ ^[0-9a-f]{40}$ && ( "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ || "$profile" == native-beta14-port || "$profile" == native-beta16-port ) ]] || exit 2
+[[ "$profile" == legacy-alpha || ( "$profile" == native-candidate && "$tag" == v0.5.0-alpha.0 ) || ( "$profile" == native-beta14-port && "$tag" == v0.5.0-beta.14 && "$expected" == 143f15feff70b3a5f2502fc5002f3ea939635e61 ) || ( "$profile" == native-beta16-port && "$tag" == v0.5.0-beta.16 && "$expected" == 9f619e1419e548d98a4c67534086774663fbe596 ) || ( "$profile" == native-beta17-port && "$tag" == v0.5.0-beta.17 && "$expected" == 8a8f591b6c524a4c596f44d8926fd079577179a2 ) ]] || { echo "Unknown Linux package profile"; exit 2; }
+[[ "$expected" =~ ^[0-9a-f]{40}$ && ( "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ || "$profile" == native-beta14-port || "$profile" == native-beta16-port || "$profile" == native-beta17-port ) ]] || exit 2
 [[ "$(uname -s)" == "Linux" && "$(uname -m)" == "x86_64" ]] || { echo "Linux x86_64 required"; exit 2; }
 [[ "$(git rev-parse HEAD)" == "$expected" ]] || { echo "Source SHA mismatch"; exit 2; }
 exe=""
@@ -17,7 +17,7 @@ file -b "$exe" | grep -Eq '^ELF 64-bit.*x86-64' || { echo "Not ELF x86_64"; exit
 readelf -h "$exe" | grep -q 'Machine:.*Advanced Micro Devices X86-64'
 deps="$(ldd "$exe")"
 if printf '%s\n' "$deps" | grep -q 'not found'; then echo "$deps"; exit 2; fi
-if [[ "$profile" == native-candidate || "$profile" == native-beta14-port || "$profile" == native-beta16-port ]]; then
+if [[ "$profile" == native-candidate || "$profile" == native-beta14-port || "$profile" == native-beta16-port || "$profile" == native-beta17-port ]]; then
   # An ldd result from the development host is not a cold-launch qualification.
   if grep -Eqi 'lib(webkit|javascriptcore|gtk)' <<< "$deps"; then
     echo "WebView library linked into the native-only Linux candidate"
@@ -32,7 +32,7 @@ cp "$exe" "$tmp/ArSonMix/ArSonMix"
 # The compiled app carries all original AGPL and third-party notices.
 # Fail closed on missing bytes, without cluttering the tarball/DMG root.
 python3 scripts/verify_embedded_legal.py --binary "$exe"
-if [[ "$profile" == native-beta14-port || "$profile" == native-beta16-port ]]; then
+if [[ "$profile" == native-beta14-port || "$profile" == native-beta16-port || "$profile" == native-beta17-port ]]; then
   python3 - "$exe" "$expected" <<'PY'
 import pathlib,sys
 assert ("0.5.0-dev+g"+sys.argv[2][:8]).encode() in pathlib.Path(sys.argv[1]).read_bytes(), "Compiled preview version mismatch"
@@ -40,7 +40,7 @@ PY
 fi
 runtime='Ubuntu 24.04 x86_64 WebKitGTK 4.1/ALSA/JACK'
 gui='/preview/'
-if [[ "$profile" == native-candidate || "$profile" == native-beta14-port || "$profile" == native-beta16-port ]]; then
+if [[ "$profile" == native-candidate || "$profile" == native-beta14-port || "$profile" == native-beta16-port || "$profile" == native-beta17-port ]]; then
   runtime='Ubuntu 24.04 x86_64 with X11/XWayland and ALSA'
   gui='Native JUCE mixer'
   cat > "$tmp/ArSonMix/README-TEST.txt" <<'INFO'
@@ -83,7 +83,7 @@ data={"schemaVersion":1,"platform":"linux","architecture":"x86_64",
       "guiAuthority":os.environ["GUI"],"hardwareAudioFAT":"PENDING"}
 if os.environ["PROFILE"] == "native-candidate":
     data["qualificationOnly"] = True
-elif os.environ["PROFILE"] in ("native-beta14-port","native-beta16-port"):
+elif os.environ["PROFILE"] in ("native-beta14-port","native-beta16-port","native-beta17-port"):
     data.update({"qualificationOnly":False,"releaseProfile":"native-platform-preview",
                  "applicationVersion":"0.5.0-dev+g"+os.environ["EXPECTED"][:8],"browserWorkspace":False,
                  "testedRuntimeBaseline":"Ubuntu 24.04 x86_64","olderDistributionFAT":"PENDING"})

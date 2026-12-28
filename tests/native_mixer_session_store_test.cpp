@@ -4290,9 +4290,15 @@ static void verifyEditionMissingFluxSession(){
     assert(retained==state.bytes);
     std::array<float,256> l,r;
     l.fill(.2f);r.fill(-.1f);
-    (*bank)({1},l.data(),r.data(),256);
+    // An ordinary input with a proven serial route authorizes dry recovery.
+    // The default (ambiguous/parallel route) must continue to fail silent.
+    (*bank)({1},l.data(),r.data(),256,true);
     assert(std::all_of(l.begin(),l.end(),[](float v){return v==.2f;}));
     assert(std::all_of(r.begin(),r.end(),[](float v){return v==-.1f;}));
+    l.fill(.2f);r.fill(-.1f);
+    (*bank)({1},l.data(),r.data(),256,false);
+    assert(std::all_of(l.begin(),l.end(),[](float v){return v==0.f;}));
+    assert(std::all_of(r.begin(),r.end(),[](float v){return v==0.f;}));
     l.fill(.4f);r.fill(-.3f);
     (*bank)({2},l.data(),r.data(),256);
     assert(l.front()==.4f&&r.front()==-.3f);

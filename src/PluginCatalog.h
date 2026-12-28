@@ -19,6 +19,7 @@
 #include <string>
 #include <utility>
 #include <thread>
+#include <cstdio>
 
 // All callbacks run on JUCE's message thread. The scanner performs filesystem
 // enumeration and plugin metadata discovery on a dedicated non-audio thread.
@@ -464,6 +465,31 @@ private:
     static std::string folderKey(const juce::String& path) {
         return (juce::File::areFileNamesCaseSensitive()?path:path.toLowerCase()).toStdString();
     }
+    // JUCE's replaceWithText can remove an empty target directory on POSIX.
+    // Catalogue metadata must never replace directories or links, and the
+    // same safe writer must service CONTROL preferences and worker receipts.
+    static bool replaceCatalogFile(const juce::File& file,const juce::String& text)
+    {
+        if(file.isDirectory()||file.isSymbolicLink())return false;
+       #if JUCE_WINDOWS
+        return file.replaceWithText(text);
+       #else
+        juce::TemporaryFile stage(file);
+        {
+            auto output=stage.getFile().createOutputStream();
+            if(!output||!output->openedOk()||
+               !output->write(text.toRawUTF8(),text.getNumBytesAsUTF8()))return false;
+            output->flush();
+            if(output->getStatus().failed())return false;
+        }
+        // Same-directory POSIX rename atomically replaces a regular file, but
+        // cannot remove a directory even if the destination changes mid-write.
+        if(file.isSymbolicLink())return false;
+        return std::rename(stage.getFile().getFullPathName().toRawUTF8(),
+                           file.getFullPathName().toRawUTF8())==0;
+       #endif
+    }
+
     struct Scanner final
     {
         using Isolation=armix::vst::ScanIsolation;
@@ -734,7 +760,7 @@ private:
                 if(!payload.isString()||payload.toString().getNumBytesAsUTF8()>maxReceiptBytes||
                    !armix::storage::BoundedDataInput::jsonStructure(payload.toString()))return 2;
                 job.publishProgress(dir,nonce,3,0,0,0,"Saving catalog");
-                result->setProperty("ok",job.dataFolder.getChildFile("plugin-catalog.json").replaceWithText(payload.toString()));
+                result->setProperty("ok",replaceCatalogFile(job.dataFolder.getChildFile("plugin-catalog.json"),payload.toString()));
             } else {
                 job.executeScan(dir,nonce);
                 if(dir.getChildFile("cancel.request").existsAsFile())return 0; // parent discards the scan
@@ -1161,7 +1187,7 @@ private:
     }
 
     bool save() {
-        return dataFolder_.getChildFile("plugin-catalog.json").replaceWithText(catalogText());
+        return replaceCatalogFile(dataFolder_.getChildFile("plugin-catalog.json"),catalogText());
     }
 
     juce::File dataFolder_;
