@@ -94,6 +94,7 @@ test('read-only Native Beta.7 RC shares product flags and cannot use a public ta
     assert.equal(configure({GITHUB_HEAD_REF:'qualification/native-windows-beta13', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.13'}).status, 0);
     assert.equal(configure({GITHUB_HEAD_REF:'qualification/native-windows-beta14', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.14'}).status, 0);
     assert.equal(configure({GITHUB_HEAD_REF:'qualification/native-windows-beta15', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.15'}).status, 0);
+    assert.equal(configure({GITHUB_HEAD_REF:'qualification/native-windows-beta16', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.16'}).status, 0);
     for (const [changes, override] of [
       [{GITHUB_HEAD_REF:'qualification/native-windows-beta9', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.8'}, ''],
       [{GITHUB_HEAD_REF:'qualification/native-windows-beta10', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.9'}, ''],
@@ -103,6 +104,8 @@ test('read-only Native Beta.7 RC shares product flags and cannot use a public ta
       [{GITHUB_HEAD_REF:'qualification/native-windows-beta14', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.14'}, 'set(ARMIX_ARSONLINK_LAN_DEV ON)'],
       [{GITHUB_HEAD_REF:'qualification/native-windows-beta15', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.14'}, ''],
       [{GITHUB_HEAD_REF:'qualification/native-windows-beta15', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.15'}, 'set(ARMIX_ARSONLINK_LAN_DEV ON)'],
+      [{GITHUB_HEAD_REF:'qualification/native-windows-beta16', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.15'}, ''],
+      [{GITHUB_HEAD_REF:'qualification/native-windows-beta16', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.16'}, 'set(ARMIX_ARSONLINK_LAN_DEV ON)'],
       [{GITHUB_HEAD_REF:'qualification/native-windows-beta13', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.12'}, ''],
       [{GITHUB_HEAD_REF:'qualification/native-windows-beta13', ARMIX_NATIVE_RC_VERSION:'0.5.0-beta.13'}, 'set(ARMIX_ARSONLINK_LAN_DEV ON)'],
       [{GITHUB_WORKFLOW_REF: env.GITHUB_WORKFLOW_REF}, ''],
