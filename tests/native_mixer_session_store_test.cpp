@@ -4285,6 +4285,8 @@ static void verifyEditionMissingFluxSession(){
     const auto* lease=bank->ownerForControl({1},0);
     assert(lease&&*lease&&!(*lease)->bypassRequested.load());
     assert((*lease)->catalogId==id && (*lease)->instanceId=="g5c-98831");
+    assert((*lease)->restoreMode==LiveChannelFxGraph::RestoreMode::dryOnSerial);
+    assert((*lease)->dryLeft.empty()&&(*lease)->dryRight.empty());
     juce::MemoryBlock retained;
     (*lease)->processor->getStateInformation(retained);
     assert(retained==state.bytes);

@@ -217,6 +217,8 @@ public:
                         error=builtIn->prepareException;
                     }
                     bool heldSlot=false;
+                    using RestoreMode=armix::mixer::LiveChannelFxGraph::RestoreMode;
+                    auto restoreMode=RestoreMode::ready;
                     if(error.isNotEmpty()||!processor) {
                         // No fallbacks for corrupt manifest/hash, missing state,
                         // untrusted VST3, graph, or hardware validation errors.
@@ -238,6 +240,10 @@ public:
                         processor=std::make_unique<SavedBuiltInFxHold>(original,wet,protective);
                         processor->prepareToPlay(sampleRate,frames);
                         heldSlot=true;faultDryEligible=false;
+                        // Bind the existing immutable RT hold mode to the same
+                        // validated result as the retained state. Do not render
+                        // an unavailable insert through the ordinary bypass fade.
+                        restoreMode=(wet||protective)?RestoreMode::silent:RestoreMode::dryOnSerial;
                         held.add(juce::String(ch.name)+" / "+juce::String(static_cast<int>(insert.slot+1))+
                             " "+(localName?juce::String(localName):insert.name)+
                             (wet||protective?" [silent hold]: ":" [dry fallback]: ")+error);
@@ -254,7 +260,7 @@ public:
                     // show the current built-in product name after each restore.
                     // Do not canonicalize external VST3 names or other inserts.
                     const juce::String displayName=heldSlot?
-                        juce::String(localName)+(omitted?" [not installed]":" [restore failed]"):
+                        (localName?juce::String(localName):insert.name)+(omitted?" [not installed]":" [restore failed]"):
                         (insert.catalogId==armix::builtin_fx::ChannelHarmonyProcessor::catalogIdentity
                          ||(builtIn&&(insert.name.endsWith(" [restore failed]")||
                             insert.name.endsWith(" [not installed]"))))
@@ -262,7 +268,7 @@ public:
                     auto owner=std::make_shared<armix::mixer::LiveChannelFxGraph::FxInstance>(
                         std::move(processor),insert.catalogId,displayName,
                         armix::mixer::PreparedMixerBlock::hardFrameLimit,
-                        insert.instanceId,faultDryEligible);
+                        insert.instanceId,faultDryEligible,restoreMode);
                     owner->bypassRequested.store(insert.bypass,std::memory_order_release);
                     lane.inserts.push_back(std::move(owner));
                 }
