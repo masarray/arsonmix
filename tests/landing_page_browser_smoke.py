@@ -130,6 +130,7 @@ def browser_check(page):
     assert "Linux and macOS are native mixer previews" in editions
     assert "The built-in Browser and some Windows features are not available" in editions
     assert "Release scans with Microsoft Defender active reported no detections" in editions
+    assert "Notice for users of Beta.10 or Beta.11" not in page.locator("body").inner_text()
     assert page.get_by_role("heading", name="Karaoke with YouTube (Windows)", exact=True).is_visible()
     assert "Sample rate and buffer size are configurable in Audio Setup" in requirements.inner_text()
     assert "Audio setup" not in requirements.locator("tbody").inner_text()
@@ -730,6 +731,7 @@ def main():
                 assert "Linux dan macOS tersedia sebagai versi uji mixer native" in editions_id
                 assert "Browser bawaan dan beberapa fitur Windows belum tersedia" in editions_id
                 assert "Dipindai dengan Microsoft Defender aktif; tidak ada deteksi dalam pengujian rilis" in editions_id
+                assert "Pemberitahuan untuk pengguna Beta.10 atau Beta.11" not in localized.locator("body").inner_text()
                 assert localized.get_by_role("heading", name="Karaoke dengan YouTube (Windows)", exact=True).is_visible()
                 localized.wait_for_function("document.querySelectorAll('.os-card.is-available').length === " + ("2" if held else "3"))
                 if held:
