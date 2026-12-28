@@ -688,6 +688,8 @@ test('Beta17 port-only publication requires canonical corrected source and intac
   assert.deepEqual(calls.at(-1).data,{ref:'main',inputs:{platform:'linux'}});
   const wf=readFileSync(new URL('../.github/workflows/native-beta17-port-publish.yml',import.meta.url),'utf8');
   assert.match(wf,/needs: \[native, linux-runtime\]/);
+  assert.match(wf,/inputs\.platform == 'macos' && 'macos-15-intel'/);
+  assert.match(wf,/CMAKE_OSX_ARCHITECTURES=arm64;x86_64/);
   assert.match(wf,/--prerelease --latest=false/);
   assert.doesNotMatch(wf,/--clobber|ARMIX_RELEASE_TAG=/);
 });
