@@ -25,7 +25,7 @@ BROWSER_BETAS = (BROWSER_BETA, *BROWSER_SETUP_BETAS)
 WINDOWS_BETAS = (M9_BETA, WEBVIEW_BETA, *BROWSER_BETAS)
 NATIVE_PORT_SOURCES = {"v0.5.0-beta.14": "143f15feff70b3a5f2502fc5002f3ea939635e61",
                        "v0.5.0-beta.16": "9f619e1419e548d98a4c67534086774663fbe596",
-                       "v0.5.0-beta.17": "027339ecdc30ec19baa3d061e9320416904daef3"}
+                       "v0.5.0-beta.17": "2650efbe2f8a8c58c2acbd8400c63136bb1c7317"}
 WEBVIEW_INVENTORY = "webview-full-fx-inventory.json"
 WEBVIEW_PHYSICAL_BASELINE = "30d588fc03f8e4fe86281c7fe5b8b7df8bb3bda6"
 UPDATE_LIMIT = 200 * 1024**2

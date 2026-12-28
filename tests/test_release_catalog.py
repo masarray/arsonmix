@@ -440,7 +440,7 @@ class ReleaseCatalogContract(unittest.TestCase):
     def test_beta17_native_only_catalog_preserves_windows_and_requires_each_port_receipt(self):
         tag = "v0.5.0-beta.17"
         r = release(tag, suffixes=[("Linux-x86_64.tar.gz","LINUX_PROVENANCE.json"), ("macOS-universal.dmg","MACOS_PROVENANCE.json")])
-        r["target_commitish"] = "027339ecdc30ec19baa3d061e9320416904daef3"
+        r["target_commitish"] = "2650efbe2f8a8c58c2acbd8400c63136bb1c7317"
         r["assets"] = r["assets"][1:]
         for p, label in (("linux","Linux"), ("macos","macOS")):
             r["assets"].extend((asset(tag, f"SHA256SUMS-{label}.txt", size=230), asset(tag, f"RELEASE_TRUST-{p}.json", size=450)))
