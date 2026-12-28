@@ -36,7 +36,7 @@ function node() {
 function card(platform) {
   const nodes={};
   for(const id of ['[data-release-link]','[data-release-state]','[data-link-label]',
-                   '[data-release-note]','[data-release-new]'])nodes[id]=node();
+                   '[data-release-note]','[data-release-new]','[data-release-date]'])nodes[id]=node();
   return {dataset:{platform},classList:{add(){},remove(){}},
     querySelector(sel){if(!nodes[sel])throw Error('bad selector '+sel);return nodes[sel];},
     nodes};
@@ -298,4 +298,23 @@ test('Beta17 native-only live refresh accepts exact-source OS receipts and keeps
   candidate.assets=candidate.assets.filter(a=>a.name!=='RELEASE_TRUST-macos.json');
   const partial=await render(null,[candidate],false,true,null,'en');
   assert.equal(partial.cards[2].nodes['[data-release-link]'].href,undefined);
+});
+
+test('appended native package has its own release date, static and localized live times agree', async()=>{
+  const r=release(5,['Windows-x64-Setup.exe','Linux-x86_64.tar.gz','macOS-universal.dmg']);
+  const mac=r.assets.find(a=>a.name.endsWith('.dmg'));
+  Object.assign(mac,{created_at:'2026-11-08T18:00:01Z',updated_at:'2026-11-08T18:02:01Z'});
+  for(const [lang,winDate,macDate] of [
+    ['en','Released 8 Nov 2026 · 02:00 UTC','Released 8 Nov 2026 · 18:02 UTC'],
+    ['id','Rilis 8 Nov 2026 · 09:00 WIB','Rilis 9 Nov 2026 · 01:02 WIB']
+  ]){
+    const {cards}=await render(local(5),[r],false,false,null,lang);
+    assert.equal(cards[0].nodes['[data-release-date]'].textContent,winDate);
+    assert.equal(cards[2].nodes['[data-release-date]'].textContent,macDate);
+    assert.equal(cards[2].nodes['[data-release-date]'].attr.datetime,mac.updated_at);
+    assert.equal(cards[2].nodes['[data-release-date]'].hidden,false);
+  }
+  const {cards}=await render(local(5),[],true,false,null,'id');
+  assert.equal(cards[0].nodes['[data-release-date]'].textContent,'Rilis 8 Nov 2026 · 09:00 WIB');
+  assert.equal(cards[1].nodes['[data-release-date]'].hidden,true);
 });

@@ -32,6 +32,23 @@ def release(tag="v0.5.0-alpha.1", published="2026-11-08T00:46:00Z", suffixes=Non
 
 
 class ReleaseCatalogContract(unittest.TestCase):
+    def test_release_dates_are_per_platform_and_hydrated_as_semantic_time(self):
+        r = release(suffixes=[
+            ("Windows-x64-Setup.exe", "INSTALLER_PROVENANCE.json"),
+            ("Linux-x86_64.tar.gz", "LINUX_PROVENANCE.json"),
+            ("macOS-universal.dmg", "MACOS_PROVENANCE.json"),
+        ])
+        mac = next(a for a in r["assets"] if a["name"].endswith(".dmg"))
+        mac.update(created_at="2026-11-08T18:00:01Z", updated_at="2026-11-08T18:02:01Z")
+        result = mod.catalog([r])
+        self.assertEqual(result["platforms"]["windows"]["publishedAt"], r["published_at"])
+        self.assertEqual(result["platforms"]["macos"]["publishedAt"], mac["updated_at"])
+        html = (ROOT / "site/index.html").read_text(encoding="utf-8").replace(mod.WINDOWS_HOLD_MARKER, "<body>").replace(mod.WINDOWS_MIN_MARKER, "<body>")
+        rendered = mod.hydrate_landing(html, result)
+        self.assertIn('datetime="2026-11-08T18:02:01Z">Released 8 Nov 2026 · 18:02 UTC</time>', rendered)
+        self.assertEqual(mod.format_release_date(mac["updated_at"], indonesia=True), "Rilis 9 Nov 2026 · 01:02 WIB")
+        self.assertIsNone(mod.catalog([{**r, "published_at": "2026-02-31T00:00:00Z"}])["platforms"]["macos"])
+
     def test_actual_windows_alpha_is_not_a_fake_three_platform_release(self):
         output = mod.catalog([release()])
         self.assertEqual(output["schemaVersion"], 1)

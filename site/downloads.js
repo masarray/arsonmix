@@ -68,7 +68,11 @@
     const order = compareTags(candidate.tag, current.tag);
     if (order !== 0) return order > 0;
     const rank = item => suffixes[platform].findIndex(s => item.name.endsWith("-" + s));
-    return rank(candidate) >= 0 && rank(candidate) < rank(current);
+    if (rank(candidate) >= 0 && rank(candidate) < rank(current)) return true;
+    // Refresh date metadata for the identical verified asset, never replace its bytes.
+    return candidate.name === current.name && candidate.sha256 === current.sha256 &&
+      candidate.size === current.size && validReleaseTime(candidate.publishedAt) &&
+      (!validReleaseTime(current.publishedAt) || candidate.publishedAt > current.publishedAt);
   }
   function emptyCatalog() { return { windows: null, linux: null, macos: null }; }
   // The published HTML may already contain build-time verified direct links.
@@ -204,13 +208,55 @@
     }, {threshold: 0.35});
     meterVisibility.observe(stats);
   }
+  function validReleaseTime(value) {
+    return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)
+      && Number.isFinite(Date.parse(value))
+      && new Date(value).toISOString().replace(".000Z", "Z") === value.replace(".000Z", "Z");
+  }
+  function platformReleaseTime(release, binary, platform) {
+    const published = release.published_at;
+    const names = new Set([binary.name, provenance[platform]]);
+    if (platform !== "windows") {
+      names.add(platform === "linux" ? "SHA256SUMS-Linux.txt" : "SHA256SUMS-macOS.txt");
+      names.add("RELEASE_TRUST-" + platform + ".json");
+    }
+    let latest = published;
+    for (const asset of release.assets) {
+      if (!asset || !names.has(asset.name) || !signedAsset(asset, asset.name, release.tag_name)) continue;
+      const {created_at:created, updated_at:updated} = asset;
+      if (validReleaseTime(created) && created > published) {
+        const time = validReleaseTime(updated) && updated >= created ? updated : created;
+        if (time > latest) latest = time;
+      }
+    }
+    return latest;
+  }
+  function updateReleaseDate(card, item) {
+    const date = card.querySelector("[data-release-date]");
+    if (!date) return;
+    const published = item?.publishedAt;
+    if (!validReleaseTime(published)) {
+      date.hidden = true;
+      date.removeAttribute("datetime");
+      date.textContent = "";
+      return;
+    }
+    const instant = new Date(Date.parse(published) + (idLang ? 7 * 3600000 : 0));
+    const months = tr("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec", "Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des").split(" ");
+    const pad = n => String(n).padStart(2, "0");
+    const copy = tr("Released", "Rilis") + " " + instant.getUTCDate() + " " + months[instant.getUTCMonth()] +
+      " " + instant.getUTCFullYear() + " · " + pad(instant.getUTCHours()) + ":" + pad(instant.getUTCMinutes()) + tr(" UTC", " WIB");
+    if (date.textContent !== copy) date.textContent = copy;
+    date.setAttribute("datetime", published);
+    date.hidden = false;
+  }
   function liveCatalog(releases) {
     if (!Array.isArray(releases)) throw Error("Invalid GitHub Releases response");
     const selected = emptyCatalog();
     for (const release of releases) {
       if (!release || release.draft || !versionParts(release.tag_name)
           || !/^[a-f0-9]{40}$/.test(release.target_commitish)
-          || !Array.isArray(release.assets)) continue;
+          || !Array.isArray(release.assets) || !validReleaseTime(release.published_at)) continue;
       const tag = release.tag_name, assets = release.assets;
       const nativeOnly = tag === "v0.5.0-beta.17";
       if (nativeOnly && (release.target_commitish !== "4105366b03eb4f3070d473c81cc837e4d79c35d4" || !release.prerelease)) continue;
@@ -228,7 +274,7 @@
           if (matches.length !== 1) continue;
           const candidate = { tag, name, url: matches[0].browser_download_url,
             sha256: matches[0].digest.slice(7), size: matches[0].size,
-            prerelease: Boolean(release.prerelease), publishedAt: release.published_at };
+            prerelease: Boolean(release.prerelease), publishedAt: platformReleaseTime(release, matches[0], platform) };
           if (isPreferred(candidate, selected[platform], platform))
             selected[platform] = candidate;
           break;
@@ -249,6 +295,7 @@
   }
   function unavailable(card, message) {
     updateNewBadge(card, null);
+    updateReleaseDate(card, null);
     card.classList.remove("is-available");
     const link = card.querySelector("[data-release-link]");
     link.removeAttribute("href");
@@ -265,6 +312,7 @@
     const zipped = card.dataset.platform === "windows" && item.name.endsWith("-Setup.zip");
     card.classList.add("is-available");
     updateNewBadge(card, item);
+    updateReleaseDate(card, item);
     card.querySelector("[data-release-state]").textContent =
       item.prerelease ? tr("FREE DOWNLOAD", "UNDUH GRATIS") : tr("AVAILABLE", "TERSEDIA");
     card.querySelector("[data-link-label]").textContent =
