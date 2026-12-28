@@ -5032,7 +5032,7 @@ int main(int argc,char** argv){
     // Field topology: two legacy generic MAIN pins, now eight enabled
     // vendor pins; independent non-overlapping EXT must not veto MAIN.
     auto coldField=maonoSaved;
-    coldField.externalOutputs.push_back({{1},2,3,"Maono VC Out 1","Maono VC Out 2","Maono ASIO",false});
+    coldField.externalOutputs.push_back({{1},2,3,"Maono VC Out 1","Maono VC Out 2",liveMaono.playback,false});
     assert(!MixerDeviceBindingPolicy::proposedOutputs(
         coldField,liveMaono,8,BindingMode::verifiedAsioRestart).valid());
     auto coldStop=coldField;coldStop.resumeMain=false;
@@ -5041,8 +5041,13 @@ int main(int argc,char** argv){
     const auto coldMutedBefore=Codec::encode(coldMuted);
     assert(!MixerDeviceBindingPolicy::projectColdAsioMain(coldMuted,liveMaono,8));
     assert(Codec::encode(coldMuted)==coldMutedBefore);
-    auto coldConflict=coldField;coldConflict.externalOutputs.front().left=0;
+    auto coldConflict=coldField;
+    auto& extConflict=coldConflict.externalOutputs.front();
+    extConflict.left=0;extConflict.right=1;
+    extConflict.leftName=liveMaono.outputNames[0];extConflict.rightName=liveMaono.outputNames[1];
+    const auto conflictBefore=Codec::encode(coldConflict);
     assert(!MixerDeviceBindingPolicy::projectColdAsioMain(coldConflict,liveMaono,8));
+    assert(Codec::encode(coldConflict)==conflictBefore);
     auto coldUnnamed=coldField;coldUnnamed.binding.outputNames.clear();
     assert(MixerDeviceBindingPolicy::projectColdAsioMain(coldUnnamed,liveMaono,8));
     assert(MixerDeviceBindingPolicy::projectColdAsioMain(coldField,liveMaono,8));

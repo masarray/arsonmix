@@ -30,7 +30,7 @@ export function parsePortCommand(body) {
 const NATIVE_BETA14_SHA = '143f15feff70b3a5f2502fc5002f3ea939635e61';
 const NATIVE_BETA16_SHA = '9f619e1419e548d98a4c67534086774663fbe596';
 const NATIVE_BETA16_WINDOWS_DIGEST = 'sha256:1cb305762221574ac5d38d6b351a3e8d64de97988695251b34423393d364dec5';
-const NATIVE_BETA17_PORT_SHA = '2650efbe2f8a8c58c2acbd8400c63136bb1c7317';
+const NATIVE_BETA17_PORT_SHA = '4105366b03eb4f3070d473c81cc837e4d79c35d4';
 export function parsePublicPortCommand(body) {
   const beta17=/^\/arsonmix-publish (linux|macos) v0\.5\.0-beta\.17 ([0-9a-f]{40})(?: retry ([0-9a-f]{40}))?$/.exec(typeof body==='string'?body.trim():'');
   if(beta17) return beta17[2]===NATIVE_BETA17_PORT_SHA ? {platform:beta17[1],tag:'v0.5.0-beta.17',sha:beta17[2],branch:'main',nativeBeta17:true,...(beta17[3]?{retryOrchestrationSha:beta17[3]}:{})}:null;
@@ -238,7 +238,7 @@ export async function portDispatch({event,api}) {
   // A qualification run is NOT a publication. Preserve reuse/anti-duplicate
   // within each mode while allowing one later publish from the same SHA.
   const runLabel='Port '+cmd.platform+' '+(publish?cmd.tag:'QUALIFY')+' ';
-  const previous=runs.filter(r=>cmd.nativeBeta17 ? r.display_title===`Beta17 native port ${cmd.platform} 2650efbe` : cmd.nativeBeta16 ? r.display_title===`Beta16 native port ${cmd.platform} 9f619e14` : cmd.nativeBeta14 ? r.display_title===`Beta14 native port ${cmd.platform} 143f15fe` : (r.head_sha===cmd.sha && String(r.display_title||'').startsWith(runLabel)));
+  const previous=runs.filter(r=>cmd.nativeBeta17 ? r.display_title===`Beta17 native port ${cmd.platform} 4105366b` : cmd.nativeBeta16 ? r.display_title===`Beta16 native port ${cmd.platform} 9f619e14` : cmd.nativeBeta14 ? r.display_title===`Beta14 native port ${cmd.platform} 143f15fe` : (r.head_sha===cmd.sha && String(r.display_title||'').startsWith(runLabel)));
   if(previous.some(r=>r.status!=='completed'))
     return {kind:'skipped',reason:'OS qualification already running',...cmd};
   if(previous.some(r=>r.conclusion==='success'))

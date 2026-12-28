@@ -1,5 +1,5 @@
 name: ArSonMix Beta.17 native platform preview publisher
-run-name: Beta17 native port ${{ inputs.platform }} 2650efbe
+run-name: Beta17 native port ${{ inputs.platform }} 4105366b
 on:
   workflow_dispatch:
     inputs:
@@ -17,7 +17,7 @@ concurrency:
   group: beta17-native-port-${{ inputs.platform }}
   cancel-in-progress: false
 env:
-  SOURCE_SHA: 2650efbe2f8a8c58c2acbd8400c63136bb1c7317
+  SOURCE_SHA: 4105366b03eb4f3070d473c81cc837e4d79c35d4
   TAG: v0.5.0-beta.17
   PLATFORM: ${{ inputs.platform }}
 jobs:
@@ -57,7 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 2650efbe2f8a8c58c2acbd8400c63136bb1c7317
+          ref: 4105366b03eb4f3070d473c81cc837e4d79c35d4
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -116,7 +116,7 @@ jobs:
       - name: Exact-SHA unsigned Linux / free ad-hoc macOS package
         shell: bash
         env:
-          SOURCE_SHA: 2650efbe2f8a8c58c2acbd8400c63136bb1c7317
+          SOURCE_SHA: 4105366b03eb4f3070d473c81cc837e4d79c35d4
           TAG: v0.5.0-beta.17
           PLATFORM: ${{ inputs.platform }}
         run: |
@@ -126,7 +126,7 @@ jobs:
       - name: Store candidate for inspection (not proof of physical audio)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: ArSonMix-${{ inputs.platform }}-2650efbe2f8a8c58c2acbd8400c63136bb1c7317
+          name: ArSonMix-${{ inputs.platform }}-4105366b03eb4f3070d473c81cc837e4d79c35d4
           path: dist-${{ inputs.platform }}/
           if-no-files-found: error
           retention-days: 14
@@ -134,13 +134,13 @@ jobs:
         if: inputs.platform == 'macos'
         shell: bash
         env:
-          SOURCE_SHA: 2650efbe2f8a8c58c2acbd8400c63136bb1c7317
+          SOURCE_SHA: 4105366b03eb4f3070d473c81cc837e4d79c35d4
         run: bash scripts/verify_native_macos_package_startup.sh dist-macos/ArSonMix-v0.5.0-beta.17-macOS-universal.dmg macos-startup-evidence "$SOURCE_SHA"
       - name: Preserve macOS startup diagnostics
         if: always() && inputs.platform == 'macos'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: ArSonMix-macos-startup-2650efbe2f8a8c58c2acbd8400c63136bb1c7317
+          name: ArSonMix-macos-startup-4105366b03eb4f3070d473c81cc837e4d79c35d4
           path: macos-startup-evidence/
           retention-days: 14
           if-no-files-found: ignore
@@ -162,7 +162,7 @@ jobs:
           apt-get install -y --no-install-recommends ca-certificates git python3 binutils file xvfb xauth x11-utils libasound2t64 libfreetype6 fontconfig fonts-dejavu-core libx11-6 libxext6 libxinerama1 libxrandr2 libxcursor1 libxrender1 libxcomposite1 libxi6 libgl1
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: 2650efbe2f8a8c58c2acbd8400c63136bb1c7317
+          ref: 4105366b03eb4f3070d473c81cc837e4d79c35d4
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -176,11 +176,11 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: ArSonMix-linux-2650efbe2f8a8c58c2acbd8400c63136bb1c7317
+          name: ArSonMix-linux-4105366b03eb4f3070d473c81cc837e4d79c35d4
           path: dist-linux/
       - name: Verify provenance and open the exact shipped ELF from the archive
         env:
-          SOURCE_SHA: 2650efbe2f8a8c58c2acbd8400c63136bb1c7317
+          SOURCE_SHA: 4105366b03eb4f3070d473c81cc837e4d79c35d4
         run: |
           python3 .release-tools/scripts/release_trust_manifest.py verify --directory dist-linux --platform linux --tag v0.5.0-beta.17 --sha "$SOURCE_SHA"
           bash scripts/verify_native_linux_package_launch.sh dist-linux/ArSonMix-v0.5.0-beta.17-Linux-x86_64.tar.gz
@@ -253,7 +253,7 @@ jobs:
           
           Linux x86_64: Ubuntu 24.04, X11/XWayland, ALSA. macOS universal: minimum 13.3, CoreAudio, tanda tangan ad-hoc; belum dinotarisi Apple. Internal Browser Windows dan live isolated VST3 state worker Windows belum tersedia. Hardware/audio interface dan Waves berlisensi belum terkualifikasi secara fisik. 
           
-          Windows tetap [Beta.16](https://github.com/masarray/arsonmix/releases/tag/v0.5.0-beta.16). Source Native Beta.17: 2650efbe2f8a8c58c2acbd8400c63136bb1c7317.
+          Windows tetap [Beta.16](https://github.com/masarray/arsonmix/releases/tag/v0.5.0-beta.16). Source Native Beta.17: 4105366b03eb4f3070d473c81cc837e4d79c35d4.
           EOF
             gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" --prerelease --latest=false --title "ArSonMix Beta.17 — Linux/macOS native preview" --notes-file notes.md
           fi
