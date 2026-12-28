@@ -7,6 +7,7 @@
 #include <bit>
 #include <algorithm>
 #include <cstdint>
+#include <cmath>
 
 namespace armix::browser {
 // One browser capture writer and one render reader. Prepare/destroy only
@@ -30,6 +31,8 @@ public:
         state_.store(0,std::memory_order_relaxed); observed_=0;
         targetFrames_.store(0,std::memory_order_relaxed);
         pendingGap_=false; starvationWrite_=0; burstFrames_=0;
+        recoveryCredit_=0.; recoveryStarted_=false; noWriteFrames_=0.;
+        recoveryGapFrames_=0.; lastObservedWrite_=0;
         continuity_={};haveTail_=false;tail_={};
         const auto sizing=device::ClockBridgeSizing::choose(captureRate,renderRate,
             capturePeriod,renderPeriod,device::AdaptiveClockBridge::taps,capacity,defaultTargetMs);
@@ -37,6 +40,7 @@ public:
         if(prepared_){
             targetFrames_.store(static_cast<std::uint64_t>(captureRate*sizing.targetMs/1000.),std::memory_order_relaxed);
             burstFrames_=3*std::max<std::uint64_t>(capturePeriod,sizing.renderSourceFrames);
+            capturePerRender_=captureRate/renderRate;
         }
         return prepared_;
     }
@@ -87,28 +91,47 @@ public:
     void pull(float* left,float* right,int frames) noexcept {
         if(!left||!right||left==right||frames<=0)return;
         const auto state=state_.load(std::memory_order_acquire);
-        if(state!=observed_){bridge_.discardConsumer();observed_=state;pendingGap_=false;}
+        if(state!=observed_){bridge_.discardConsumer();observed_=state;pendingGap_=false;
+            lastObservedWrite_=bridge_.publishedWriteFrames();noWriteFrames_=0.;}
         if(state&1u){
             float* output[]={left,right};
-            // Grow only on a confirmed catch-up burst after real starvation,
+            // Grow only on confirmed catch-up after real starvation,
             // not on silence/pause or a mere receiver timing spike. Target
             // changes only before re-prime and are local to Browser.
             if(pendingGap_){
                 const auto w=bridge_.publishedWriteFrames();
-                if(w>starvationWrite_){
-                    if(w-starvationWrite_>=burstFrames_){
-                        const auto current=targetFrames_.load(std::memory_order_relaxed);
-                        const auto next=std::min(maxReserveFrames,current+reserveStepFrames);
-                        if(bridge_.increaseUnprimedTarget(next))
-                            targetFrames_.store(next,std::memory_order_relaxed);
-                    }
+                const auto advance=w-starvationWrite_;
+                // Catch-up need not arrive as one burst. Count only source
+                // progress beyond nominal elapsed render demand, beginning
+                // with the first recovered packet. A real pause followed by
+                // normal cadence never earns three packets of credit.
+                if(recoveryStarted_)
+                    recoveryCredit_=std::max(0.,recoveryCredit_-frames*capturePerRender_);
+                if(advance){
+                    if(!recoveryStarted_)recoveryGapFrames_=noWriteFrames_;
+                    recoveryStarted_=true;
+                    recoveryCredit_+=static_cast<double>(advance);
+                    starvationWrite_=w;
+                }
+                if(recoveryCredit_>=static_cast<double>(burstFrames_)){
+                    const auto current=targetFrames_.load(std::memory_order_relaxed);
+                    const auto needed=static_cast<std::uint64_t>(std::ceil((recoveryGapFrames_+
+                        std::max(double(capturePeriod),frames*capturePerRender_)+2*device::AdaptiveClockBridge::taps)/
+                        reserveStepFrames))*reserveStepFrames;
+                    const auto next=std::min(maxReserveFrames,std::max(current+reserveStepFrames,needed));
+                    if(bridge_.increaseUnprimedTarget(next))
+                        targetFrames_.store(next,std::memory_order_relaxed);
                     pendingGap_=false;
                 }
             }
             std::uint64_t snapshot=0;
             const bool starved=bridge_.pullWithReceipt(output,2,frames,&snapshot);
             if(state==state_.load(std::memory_order_acquire)){
-                if(starved){pendingGap_=true;starvationWrite_=snapshot;}
+                if(snapshot==lastObservedWrite_)
+                    noWriteFrames_=std::min<double>(maxReserveFrames,noWriteFrames_+frames*capturePerRender_);
+                else {lastObservedWrite_=snapshot;noWriteFrames_=0.;}
+                if(starved){pendingGap_=true;starvationWrite_=snapshot;recoveryCredit_=0.;recoveryStarted_=false;}
+                else if(bridge_.consumerPrimed())pendingGap_=false;
                 return;
             }
         }
@@ -140,7 +163,10 @@ private:
     bool prepared_=false;
     std::atomic<std::uint64_t> targetFrames_{0};
     std::uint64_t starvationWrite_=0,burstFrames_=0;
-    bool pendingGap_=false;
+    double recoveryCredit_=0.,capturePerRender_=1.,noWriteFrames_=0.,recoveryGapFrames_=0.;
+    std::uint64_t lastObservedWrite_=0;
+    bool pendingGap_=false,recoveryStarted_=false;
 };
 }
+
 
