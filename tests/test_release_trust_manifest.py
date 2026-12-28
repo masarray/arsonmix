@@ -238,6 +238,32 @@ class TrustTests(unittest.TestCase):
             for path in self.root.iterdir():
                 path.unlink()
 
+    def test_beta18_native_preview_requires_exact_product_and_honest_profile(self):
+        tag = "v0.5.0-beta.18"
+        sha = "e69d917573330e4532c0375e8d79beec0e539538"
+        for platform in ("linux", "macos"):
+            binaries, meta, sums = self.fixture(platform, tag)
+            data = trust.json_file(self.root / meta[0])
+            data.update(sourceCommit=sha, tag=tag, qualificationOnly=False,
+                        releaseProfile="native-platform-preview",
+                        applicationVersion="0.5.0-dev+ge69d9175", browserWorkspace=False)
+            if platform == "macos":
+                data["minimumMacOSDeploymentTarget"] = "13.3"
+                self.write(meta[0], {**data, "minimumMacOSDeploymentTarget": "12.0"})
+                with self.assertRaisesRegex(ValueError, "macOS deployment target mismatch"):
+                    trust.calculate(self.root, platform, tag, sha)
+            self.write(meta[0], data)
+            self.assertEqual(trust.calculate(self.root, platform, tag, sha)["sourceCommit"], sha)
+            with self.assertRaisesRegex(ValueError, "Invalid release identity"):
+                trust.calculate(self.root, platform, tag, SHA)
+            for key, value in (("qualificationOnly", True), ("applicationVersion", "0.5.0-beta.18"),
+                               ("browserWorkspace", True)):
+                self.write(meta[0], {**data, key:value})
+                with self.assertRaisesRegex(ValueError, "Native preview identity/profile mismatch"):
+                    trust.calculate(self.root, platform, tag, sha)
+            for path in self.root.iterdir():
+                path.unlink()
+
     def test_tampered_bytes(self):
         binaries, _, _ = self.fixture("windows")
         (self.root / binaries[0]).write_bytes(b"altered")

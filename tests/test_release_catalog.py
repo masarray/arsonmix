@@ -475,6 +475,44 @@ class ReleaseCatalogContract(unittest.TestCase):
         r["target_commitish"] = "f"*40
         self.assertIsNone(mod.catalog([r, windows])["platforms"]["linux"])
 
+    def test_beta18_custody_verifier_rejects_modified_archives_and_receipts(self):
+        receipt_spec = importlib.util.spec_from_file_location(
+            "verify_beta18_receipt", ROOT / "scripts/verify_native_beta18_receipt.py")
+        receipt = importlib.util.module_from_spec(receipt_spec)
+        receipt_spec.loader.exec_module(receipt)
+        with tempfile.TemporaryDirectory() as folder:
+            candidate = Path(folder) / "unqualified.zip"
+            candidate.write_bytes(b"not the qualified archive")
+            with self.assertRaisesRegex(ValueError, "archive SHA-256 mismatch"):
+                receipt.verify(candidate)
+            with self.assertRaisesRegex(ValueError, "FX evidence archive digest mismatch"):
+                receipt.verify_fx(candidate)
+        with self.assertRaisesRegex(ValueError, "preservedUserFiles"):
+            receipt.require_equal({"preservedUserFiles": "true"},
+                                  {"preservedUserFiles": True}, "Migration")
+
+    def test_beta18_synchronized_catalog_requires_exact_windows_and_native_receipts(self):
+        tag = "v0.5.0-beta.18"
+        r = release(tag, suffixes=[("Windows-x64-Setup.exe","INSTALLER_PROVENANCE.json"), ("Linux-x86_64.tar.gz","LINUX_PROVENANCE.json"), ("macOS-universal.dmg","MACOS_PROVENANCE.json")])
+        r["target_commitish"] = "e69d917573330e4532c0375e8d79beec0e539538"
+        r["assets"][1]["digest"] = "sha256:f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f"
+        r["assets"].extend(asset(tag, name, size=450) for name in ("CORRESPONDING_SOURCE.json", "NATIVE_INSTALLER_MIGRATION.json", "RELEASE_CUSTODY.json"))
+        for p, label in (("linux","Linux"), ("macos","macOS")):
+            r["assets"].extend((asset(tag, f"SHA256SUMS-{label}.txt", size=230), asset(tag, f"RELEASE_TRUST-{p}.json", size=450)))
+        both = mod.catalog([r])
+        for platform in ("windows","linux","macos"):
+            self.assertEqual(both["platforms"][platform]["tag"], tag)
+        r["assets"] = [a for a in r["assets"] if a["name"] != "RELEASE_TRUST-macos.json"]
+        partial = mod.catalog([r])
+        self.assertIsNone(partial["platforms"]["macos"])
+        self.assertEqual(partial["platforms"]["linux"]["tag"], tag)
+        self.assertEqual(partial["platforms"]["windows"]["tag"], tag)
+        r["assets"][1]["digest"] = "sha256:" + "f"*64
+        self.assertIsNone(mod.catalog([r])["platforms"]["linux"])
+        r["assets"][1]["digest"] = "sha256:f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f"
+        r["target_commitish"] = "f"*40
+        self.assertIsNone(mod.catalog([r])["platforms"]["windows"])
+
     def test_publisher_does_not_replace_last_good_site_with_empty_catalog(self):
         with tempfile.TemporaryDirectory() as folder:
             fixture = Path(folder) / "releases.json"

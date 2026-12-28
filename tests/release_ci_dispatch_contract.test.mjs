@@ -693,3 +693,37 @@ test('Beta17 port-only publication requires canonical corrected source and intac
   assert.match(wf,/--prerelease --latest=false/);
   assert.doesNotMatch(wf,/--clobber|ARMIX_RELEASE_TAG=/);
 });
+
+test('Beta18 native publication is append-only after exact canonical Windows with custody', async()=>{
+  const sha='e69d917573330e4532c0375e8d79beec0e539538',tag='v0.5.0-beta.18',main='a'.repeat(40),digest='sha256:f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f';
+  assert.equal(parsePublicPortCommand('/arsonmix-publish linux '+tag+' '+SHA),null);
+  const event=ev('/arsonmix-publish linux '+tag+' '+sha),calls=[];
+  const assets=[{name:'ArSonMix-'+tag+'-Windows-x64-Setup.exe',state:'uploaded',digest,size:200000000},...['CORRESPONDING_SOURCE.json','INSTALLER_PROVENANCE.json','NATIVE_INSTALLER_MIGRATION.json','RELEASE_CUSTODY.json','SHA256SUMS.txt'].map(name=>({name,state:'uploaded',digest:'sha256:'+'1'.repeat(64),size:250}))];
+  const makeApi=(opts={})=>async(path,method='GET',data)=>{
+    calls.push({path,method,data});
+    if(path==='/git/ref/tags/'+tag)return {object:{type:'commit',sha:opts.wrongTag?SHA:sha}};
+    if(path==='/git/ref/heads/main')return {object:{sha:main}};
+    if(path==='/compare/'+sha+'...'+main)return {status:opts.diverged?'diverged':'ahead',behind_by:opts.diverged?1:0};
+    if(path.startsWith('/issues/450/comments'))return [];
+    if(path==='/releases/tags/'+tag){if(opts.missing)throw Error('GITHUB_API_404');return {tag_name:tag,target_commitish:sha,draft:false,prerelease:true,immutable:false,assets:opts.assets||assets};}
+    if(path.includes('/native-beta18-port-publish.yml/runs?'))return {workflow_runs:opts.runs||[]};
+    if(path==='/actions/workflows/native-beta18-port-publish.yml/dispatches')return null;
+    throw Error(path);
+  };
+  await assert.rejects(portDispatch({event,api:makeApi({wrongTag:true})}),/PORT_STALE_TAG/);
+  await assert.rejects(portDispatch({event,api:makeApi({diverged:true})}),/PORT_SOURCE_NOT_CANONICAL/);
+  await assert.rejects(portDispatch({event,api:makeApi({missing:true})}),/PORT_WINDOWS_RELEASE_REQUIRED/);
+  await assert.rejects(portDispatch({event,api:makeApi({assets:assets.slice(0,-1)})}),/PORT_WINDOWS_BETA18_CUSTODY_MISSING/);
+  await assert.rejects(portDispatch({event,api:makeApi({assets:[{...assets[0],digest:'sha256:'+'0'.repeat(64)},...assets.slice(1)]})}),/PORT_WINDOWS_BETA18_CUSTODY_MISSING/);
+  assert.equal((await portDispatch({event,api:makeApi({assets:[...assets,{name:'ArSonMix-'+tag+'-Linux-x86_64.tar.gz'}]})})).kind,'skipped');
+  assert.equal((await portDispatch({event,api:makeApi({runs:[{head_sha:main,display_title:'Beta18 native port linux e69d9175',status:'in_progress'}]})})).kind,'skipped');
+  assert.equal((await portDispatch({event,api:makeApi()})).kind,'dispatched');
+  assert.deepEqual(calls.at(-1).data,{ref:'main',inputs:{platform:'linux'}});
+  const wf=readFileSync(new URL('../.github/workflows/native-beta18-port-publish.yml',import.meta.url),'utf8');
+  assert.match(wf,/needs: \[native, linux-runtime\]/);
+  assert.match(wf,/inputs\.platform == 'macos' && 'macos-15-intel'/);
+  assert.match(wf,/CMAKE_OSX_ARCHITECTURES=arm64;x86_64/);
+  assert.match(wf,/for prior in before\['assets'\]:/);
+  assert.match(wf,/gh release upload "\$TAG" dist\/\*/);
+  assert.doesNotMatch(wf,/--clobber|ARMIX_RELEASE_TAG=|gh release create /);
+});
