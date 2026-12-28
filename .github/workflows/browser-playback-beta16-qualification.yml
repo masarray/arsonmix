@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
       - name: Verify exact source, RC artifact and independent Defender evidence
         shell: pwsh
@@ -36,7 +36,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'SOAK_CHECKOUT_MISMATCH' }
           $delta = @(git diff --name-only $env:PRODUCT HEAD)
-          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne 1 -or $delta[0] -cne '.github/workflows/browser-playback-beta16-qualification.yml') { throw 'PRODUCT_SOURCE_MISMATCH' }
+          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne 2 -or '.github/workflows/browser-playback-beta16-qualification.yml' -cnotin $delta -or 'tools/browser-source-probe/browser_workspace_smoke_win.cpp' -cnotin $delta) { throw 'PRODUCT_SOURCE_MISMATCH' }
           $av = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:AV_RUN" | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $av.head_sha -cne $env:AV_HEAD -or $av.path -cne '.github/workflows/beta16-runtime-av.yml' -or $av.conclusion -cne 'success' -or $av.repository.full_name -cne $env:GITHUB_REPOSITORY) { throw 'INDEPENDENT_RUNTIME_AV_REQUIRED' }
           $art = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:RUNTIME_ARTIFACT" | ConvertFrom-Json
@@ -88,7 +88,7 @@ jobs:
           $p = Start-Process -FilePath $exe -ArgumentList ('"' + $broker + '" --soak') -WorkingDirectory $out -PassThru
           if (!$p.WaitForExit(1900000)) { $p.Kill($true); throw 'SOAK_TIMEOUT' }
           if ($p.ExitCode -ne 0) {
-            foreach($name in @('browser-workspace-failure.json','browser-viewport-gap-receipt.json')) { if(Test-Path "$out/$name"){ Get-Content "$out/$name" } }
+            foreach($name in @('browser-workspace-failure.json','browser-viewport-gap-receipt.json','browser-soak-window-failure.json')) { if(Test-Path "$out/$name"){ Get-Content "$out/$name" } }
             throw "SOAK_EXIT $($p.ExitCode)"
           }
           $receipt = Get-Content "$out/browser-viewport-soak-receipt.json" -Raw | ConvertFrom-Json

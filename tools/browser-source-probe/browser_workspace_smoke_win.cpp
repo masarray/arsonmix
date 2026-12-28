@@ -7,6 +7,7 @@
 #include "../../engine/browser/BrowserEngineIngress.h"
 #include "../../engine/core/DynamicPreparedMixerBlock.h"
 #include <array>
+#include <chrono>
 #include <objbase.h>
 #include <filesystem>
 #include <fstream>
@@ -464,11 +465,36 @@ int wmain(int argc,wchar_t** argv){
         const auto start=GetTickCount64();
         producer.active(true,start);consumer.active(true,start);contribution.active(true,start);
         std::uint64_t windows=0,peak=0,budget=0;
+        // A synthetic render clock must schedule absolute 10ms deadlines;
+        // Sleep(10) after DSP includes scheduler rounding and DSP work, so
+        // a slow test runner can consume much less than 48k frames/sec.
+        HANDLE renderTimer=CreateWaitableTimerExW(nullptr,nullptr,0x00000002,TIMER_MODIFY_STATE|SYNCHRONIZE);
+        if(!renderTimer){faultStage="soak-render-clock-init";return finish(79);}
+        struct CloseRenderTimer{HANDLE timer;~CloseRenderTimer(){CloseHandle(timer);}} timerGuard{renderTimer};
+        using RenderClock=std::chrono::steady_clock;
+        auto nextRender=RenderClock::now();
+        std::uint64_t lateQuanta=0,totalCallbacks=0;
+        const auto waitRender=[&] {
+            nextRender+=std::chrono::milliseconds(10);
+            const auto now=RenderClock::now();
+            if(now>nextRender+std::chrono::milliseconds(10)){
+                ++lateQuanta;nextRender=now+std::chrono::milliseconds(10);
+            }
+            if(now<nextRender){
+                LARGE_INTEGER due{};
+                due.QuadPart=-std::max<std::int64_t>(1,
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(nextRender-now).count()/100);
+                if(!SetWaitableTimer(renderTimer,&due,0,nullptr,nullptr,FALSE))return false;
+                if(WaitForSingleObject(renderTimer,1000)!=WAIT_OBJECT_0)return false;
+            }
+            return true;
+        };
         const auto reportGaps=[&](bool pass){
             std::ofstream("browser-viewport-gap-receipt.json")
                 <<"{\"pass\":"<<(pass?"true":"false")<<",\"verifiedWindows\":"<<windows
                 <<",\"maxProducerGapMs\":"<<producer.maximumMs()<<",\"maxConsumerGapMs\":"<<consumer.maximumMs()
                 <<",\"maxMainContributionGapMs\":"<<contribution.maximumMs()<<",\"maxVisibleFrameGapMs\":"<<presentation.maximumMs()
+                <<",\"renderCallbacks\":"<<totalCallbacks<<",\"lateRenderQuanta\":"<<lateQuanta
                 <<",\"pcmGapLimitMs\":"<<probe::pcmGapLimitMs<<",\"visibleFrameGapLimitMs\":"<<probe::visibleFrameGapLimitMs<<"}\n";
         };
         const auto failGap=[&](const char* stage){faultStage=stage;reportGaps(false);return finish(78);};
@@ -477,9 +503,10 @@ int wmain(int argc,wchar_t** argv){
             Mail::store(m.visible,show?1:0);
             if(!presentation.active(show,GetTickCount64()))return failGap("visible-frame-gap");
             browserHeard=false;
+            const auto beforeCallbacks=totalCallbacks;
             const auto deadline=GetTickCount64()+5000;
             while(GetTickCount64()<deadline&&WaitForSingleObject(pi.hProcess,0)==WAIT_TIMEOUT){
-                render();
+                render();++totalCallbacks;
                 const auto now=GetTickCount64();
                 const auto write=BrowserPcmMailbox::load(pcm.get()->write);
                 const auto frames=ingress.transferredFrames();
@@ -493,7 +520,7 @@ int wmain(int argc,wchar_t** argv){
                 if(!consumerOk)return failGap("browser-pcm-consumer-gap");
                 if(!contributionOk)return failGap("browser-main-contribution-gap");
                 if(!frameOk)return failGap("visible-frame-gap");
-                Sleep(10);
+                if(!waitRender()){faultStage="soak-render-clock-wait";reportGaps(false);return finish(79);}
             }
             const auto frames=ingress.transferredFrames();
             const auto serial=Mail::load(m.frameSerial);
@@ -501,6 +528,14 @@ int wmain(int argc,wchar_t** argv){
             if(WaitForSingleObject(pi.hProcess,0)!=WAIT_TIMEOUT||!beat||
                browserHeartbeatExpired(GetTickCount64(),beat)||!graphOk||!browserHeard||
                frames-beforeFrames<120000||(show&&serial<=beforeSerial)){
+                const auto diag=ingress.diagnostic();
+                std::ofstream("browser-soak-window-failure.json")
+                    <<"{\"windows\":"<<windows<<",\"renderCallbacks\":"<<totalCallbacks-beforeCallbacks
+                    <<",\"transferredFrames\":"<<frames-beforeFrames<<",\"ipcDropped\":"<<diag.ipcDropped
+                    <<",\"fifoFill\":"<<diag.fifo.fillFrames<<",\"fifoUnderflow\":"<<diag.fifo.underflowFrames
+                    <<",\"fifoPriming\":"<<diag.fifo.primingFrames<<",\"fifoOverflow\":"<<diag.fifo.overflowFrames
+                    <<",\"graphOk\":"<<(graphOk?"true":"false")<<",\"browserHeard\":"<<(browserHeard?"true":"false")
+                    <<",\"frameProgress\":"<<(serial-beforeSerial)<<",\"heartbeatAgeMs\":"<<(GetTickCount64()-beat)<<"}\n";
                 reportGaps(false);return finish(76);
             }
             beforeFrames=frames;beforeSerial=serial;++windows;
