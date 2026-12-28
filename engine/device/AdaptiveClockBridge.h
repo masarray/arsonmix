@@ -129,6 +129,9 @@ public:
         return write_.load(std::memory_order_acquire);
     }
 
+    // Consumer-only state; no other thread may query this flag.
+    bool consumerPrimed() const noexcept { return primed_; }
+
     // Consumer only, opt-in by Browser recovery; never reprime a healthy
     // stream or change another device bridge's established latency.
     bool increaseUnprimedTarget(std::uint64_t target) noexcept
@@ -337,3 +340,4 @@ private:
     std::atomic<double> correctionSnapshot_ {0.};
 };
 } // namespace armix::device
+
