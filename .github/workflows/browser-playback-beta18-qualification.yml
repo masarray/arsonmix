@@ -1,0 +1,116 @@
+name: Beta18 exact BrowserRuntime 30-minute playback (evidence only)
+on:
+  push:
+    branches: ['qualification/browser-playback-beta18-e69d917']
+    paths: ['.github/workflows/browser-playback-beta18-qualification.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: beta18-exact-browser-playback
+  cancel-in-progress: false
+env:
+  PRODUCT: 'e69d917573330e4532c0375e8d79beec0e539538'
+  RUNTIME_ARTIFACT: '18039364385'
+  RUNTIME_DIGEST: '31c8ba4fcc9b9fe6b49bba9101c38edea34e2341c054e470df5db707f0445a64'
+  RUNTIME_DLL: '0d555847081900e6f27f9c7dcfc3cbbec5b80c00b950c0be29ea551fe9a5a597'
+  RC_RUN: '52272829812'
+  RC_RUNTIME_JOB: '161654410818'
+  AV_JOB: '161657274789'
+  RUNTIME_MANIFEST: '42e73a282dd758f4d79f273c5048ea37a0151a2db389606be5f66804a91eb6f6'
+  AV_RUN: '52273891337'
+  AV_HEAD: 'e4644bc0cc645467f9feb83131a1d47e9c820dea'
+jobs:
+  soak:
+    name: Exact Beta18 CEF artifact native PCM and viewport longevity
+    runs-on: windows-2022
+    timeout-minutes: 48
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 5
+          persist-credentials: false
+      - name: Verify exact source, RC artifact and independent Defender evidence
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA) { throw 'SOAK_CHECKOUT_MISMATCH' }
+          $delta = @(git diff --name-only $env:PRODUCT HEAD)
+          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne 2 -or '.github/workflows/browser-playback-beta18-qualification.yml' -cnotin $delta -or 'tools/browser-source-probe/browser_workspace_smoke_win.cpp' -cnotin $delta) { throw 'PRODUCT_SOURCE_MISMATCH' }
+          if ($env:RUNTIME_DLL -notmatch '^[a-f0-9]{64}$' -or $env:RUNTIME_MANIFEST -notmatch '^[a-f0-9]{64}$' -or $env:AV_HEAD -notmatch '^[a-f0-9]{40}$') { throw 'MISSING_PINNED_RUNTIME_QUALIFICATION' }
+          $rcJob = gh api "repos/$env:GITHUB_REPOSITORY/actions/jobs/$env:RC_RUNTIME_JOB" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $rcJob.id -ne [long]$env:RC_RUNTIME_JOB -or $rcJob.run_id -ne [long]$env:RC_RUN -or $rcJob.conclusion -cne 'success') { throw 'RC_RUNTIME_JOB_MISMATCH' }
+          $av = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:AV_RUN" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $av.head_sha -cne $env:AV_HEAD -or $av.path -cne '.github/workflows/beta18-runtime-av.yml' -or $av.head_branch -cne 'qualification/beta18-runtime-e69d917-av' -or $av.event -cne 'push' -or $av.conclusion -cne 'success' -or $av.repository.full_name -cne $env:GITHUB_REPOSITORY) { throw 'INDEPENDENT_RUNTIME_AV_REQUIRED' }
+          $avJob = gh api "repos/$env:GITHUB_REPOSITORY/actions/jobs/$env:AV_JOB" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $avJob.id -ne [long]$env:AV_JOB -or $avJob.run_id -ne [long]$env:AV_RUN -or $avJob.conclusion -cne 'success') { throw 'INDEPENDENT_RUNTIME_AV_JOB_REQUIRED' }
+          $art = gh api "repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:RUNTIME_ARTIFACT" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $art.id -ne [long]$env:RUNTIME_ARTIFACT -or $art.name -cne "ArSonMix-BrowserRuntime-FIELD-$env:PRODUCT" -or $art.digest -cne "sha256:$env:RUNTIME_DIGEST" -or $art.workflow_run.id -ne [long]$env:RC_RUN -or $art.workflow_run.head_sha -cne $env:PRODUCT -or $art.expired) { throw 'EXACT_RUNTIME_ARTIFACT_REQUIRED' }
+          $zip = Join-Path $env:RUNNER_TEMP 'beta18-runtime.zip'
+          $payload = Join-Path $env:RUNNER_TEMP 'beta18-runtime'
+          curl.exe --silent --show-error --fail --location --max-time 180 --header "Authorization: Bearer $env:GH_TOKEN" --header 'Accept: application/vnd.github+json' --output $zip "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/artifacts/$env:RUNTIME_ARTIFACT/zip"
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:RUNTIME_DIGEST) { throw 'RUNTIME_ARCHIVE_MISMATCH' }
+          Expand-Archive -LiteralPath $zip -DestinationPath $payload
+          $manifest = @(Get-ChildItem -LiteralPath $payload -Recurse -File -Filter CEF_RUNTIME_PROVENANCE.json)
+          if ($manifest.Count -ne 1) { throw 'RUNTIME_MANIFEST_MISSING_OR_AMBIGUOUS' }
+          if ((Get-FileHash -LiteralPath $manifest[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:RUNTIME_MANIFEST) { throw 'DEFENDER_SCANNED_MANIFEST_MISMATCH' }
+          $proof = Get-Content -LiteralPath $manifest[0].FullName -Raw | ConvertFrom-Json
+          if ($proof.sourceCommit -cne $env:PRODUCT -or $proof.sdkSha256 -cne '4220c0606d745d0b1e2f0e268dedb98843137e22466efde4e190094d9ea89699' -or $proof.workspaceReceipt.pass -ne $true -or $proof.workspaceReceipt.pcmCaptured -ne $true -or $proof.workspaceReceipt.adFilterBraveStandardProfile -ne $false -or $proof.workspaceReceipt.adFilterTogglePreservedPcm -ne $false -or $proof.braveProfile) { throw 'STANDARD_RUNTIME_RECEIPT_MISMATCH' }
+          $declared = @($proof.files.PSObject.Properties)
+          $actual = @(Get-ChildItem -Recurse -File -LiteralPath $manifest[0].DirectoryName)
+          if ($declared.Count -ne 235 -or $declared.Count + 1 -ne $actual.Count) { throw 'RUNTIME_INVENTORY_MISMATCH' }
+          foreach ($entry in $declared) {
+            if ($entry.Name -notmatch '^[A-Za-z0-9_+. -]+(/[A-Za-z0-9_+. -]+)*$' -or $entry.Name -match '(?:^|/)[.][.]?(?:/|$)' -or $entry.Name -like 'AD-FILTER-*') { throw 'INVALID_OR_EXPERIMENTAL_RUNTIME_PAYLOAD' }
+            $file = Join-Path $manifest[0].DirectoryName $entry.Name
+            if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $entry.Value) { throw 'RUNTIME_PAYLOAD_HASH_MISMATCH' }
+          }
+          if ($proof.files.'ArSonBrowser.dll' -cne $env:RUNTIME_DLL) { throw 'DEFENDER_SCANNED_DLL_MISMATCH' }
+          "BETA18_RUNTIME=$($manifest[0].DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "EXACT_SCANNED_STOCK_RUNTIME_VERIFIED $($declared.Count)"
+      - name: Compile only exact production-header PCM and viewport smoke harness
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = (& $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath).Trim()
+          if (!$vs) { throw 'MSVC_NOT_FOUND' }
+          $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
+          $source = Join-Path $PWD 'tools/browser-source-probe/browser_workspace_smoke_win.cpp'
+          $exe = Join-Path $PWD 'beta18-viewport-smoke.exe'
+          $command = 'call "' + $vcvars + '" && cl.exe /nologo /std:c++20 /Zc:__cplusplus /EHsc /O2 /utf-8 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /Fe:"' + $exe + '" "' + $source + '" ole32.lib user32.lib'
+          cmd.exe /d /c $command
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $exe)) { throw 'NATIVE_SMOKE_COMPILE_FAILED' }
+          New-Item -ItemType Directory -Force evidence | Out-Null
+          @{ productSource = $env:PRODUCT; qualificationSource = $env:GITHUB_SHA; runtimeArtifact = $env:RUNTIME_ARTIFACT; runtimeDigest = $env:RUNTIME_DIGEST; runtimeDll = $env:RUNTIME_DLL; runtimeManifest = $env:RUNTIME_MANIFEST; independentAvRun = $env:AV_RUN; independentAvJob = $env:AV_JOB; harnessSha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant(); distribution = 'NONE_TEST_ONLY' } | ConvertTo-Json | Set-Content evidence/build-receipt.json
+      - name: Thirty-minute visible and hidden playback with live MAIN and MIC graph
+        shell: pwsh
+        timeout-minutes: 34
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $PWD 'beta18-viewport-smoke.exe'
+          $broker = Join-Path $env:BETA18_RUNTIME 'ArSonBrowser.exe'
+          $out = Join-Path $PWD 'evidence'
+          $p = Start-Process -FilePath $exe -ArgumentList ('"' + $broker + '" --soak') -WorkingDirectory $out -PassThru
+          if (!$p.WaitForExit(1900000)) { $p.Kill($true); throw 'SOAK_TIMEOUT' }
+          if ($p.ExitCode -ne 0) {
+            foreach($name in @('browser-workspace-failure.json','browser-viewport-gap-receipt.json','browser-soak-window-failure.json')) { if(Test-Path "$out/$name"){ Get-Content "$out/$name" } }
+            throw "SOAK_EXIT $($p.ExitCode)"
+          }
+          $receipt = Get-Content "$out/browser-viewport-soak-receipt.json" -Raw | ConvertFrom-Json
+          $gap = Get-Content "$out/browser-viewport-gap-receipt.json" -Raw | ConvertFrom-Json
+          if ($receipt.seconds -ne 1800 -or $receipt.verifiedWindows -ne 360 -or !$receipt.micContinued -or !$gap.pass -or $gap.verifiedWindows -ne 360 -or $gap.pcmGapLimitMs -ne 1000 -or $gap.visibleFrameGapLimitMs -ne 1500 -or $gap.maxProducerGapMs -ge 1000 -or $gap.maxConsumerGapMs -ge 1000 -or $gap.maxMainContributionGapMs -ge 1000 -or $gap.maxVisibleFrameGapMs -ge 1500) { throw 'SOAK_RECEIPT_MISMATCH' }
+          Get-Content "$out/browser-viewport-soak-receipt.json"
+          Get-Content "$out/browser-viewport-gap-receipt.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() }}
+        with:
+          name: Beta18-exact-Browser-playback-evidence-${{ github.sha }}
+          path: |
+            evidence/**/*.json
+            evidence/**/*.log
+          if-no-files-found: warn
+          retention-days: 7
