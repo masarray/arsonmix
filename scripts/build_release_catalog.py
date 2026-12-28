@@ -239,7 +239,7 @@ def hydrate_landing(html_source, verified):
                   "rc": " · Release candidate"}.get(tag.partition("-")[2].partition(".")[0], "")
                  if item["prerelease"] else "") +
                 (" · Extract ZIP, run Setup" if label == "Download installer ZIP" else ""))
-        if tag == "v0.5.0-beta.14" and platform != "windows":
+        if tag in ("v0.5.0-beta.14", "v0.5.0-beta.16") and platform != "windows":
             note = tag + " · " + format(size / 1048576, ".1f") + " MB" + (
                 " · Native preview · Ubuntu 24.04 · Extract and open" if platform == "linux" else
                 " · Native preview · macOS 13.3+ target · Not notarized")
