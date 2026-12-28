@@ -52,7 +52,9 @@ jobs:
   native:
     name: Actual platform JUCE compile and core CTest
     needs: preflight
-    runs-on: ${{ inputs.platform == 'macos' && 'macos-15' || 'ubuntu-24.04' }}
+    # The hosted ARM64 pool cancelled before runner assignment (52243928256).
+    # Standard Intel macOS 15 has a separate pool and still builds both SDK slices.
+    runs-on: ${{ inputs.platform == 'macos' && 'macos-15-intel' || 'ubuntu-24.04' }}
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
