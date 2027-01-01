@@ -28,7 +28,15 @@ public:
         const bool overdue=dirty_&&maxDirtyAge&&now>=dirtySince_&&now-dirtySince_>=maxDirtyAge;
         if(now<retryAt_||(!inFlight_&&!overdue&&(now<quietSince_||now-quietSince_<quietMs)))return false;
         if(!dirty_&&(now<lastAttempt_||now-lastAttempt_<refreshMs))return false;
-        dirty_=false;inFlight_=false;lastAttempt_=now;
+        // Per-FX project snapshots can span several CONTROL polls. A
+        // revision observed after the first slot was captured is NOT covered
+        // by the completed batch; schedule another checkpoint even if the
+        // final poll itself sees a stable stamp.
+        const bool changedDuringCapture=inFlight_&&stamp!=attemptStamp_;
+        if(!inFlight_)attemptStamp_=stamp;
+        dirty_=changedDuringCapture;
+        if(changedDuringCapture)dirtySince_=now;
+        inFlight_=false;lastAttempt_=now;
         return true;
     }
     // Separate instance: eligible while live, metadata only, even during a
@@ -47,7 +55,7 @@ public:
         dirty_=true;inFlight_=false;retryAt_=now>UINT64_MAX-retryMs?UINT64_MAX:now+retryMs;
     }
 private:
-    CheckpointStamp stamp_{};
+    CheckpointStamp stamp_{},attemptStamp_{};
     bool wasDisarmed_=false,dirty_=true,inFlight_=false;
     std::uint64_t quietSince_=0,lastAttempt_=0,retryAt_=0,dirtySince_=0;
 };
@@ -67,7 +75,9 @@ public:
         if(completed_){
             if(!accepted_)return Action::fail;
             if(!blocked&&current==savedStamp_&&workspace==savedWorkspace_)return Action::finish;
-            submitted_=false;completed_=false; // changed during IO: save latest
+            submitted_=false;completed_=false;captureStarted_=false;
+            // Earlier slots or IO may precede an edit; capture again within
+            // the existing stall deadline, not an unbounded quit loop.
         }
         // A submitted immutable commit must finish; its completion is the
         // authority, and the GUI remains responsive past the receipt deadline.
@@ -78,7 +88,12 @@ public:
         return Action::capture;
     }
     void beginCapture(CheckpointStamp stamp,std::uint64_t workspace) noexcept {
-        savedStamp_=stamp;savedWorkspace_=workspace;
+        // Retain the first admitted stamp across pending per-FX receipts.
+        // Comparing only the last poll would falsely declare the earlier
+        // immutable slots current and quit after a partial-generation save.
+        if(!captureStarted_){
+            savedStamp_=stamp;savedWorkspace_=workspace;captureStarted_=true;
+        }
         submitted_=true;completed_=false;accepted_=false;
     }
     void pending() noexcept {submitted_=false;completed_=false;}
@@ -89,6 +104,6 @@ public:
 private:
     std::uint64_t started_,nextPoll_,progressAt_,savedWorkspace_=0;
     CheckpointStamp savedStamp_{};
-    bool submitted_=false,completed_=false,accepted_=false,announced_=false;
+    bool submitted_=false,completed_=false,accepted_=false,announced_=false,captureStarted_=false;
 };
 } // namespace armix::session
