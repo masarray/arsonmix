@@ -983,6 +983,31 @@ test('explicit device operations cannot synchronously stop a confirmed stalled c
 });
 
 
+test('explicit Apply retains the latest request while the render owner is held and resumes within its bounded handoff',()=>{
+ const apply=main.split('void applyCustomAudioDevice(')[1].split('const auto oldGeneration=')[0];
+ assert.match(apply,/if\(!resumed&&\(deviceApply_\.busy\(\)\|\|pendingDeviceApply_\|\|\s*automaticDriverLifecycleBlocked\(\)\|\|explicitApplyTransitionPending\(\)\)\)/);
+ assert.match(apply,/pendingDeviceApply_=PendingDeviceApply\{args,monotonicMilliseconds\(\)\}/);
+ assert.ok(apply.indexOf('pendingDeviceApply_=PendingDeviceApply')<apply.indexOf('if(automaticDriverLifecycleBlocked())'));
+ assert.doesNotMatch(apply,/currentDeviceSnapshot\(\)/);
+ const service=main.split('void servicePendingDeviceApply()')[1].split('std::uint64_t explicitAsioPanelEpoch_')[0];
+ assert.match(service,/monotonicMilliseconds\(\)-pendingDeviceApply_->queuedAt>=24'000/);
+ assert.match(service,/if\(deviceApply_\.busy\(\)\|\|automaticDriverLifecycleBlocked\(\)\)return;/);
+ assert.ok(service.indexOf('if(deviceApply_.busy()||automaticDriverLifecycleBlocked())return;')<service.indexOf('applyCustomAudioDevice(request,true)'));
+ assert.match(service,/sendDeviceApplyStatus\(request,"RECOVERY_REQUIRED",automaticDriverLifecycleBlocked\(\)\?/);
+});
+
+test('Save and graceful Close defer held driver readback instead of blocking the message thread',()=>{
+ const capture=main.split('juce::String saveMixerSession(bool resumeMain')[1].split('void serviceGracefulMixerClose()')[0];
+ const held=capture.indexOf('if(automaticDriverLifecycleBlocked())return "RUNTIME_VST3_STATE_PENDING";');
+ assert.ok(held>=0&&held<capture.indexOf('startupFallbackCheckpointReady()'));
+ assert.ok(held<capture.indexOf('engine_.devices().getCurrentAudioDevice()'));
+ const manual=main.split('void servicePendingPortableMixerSave()')[1].split('void serviceDeferredRetirementControl()')[0];
+ assert.match(manual,/deviceApply_\.busy\(\)\|\|\s*\(pendingDeviceApply_&&!automaticDriverLifecycleBlocked\(\)\)\|\|pendingSecondaryStop_/);
+ assert.match(manual,/error=="RUNTIME_VST3_STATE_PENDING"&&expired\)\s*error=savePortableLiveSnapshot\(job.file\)/);
+ const close=main.split('void serviceGracefulMixerClose()')[1].split('struct QueuedMixerOpen')[0];
+ assert.match(close,/close.lifecycle.pending\(\);[\s\S]*?error=="RUNTIME_VST3_STATE_PENDING"/);
+});
+
 test('unchanged verified live ASIO Apply never interrupts MAIN or STREAM',()=>{
  const apply=main.split('void applyCustomAudioDevice(')[1].split('void chooseImport')[0];
  const start=apply.indexOf('if(Apply::isUnchangedLiveSelection(prepared)');
@@ -1567,7 +1592,7 @@ test('portable Save waits for an occupied IO worker but never commits to another
  const manual=main.split('void servicePendingPortableMixerSave()')[1].split('void serviceDeferredRetirementControl()')[0];
  assert.match(manual,/!job\.binding\.matchesWorkspace\(workspaceGeneration_\)/);
  assert.doesNotMatch(manual,/job\.epoch!=engine_\.dryRoutingLabEpoch/);
- assert.match(manual,/deviceApply_\.busy\(\)\|\|pendingDeviceApply_\|\|pendingSecondaryStop_/);
+ assert.match(manual,/deviceApply_\.busy\(\)\|\|\s*\(pendingDeviceApply_&&!automaticDriverLifecycleBlocked\(\)\)\|\|pendingSecondaryStop_/);
  assert.match(manual,/binding\.observe\(engine_\.dryRoutingLabEpoch\(\),[\s\S]*?ProjectSaveBinding::Change::rebind\)\s*manualFxSnapshot_\.clear\(\);[\s\S]*?saveMixerSession\(false,job\.file\)/);
  assert.match(manual,/const bool expired=now>=job\.deadline/);
  assert.match(manual,/logicalEditorSaveFailure_\.isNotEmpty\(\)/);
