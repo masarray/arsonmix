@@ -615,3 +615,19 @@ test('Application IN remains discoverable on every source menu path without auth
   assert.match(current,/routingReady\(\)&&physicalPatchAdmitted\(projection,physicalSnapshot\)/);
   assert.match(current,/applicationInputAvailable",\{\}\)==juce::var\(true\)/);
 });
+
+test('Application IN coalesces overlapping list requests and rejects invalid selection with a receipt',()=>{
+ const main=read('src/Main.cpp');
+ const input=main.split('void handleApplicationInput(')[1].split('void onAction (')[0];
+ const listing=input.split('if(action=="applicationInputList")')[1].split('if(applicationChoiceLease_.isEmpty()')[0];
+ // A second picker carries a new frontend request ID. Keep the worker and
+ // publish to that latest ID, not a busy failure followed by a stale receipt.
+ assert.match(listing,/applicationListRequest_=ApplicationListRequest\{request,mixerSessionId_,target,epoch,revision,roster\};[\s\S]*?if\(applicationListPending_\)return;/);
+ assert.match(listing,/std::exchange\(safe->applicationListRequest_,std::nullopt\)[\s\S]*?request=listing->requestId/);
+ assert.match(listing,/listing->session!=safe->mixerSessionId_[\s\S]*?nativeTopologyMatches\(listing->epoch,listing->revision,listing->roster\)/);
+ assert.match(listing,/applicationChoiceChannel_=listing->channel;[\s\S]*?applicationChoiceSession_=listing->session;[\s\S]*?reply->setProperty\("requestId",request\)/);
+ assert.match(input,/applicationChoiceSession_!=mixerSessionId_/);
+ assert.match(input,/if\(index<0\|\|static_cast<std::size_t>\(index\)>=applicationChoices_.size\(\)\)\{\s*applicationInputResult\(request,/);
+ assert.match(input,/if\(action=="applicationInputStop"\)[\s\S]*?applicationListRequest_.reset\(\);[\s\S]*?applicationChoiceLease_.clear\(\);/);
+ assert.doesNotMatch(listing,/Refreshing available applications/);
+});
