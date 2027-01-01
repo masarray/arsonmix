@@ -131,6 +131,16 @@ test('SVG application input shares the asynchronous worker, never an optimistic 
  assert.match(bank,/applicationPickerCurrent\(target\)/);
  assert.match(bank,/setProperty\("lease",lease\);request->setProperty\("index",index\)/);
  assert.match(bank,/sendApplicationInput\(target,"applicationInputSelect",lease,choice-1\)/);
+ const inputMenu=bank.split('void showPhysicalMenu(')[1].split('void showOutMenu(')[0];
+ // Each menu which exposes From Application must dispatch it, including
+ // the early logical-only and empty physical inventory paths.
+ const logical=inputMenu.split('if(!ext&&anchor&&(stripAnchor||includeInternal)&&matrixInternalSourceEditable(id))')[1].split('auto choices=')[0];
+ const empty=inputMenu.split('if(choices.empty()&&wasapi.empty()')[1].split('auto menu=stripAnchor?')[0];
+ assert.match(logical,/addApplicationSource\(menu\)[\s\S]*?handleApplicationInputMenuChoice\(choice,[\s\S]*?if\(choice>3/);
+ assert.match(empty,/addApplicationSource\(menu\)[\s\S]*?handleApplicationInputMenuChoice\(choice,/);
+ assert.equal((inputMenu.match(/handleApplicationInputMenuChoice\(/g)||[]).length,3);
+ assert.match(bank,/bool handleApplicationInputMenuChoice[\s\S]*?applicationPickerCurrent\(target\)[\s\S]*?sendApplicationInput\(target,choice==appListId/);
+
  assert.match(main,/routingBank\(\)\.receiveApplicationInput\(event,payload\)/);
  assert.match(main,/if\(action=="applicationInputList"\|\|action=="applicationInputSelect"\|\|action=="applicationInputStop"\)/);
  assert.doesNotMatch(bank,/source\s*=\s*labels/);

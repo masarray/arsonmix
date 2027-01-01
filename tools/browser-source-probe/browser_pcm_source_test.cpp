@@ -14,6 +14,7 @@
 #include <cmath>
 #include <numbers>
 #include <cstdio>
+#include <string_view>
 using armix::browser::BrowserPcmSource;
 using armix::browser_probe::StereoProbe;
 static bool run(int rate){
@@ -390,7 +391,49 @@ static bool capturePriorityIsThreadLocal(){
         (reported==-1||(reported==1&&observed!=THREAD_PRIORITY_ERROR_RETURN&&observed>=THREAD_PRIORITY_ABOVE_NORMAL));
 }
 #endif
-int main(){
+// Virtual-time soak reproduces prolonged receiver jitter and clock drift
+// without accessing YouTube or adding a mandatory long CI job.
+static bool longReceiverClockSoak(){
+    constexpr int durationSeconds=1200;
+    for(int rate:{44100,48000,96000}){
+        BrowserPcmSource source;
+        const int quantum=rate==96000?256:128;
+        if(!source.prepare(rate,quantum))return false;
+        source.start(2,48000);
+        std::array<float,480> l{},r{};
+        l.fill(.25f);r.fill(-.25f);
+        std::array<float,256> ol{},orr{};
+        const float* pcm[]={l.data(),r.data()};
+        double next=0.;
+        std::uint64_t low=0,packets=0,baseline=0,overflow=0;
+        for(std::int64_t frame=0;frame<std::int64_t(rate)*durationSeconds;frame+=quantum){
+            const double ms=1000.*frame/rate;
+            const auto interval=static_cast<std::int64_t>(ms)%17000;
+            // Alternate +/-150 ppm each minute; suspend receiver delivery
+            // for 60 ms every 17 seconds, then admit the backlog in order.
+            const bool stall=interval>=8000&&interval<8060;
+            if(!stall)while(next<=ms){
+                if(source.admitPacket(pcm,480)!=BrowserPcmSource::PacketAdmission::Accepted)return false;
+                next+=10.*(1.+(static_cast<std::int64_t>(ms)/60000%2?-.00015:.00015));++packets;
+            }
+            source.pull(ol.data(),orr.data(),quantum);
+            if(ms<250){baseline=source.status().underflowFrames;overflow=source.status().overflowFrames;}
+            else for(int i=0;i<quantum;++i)
+                if(!std::isfinite(ol[i])||!std::isfinite(orr[i])||
+                    std::abs(ol[i]-.25f)>.02f||std::abs(orr[i]+.25f)>.02f)++low;
+        }
+        const auto s=source.status();
+        std::printf("%d Hz: 20 min virtual, packets=%llu low samples=%llu underflow=%llu overflow=%llu fill=%llu\n",
+            rate,static_cast<unsigned long long>(packets),static_cast<unsigned long long>(low),
+            static_cast<unsigned long long>(s.underflowFrames-baseline),
+            static_cast<unsigned long long>(s.overflowFrames-overflow),
+            static_cast<unsigned long long>(s.fillFrames));
+        if(low||s.underflowFrames!=baseline||s.overflowFrames!=overflow)return false;
+    }
+    return true;
+}
+int main(int argc,char** argv){
+    if(argc==2&&std::string_view(argv[1])=="--long-soak")return longReceiverClockSoak()?0:1;
     const bool steady=run(44100)&&run(48000)&&run(96000);
     const bool a=recoverJitter(44100,128),b=recoverJitter(48000,128),c=recoverJitter(96000,256);
     // The field report uses Windows Audio at a 10 ms / 480-frame quantum.
