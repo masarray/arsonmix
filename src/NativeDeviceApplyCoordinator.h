@@ -108,6 +108,7 @@ public:
         juce::String backend,capture,playback;
         double rate=0.,block=0.;
         bool assignMain=false,confirmRetainedPinMapping=false,useStereoPlayback=false;
+        bool recoverDefaultOutputPins=false;
         juce::String suggestedRenderId{};
     };
     struct Parsed {
@@ -179,6 +180,17 @@ public:
             return out;
         }
         r.useStereoPlayback=static_cast<bool>(stereo);
+        const auto recover=config.getProperty("recoverDefaultOutputPins",false);
+        if(!recover.isBool()||(bool(recover)&&(r.backend!="ASIO"||
+           !r.playback.startsWithIgnoreCase("ASIO4ALL")||r.capture!=r.playback||
+           r.assignMain||r.confirmRetainedPinMapping||r.useStereoPlayback||
+           !config.getProperty("enabledInputs",{}).isArray()||
+           !config.getProperty("enabledOutputs",{}).isVoid()||
+           config.getProperty("enableAllDevicePins",false)!=juce::var(false)))) {
+            out.error="Invalid same-interface output recovery request";
+            return out;
+        }
+        r.recoverDefaultOutputPins=bool(recover);
         const auto endpoint=config.getProperty("suggestedRenderId",{});
         if(!endpoint.isVoid()){
             if(!endpoint.isString()||endpoint.toString().isEmpty()||endpoint.toString().length()>512||
@@ -525,7 +537,21 @@ public:
         const bool outputOnly=separate&&r.capture.isEmpty();
         plan.enableAllDevicePins=config.getProperty("enableAllDevicePins",false)==juce::var(true)&&!r.assignMain;
 
-        if(plan.recovery.reuseActivePins) {
+        if(r.recoverDefaultOutputPins) {
+            // Fresh CONTROL-side readback must still identify the same open
+            // aggregate driver with fewer than two installed output pins.
+            // Retain the exact inspected input mask (including intentionally
+            // inactive capture) and let the selected driver rediscover output.
+            if(!sameEndpoint||!priorOpen||device->getActiveOutputChannels().countNumberOfSetBits()>=2||
+               !parsePins(input,juce::jmin(64,plan.originalInputNames.size()),candidate.inputChannels)||
+               candidate.inputChannels!=device->getActiveInputChannels()) {
+                plan.error="Audio interface changed. Refresh Audio I/O and choose again.";
+                return plan;
+            }
+            candidate.useDefaultInputChannels=false;
+            candidate.useDefaultOutputChannels=true;
+            plan.recovery.verifyAsioPinIdentity=true;
+        }else if(plan.recovery.reuseActivePins) {
             if(!parsePinMasks(input,output,plan.originalInputNames.size(),
                              plan.originalOutputNames.size(),outputOnly,
                              candidate.inputChannels,candidate.outputChannels)) {
@@ -782,7 +808,11 @@ public:
                 if(!matchesApplied(r,candidate,actual))
                     phase("NEGOTIATED_FORMAT | "+juce::String(actual.deviceRate)+" Hz / "+
                           juce::String(actual.deviceBuffer)+" samples");
-                if(!explicitPairStillIdentified&&!plan.returningAsioPins&&
+                // Default rediscovery is not an explicit choice of WDM
+                // pins. Do not authorize a sole virtual/ambiguous pair
+                // through the explicit pin exception; normal retained or
+                // named physical MAIN binding decides.
+                if(!explicitPairStillIdentified&&!plan.returningAsioPins&&!r.recoverDefaultOutputPins&&
                    soleExplicitAsioMainPair(r,candidate,actual,allowSoleAsioMainPair)) {
                     explicitPairStillIdentified=true;
                     phase("SOLE_ACTIVE_ASIO_MAIN_PAIR");

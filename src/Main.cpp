@@ -2707,6 +2707,7 @@ private:
     }
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
     unsigned nativeMainToneSerial_=0;
+    bool nativeAudioIoInventoryPending_=false; // one read after the active CONTROL transaction
 #endif
     void dispatchNativeMixerIntent(juce::var request){
         if(!nativeMixerTarget()||sessionLifecycleShuttingDown_||updaterProbeMode_)return;
@@ -2722,8 +2723,13 @@ private:
             }
             if(request.getProperty("action",{}).toString()=="nativeAudioIoInventory"){
                 if(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()){
-                    nativeMixerHost_->deviceInventoryRejected("Finish the active device or session operation first.");return;
+                    // The panel's brief retries may all fall inside a valid
+                    // multi-second FX checkpoint. Coalesce a fresh inventory
+                    // receipt after ownership clears, even if it stops polling.
+                    nativeAudioIoInventoryPending_=true;
+                    nativeMixerHost_->deviceInventoryRejected("Audio settings are finishing. Device choices will refresh automatically.");return;
                 }
+                nativeAudioIoInventoryPending_=false;
                 emitDeviceInventory(false);return;
             }
 #endif
@@ -6913,6 +6919,11 @@ private:
         // Keep even disconnected G0 snapshots monotonic to invalidate UI.
         (void) armix::console::synchronizeApprovedRouteDeviceEpoch (
             accepted, live);
+        // Device START generation is the Audio I/O Apply token. The
+        // projected device.epoch counts START and STOP and owns graph edits.
+        // Publish separately so UI never compares different clocks.
+        if(auto* root=accepted.getDynamicObject())
+            root->setProperty("audioDeviceGeneration",live.getProperty("deviceGeneration",{}));
         ensureLogicalWorkspace();
         // A silent starter may exist internally to verify the callback. Keep
         // the authored mixer visible until its FX and graph are admitted.
@@ -7792,7 +7803,11 @@ private:
     void servicePendingPortableMixerSave() {
         if(pendingRuntimeSave_){
             const auto job=*pendingRuntimeSave_;
-            const bool busy=deviceApply_.busy()||pendingDeviceApply_||pendingSecondaryStop_||
+            // A queued Apply waiting for a held callback owns no driver
+            // transaction yet. Let Save wait for the same recovery and, if
+            // its deadline expires, use the existing cached recovery path.
+            const bool busy=deviceApply_.busy()||
+                (pendingDeviceApply_&&!automaticDriverLifecycleBlocked())||pendingSecondaryStop_||
                 sessionLifecycleShuttingDown_||nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy();
             juce::String error;
             const auto now=std::chrono::steady_clock::now();
@@ -9937,7 +9952,8 @@ private:
         if(monotonicMilliseconds()-pendingDeviceApply_->queuedAt>=24'000) {
             auto request=pendingDeviceApply_->args.getProperty("requestId",{}).toString();
             pendingDeviceApply_.reset();
-            sendDeviceApplyStatus(request,"RECOVERY_REQUIRED",
+            sendDeviceApplyStatus(request,"RECOVERY_REQUIRED",automaticDriverLifecycleBlocked()?
+                "The audio driver is not responding. Your mixer settings are retained; reconnect the interface or restart ArSonMix.":
                 "Previous audio operation did not finish. Your device selection is unchanged.");
             return;
         }
@@ -10021,8 +10037,12 @@ private:
             clearTemporaryAsioReturn(); // a different explicit device selection supersedes the offer
 #endif
         const bool preserveOutputIntent=args.getProperty("action",{}).toString()=="nativeAudioPinsApply";
+        // A held render owner is a temporary wait for an explicit Apply,
+        // not a reason to discard the user's selection. The same bounded
+        // CONTROL queue also covers session/FX handoffs. Short-circuit before
+        // querying device status while the driver callback is held.
         if(!resumed&&(deviceApply_.busy()||pendingDeviceApply_||
-            (!automaticDriverLifecycleBlocked()&&explicitApplyTransitionPending()))) {
+            automaticDriverLifecycleBlocked()||explicitApplyTransitionPending())) {
             const auto config=args.getProperty("config",{});
             const auto parsed=armix::device::NativeDeviceApplyCoordinator::parse(config);
             if(id.isEmpty()||!parsed) {
@@ -14337,6 +14357,11 @@ private:
             if(closeCompletion)closeCompletion({});
             return juce::String{};
         };
+        // Native driver readback can wait on the very callback that is
+        // stalled. Keep Save/Close on the existing bounded pending path;
+        // explicit export can recover from the cached mixer snapshot without
+        // claiming stale FX state as a complete Save.
+        if(automaticDriverLifecycleBlocked())return "RUNTIME_VST3_STATE_PENDING";
         const bool automatic=exportFile==juce::File{};
         const bool fallback=automatic&&startupFallbackCheckpointReady();
         if(automatic&&startupAudioSetupMissingProfile_&&engine_.hasPristineStartupMixer())
@@ -25272,6 +25297,13 @@ private:
         }
         servicePendingDeviceApply(); // latest explicit choice precedes passive recovery
         if(deviceApply_.busy())return;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeAudioIoInventoryPending_&&!sessionLifecycleShuttingDown_&&!updaterProbeMode_&&
+           !nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&!automaticDriverLifecycleBlocked()){
+            nativeAudioIoInventoryPending_=false;
+            emitDeviceInventory(false);
+        }
+#endif
         const bool extSelected=engine_.serviceDlmsEndpointControl(); // worker ACKs, no driver calls
         if(extSelected&&!operatorOutputMuted_&&!engine_.isMonitorEnabled())
             requestAutomaticMain(false); // accepted EXT can be the only intended output

@@ -28,7 +28,7 @@ public:
     struct Continuity {std::uint64_t gaps=0,missingFrames=0,concealedFrames=0;};
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
     bool prepare(double renderRate,int renderPeriod) {
-        state_.store(0,std::memory_order_relaxed); observed_=0;
+        state_.store(0,std::memory_order_relaxed); generationStart_.store(0,std::memory_order_relaxed); observed_=0;
         targetFrames_.store(0,std::memory_order_relaxed);
         pendingGap_=false; starvationWrite_=0; burstFrames_=0;
         recoveryCredit_=0.; recoveryStarted_=false; noWriteFrames_=0.;
@@ -91,15 +91,21 @@ public:
     void pull(float* left,float* right,int frames) noexcept {
         if(!left||!right||left==right||frames<=0)return;
         const auto state=state_.load(std::memory_order_acquire);
-        if(state!=observed_){bridge_.discardConsumer();observed_=state;pendingGap_=false;
-            lastObservedWrite_=bridge_.publishedWriteFrames();noWriteFrames_=0.;}
+        // Freeze the readable frontier for this generation. A later
+        // producer transition must not let this callback retire new PCM.
+        const auto boundary=generationStart_.load(std::memory_order_acquire);
+        const auto writeCeiling=bridge_.publishedWriteFrames();
+        if((state&2u)||state!=state_.load(std::memory_order_acquire)){
+            std::fill_n(left,frames,0.f);std::fill_n(right,frames,0.f);return;}
+        if(state!=observed_){bridge_.discardConsumerBefore(boundary);observed_=state;pendingGap_=false;
+            lastObservedWrite_=boundary;noWriteFrames_=0.;}
         if(state&1u){
             float* output[]={left,right};
             // Grow only on confirmed catch-up after real starvation,
             // not on silence/pause or a mere receiver timing spike. Target
             // changes only before re-prime and are local to Browser.
             if(pendingGap_){
-                const auto w=bridge_.publishedWriteFrames();
+                const auto w=writeCeiling;
                 const auto advance=w-starvationWrite_;
                 // Catch-up need not arrive as one burst. Count only source
                 // progress beyond nominal elapsed render demand, beginning
@@ -125,7 +131,7 @@ public:
                 }
             }
             std::uint64_t snapshot=0;
-            const bool starved=bridge_.pullWithReceipt(output,2,frames,&snapshot);
+            const bool starved=bridge_.pullWithReceipt(output,2,frames,&snapshot,writeCeiling);
             if(state==state_.load(std::memory_order_acquire)){
                 if(snapshot==lastObservedWrite_)
                     noWriteFrames_=std::min<double>(maxReserveFrames,noWriteFrames_+frames*capturePerRender_);
@@ -149,16 +155,21 @@ private:
     // Non-render lifecycle events; each transition invalidates previous PCM.
     void transition(bool active)noexcept {
         haveTail_=false;tail_={};
-        auto old=state_.load(std::memory_order_relaxed);
-        while(!state_.compare_exchange_weak(old,((old+2u)&~std::uint64_t{1})|
-            std::uint64_t(active),std::memory_order_release,std::memory_order_relaxed)){}
+        // Lifecycle and push share one serialized producer. While the
+        // boundary is changing, render returns silence without touching the
+        // read cursor. The acquire boundary + second state check prevents
+        // observing an old epoch with a new cursor (or vice versa).
+        const auto old=state_.load(std::memory_order_relaxed);
+        state_.store((old&~std::uint64_t{3})|2u,std::memory_order_release);
+        generationStart_.store(bridge_.publishedWriteFrames(),std::memory_order_release);
+        state_.store(((old+4u)&~std::uint64_t{3})|std::uint64_t(active),std::memory_order_release);
     }
     device::AdaptiveClockBridge bridge_;
     std::array<std::array<float,maxConcealFrames>,2> gap_{};
     std::array<float,2> tail_{};
     Continuity continuity_{};
     bool haveTail_=false;
-    std::atomic<std::uint64_t> state_{0};
+    std::atomic<std::uint64_t> state_{0}, generationStart_{0};
     std::uint64_t observed_=0;
     bool prepared_=false;
     std::atomic<std::uint64_t> targetFrames_{0};

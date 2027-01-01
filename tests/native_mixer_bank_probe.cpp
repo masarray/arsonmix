@@ -1659,7 +1659,7 @@ int runBankProbe(int argc,char** argv){
         HardwareArtwork artwork;NativeMixerBank bank;
         NativeAudioIoPanel panel;panel.setArtwork(&artwork);panel.bindInputs(bank);
         panel.setSize(744,740);panel.setVisible(true);
-        const auto inventory=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"deviceGeneration":4,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"inputNames":["Mic"],"outputNames":["Left","Right"],"enabledInputs":[0],"enabledOutputs":[0,1]},"types":[{"name":"ASIO","separate":false,"inputs":["A"],"outputs":["A"]}]})JSON");
+        const auto inventory=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"deviceGeneration":4,"readbackRouteEpoch":8,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"inputNames":["Mic"],"outputNames":["Left","Right"],"enabledInputs":[0],"enabledOutputs":[0,1]},"types":[{"name":"ASIO","separate":false,"inputs":["A"],"outputs":["A"]}]})JSON");
         auto initial=inventory.clone();
         initial.getDynamicObject()->setProperty("firstSetup",true);
         initial.getDynamicObject()->setProperty("starterInputsAllowed",true);
@@ -1736,6 +1736,7 @@ int runBankProbe(int argc,char** argv){
         panel.onApply=[&](auto){++recoveredApplyCalls;};
         auto newCatalog=choices.clone();
         newCatalog.getProperty("active",{}).getDynamicObject()->setProperty("deviceGeneration",5);
+        newCatalog.getProperty("active",{}).getDynamicObject()->setProperty("readbackRouteEpoch",10);
         panel.rejectInventory("Device operation finishing.");
         panel.acceptInventory(newCatalog);
         check(input->getText()=="B"&&output->getText()=="B"&&combo("audio.io.rate")->getText()=="Auto"&&
@@ -1757,6 +1758,35 @@ int runBankProbe(int argc,char** argv){
             if(dynamic_cast<armix::ui::FloatingCloseButton*>(b)!=nullptr)closeButton=b;
         }
         check(applyButton&&closeButton,"Audio I/O actions present");
+        panel.acceptInventory(choices);
+        output->setSelectedItemIndex(1,juce::sendNotificationSync);
+        auto healthyRestart=juce::JSON::parse(R"({"schemaVersion":6,"driverReadbackStale":false,"audioDeviceGeneration":5,"device":{"epoch":"10"}})");
+        panel.observeDeviceSnapshot(healthyRestart);
+        check(!applyButton->isEnabled()&&output->getText()=="B"&&input->getText()=="B",
+              "healthy device restart invalidates only stale Apply authority while retaining endpoint draft");
+        panel.acceptInventory(newCatalog);
+        check(applyButton->isEnabled()&&output->getText()=="B"&&input->getText()=="B",
+              "fresh current generation/route epoch restores Apply without replacing user selection");
+        panel.acceptInventory(inventory);
+        {
+            NativeAudioIoPanel repairPanel;
+            repairPanel.setSize(744,740);repairPanel.setVisible(true);
+            const auto incomplete=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"deviceGeneration":43,"backend":"Windows Audio","captureDevice":"","playbackDevice":"Test speakers","rate":48000,"buffer":128,"audioPathCode":"OUTPUT_PINS_MISSING","inputNames":[],"outputNames":["Left","Right"],"enabledInputs":[],"enabledOutputs":[0]},"types":[{"name":"Windows Audio","separate":true,"inputs":[],"outputs":["Test speakers"]}]})JSON");
+            repairPanel.acceptInventory(incomplete);
+            juce::Button* repairButton=nullptr;
+            for(auto* child:repairPanel.getChildren())
+                if(child->getComponentID()=="audio.io.apply")repairButton=dynamic_cast<juce::Button*>(child);
+            juce::var repairSent;repairPanel.onApply=[&](auto v){repairSent=std::move(v);};
+            check(repairButton&&repairButton->isEnabled(),"Apply available for inspected stereo device with missing active pin");
+            repairButton->onClick();
+            check(repairPanel.busy()&&repairSent.getProperty("config",{}).getProperty("useStereoPlayback",{})==juce::var(true)&&
+                repairSent.getProperty("config",{}).getProperty("playbackDevice",{})==juce::var("Test speakers"),
+                "actual Apply click reaches canonical same-endpoint stereo recovery");
+            auto rejection=juce::JSON::parse(R"({"ok":false,"state":"RECOVERY_REQUIRED","error":"Driver did not open"})");
+            rejection.getDynamicObject()->setProperty("requestId",repairSent.getProperty("requestId",{}));
+            check(repairPanel.acceptAck(rejection)&&!repairPanel.busy()&&repairPanel.isVisible(),
+                "failed driver readback unlocks device setup without hiding or claiming accepted");
+        }
         panel.acceptInventory(initial);
         check(applyButton->getButtonText()=="Use this interface"&&input->getText()=="A"&&output->getText()=="A",
               "verified first use offers one named-interface action with both endpoints selected");
@@ -1881,7 +1911,7 @@ int runBankProbe(int argc,char** argv){
         check(panel.acceptAck(deviceApplyAck)&&!panel.busy()&&!panel.isVisible(),
             "Only a matching successful device Apply closes Audio I/O");
         panel.open();
-        auto pins=juce::JSON::parse(R"({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"authorized":true,"deviceGeneration":4,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"inputNames":["Mic 1","Mic 1"],"outputNames":["Out","Out","Out","Out"],"enabledInputs":[0],"enabledOutputs":[0,1]},"types":[{"name":"ASIO","separate":false,"inputs":["A"],"outputs":["A"]}]})");
+        auto pins=juce::JSON::parse(R"({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"authorized":true,"deviceGeneration":4,"readbackRouteEpoch":8,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"inputNames":["Mic 1","Mic 1"],"outputNames":["Out","Out","Out","Out"],"enabledInputs":[0],"enabledOutputs":[0,1]},"types":[{"name":"ASIO","separate":false,"inputs":["A"],"outputs":["A"]}]})");
         const auto find=[&](auto&& self,juce::Component& target,const juce::String& name)->juce::Button*{
             if(auto* b=dynamic_cast<juce::Button*>(&target);b&&(b->getButtonText()==name||b->getComponentID()==name))return b;
             for(auto* c:target.getChildren())if(auto* b=self(self,*c,name))return b;
@@ -1937,19 +1967,35 @@ int runBankProbe(int argc,char** argv){
             cfg.getProperty("enabledInputs",{})==juce::JSON::parse("[0]")&&
             cfg.getProperty("enabledOutputs",{})==juce::JSON::parse("[1,2]")&&
             !cfg.hasProperty("assignSelectedPlaybackPinsToMain"),"pin Apply sends explicit masks and cannot auto-patch MAIN");
-        auto pinAck=juce::JSON::parse(R"({"requestId":"foreign","ok":true,"state":"ACCEPTED_MUTED","active":{"driverReadbackStale":false,"open":true,"authorized":true,"deviceGeneration":5,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"enabledInputs":[0],"enabledOutputs":[2,1]}})");
+        auto pinAck=juce::JSON::parse(R"({"requestId":"foreign","ok":true,"state":"ACCEPTED_MUTED","active":{"driverReadbackStale":false,"open":true,"authorized":true,"deviceGeneration":5,"readbackRouteEpoch":10,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"enabledInputs":[0],"enabledOutputs":[2,1]}})");
         check(!panel.acceptAck(pinAck)&&panel.busy(),"foreign pin ACK cannot settle transaction");
         pinAck.getDynamicObject()->setProperty("requestId",id);
         check(panel.acceptAck(pinAck)&&panel.busy(),"exact ACK awaits independent canonical snapshot");
-        auto pinSnapshot=juce::JSON::parse(R"({"schemaVersion":6,"driverReadbackStale":false,"device":{"epoch":"4","backend":"ASIO","captureDevice":"A","playbackDevice":"A","sampleRate":48000,"bufferFrames":128,"enabledInputs":[0],"enabledOutputs":[1,2]}})");
+        auto pinSnapshot=juce::JSON::parse(R"({"schemaVersion":6,"driverReadbackStale":false,"audioDeviceGeneration":4,"device":{"epoch":"8","backend":"ASIO","captureDevice":"A","playbackDevice":"A","sampleRate":48000,"bufferFrames":128,"enabledInputs":[0],"enabledOutputs":[1,2]}})");
         panel.observeDeviceSnapshot(pinSnapshot);check(panel.busy(),"old epoch cannot verify installed pins");
-        auto* device=pinSnapshot.getProperty("device",{}).getDynamicObject();device->setProperty("epoch","5");
+        auto* device=pinSnapshot.getProperty("device",{}).getDynamicObject();device->setProperty("epoch","10");
+        pinSnapshot.getDynamicObject()->setProperty("audioDeviceGeneration",5);
         device->setProperty("enabledOutputs",juce::JSON::parse("[0,1]"));
         panel.observeDeviceSnapshot(pinSnapshot);check(panel.busy(),"different installed mask cannot verify");
         device->setProperty("enabledOutputs",juce::JSON::parse("[1,2]"));
         panel.observeDeviceSnapshot(pinSnapshot);
         check(!panel.busy()&&!applyButton->isEnabled()&&out2->getToggleState()&&out2->isEnabled(),
-            "matching readback verifies while requiring fresh inventory before re-Apply");
+            "matching distinct START generation and START+STOP route epoch verify exact pins");
+        panel.open();
+        panel.acceptInventory(pins.clone());
+        out0=find(find,panel,"audio.pin.out.0");out2=find(find,panel,"audio.pin.out.2");
+        check(out0&&out2&&out0->getToggleState()&&!out2->getToggleState(),
+              "fresh pin catalog reacquires current controls for second Apply");
+        out0->setToggleState(false,juce::dontSendNotification);out0->onClick();
+        out2->setToggleState(true,juce::dontSendNotification);out2->onClick();
+        applyButton->onClick();
+        pinAck.getDynamicObject()->setProperty("requestId",sent.getProperty("requestId",{}));
+        check(panel.acceptAck(pinAck)&&panel.busy(),"second exact ACK awaits independent readback");
+        pinSnapshot.getDynamicObject()->setProperty("audioDeviceGeneration",6);
+        device->setProperty("epoch","12");
+        panel.observeDeviceSnapshot(pinSnapshot);
+        check(!panel.busy()&&panel.isVisible()&&!applyButton->isEnabled(),
+              "newer device generation cannot falsely settle an older pin ACK even when masks match");
         pins.getProperty("active",{}).getDynamicObject()->setProperty("enabledInputs",juce::JSON::parse("[0,0]"));
         check(!AudioPinDraft::read(pins),"duplicate enabled pins do not authorize a new draft");
         auto state=snapshot.clone();
@@ -1961,9 +2007,31 @@ int runBankProbe(int argc,char** argv){
         rows[0].getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"Mic","sourceFormat":"MONO","portId":"in:0"})"));
         const auto srcBefore=juce::JSON::toString(rows[1].getProperty("source",{}),true);
         bank.setVisible(true);bank.setSize(744,620);
-        bank.acceptSnapshot(state);
         juce::var inputRequest;
         bank.onIntent=[&](auto q){inputRequest=std::move(q);};
+        bank.acceptSnapshot(state);
+        {
+            check(bank.routingReady()&&bank.routingProjection().epoch==91&&
+                  bank.routingProjection().find(9007199254740993ULL),
+                  "quick input fixture has the same admitted route and dispatcher as the live mixer");
+            NativeAudioIoPanel quickPin;quickPin.bindInputs(bank);
+            quickPin.setSize(744,740);quickPin.setVisible(true);
+            const auto reopened=juce::JSON::parse(R"({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"authorized":true,"deviceGeneration":47,"readbackRouteEpoch":91,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"inputNames":["Mic","Line"],"outputNames":["Left","Right"],"enabledInputs":[0],"enabledOutputs":[0,1]},"types":[{"name":"ASIO","separate":false,"inputs":["A"],"outputs":["A"]}]})");
+            quickPin.acceptInventory(reopened);
+            juce::var q;quickPin.onApply=[&](auto v){q=std::move(v);};
+            auto stale=reopened.clone();
+            stale.getProperty("active",{}).getDynamicObject()->setProperty("readbackRouteEpoch",90);
+            quickPin.acceptInventory(stale);
+            quickPin.activateInput(9007199254740993ULL,1,"Line");
+            check(q.isVoid()&&!quickPin.busy(),"stale route epoch cannot address physical input pins");
+            quickPin.acceptInventory(reopened);
+            quickPin.activateInput(9007199254740993ULL,1,"Line");
+            check(q.getProperty("expectedDeviceGeneration",{})==juce::var(47)&&
+                  q.getProperty("config",{}).getProperty("enabledInputs",{})==juce::JSON::parse("[0,1]"),
+                  "quick input dispatches correct driver generation despite different graph route epoch");
+            check(quickPin.expireApplyReceipt(q.getProperty("requestId",{}).toString()),"quick pin test releases pending receipt");
+        }
+        check(inputRequest.isVoid(),"quick input only opens selected hardware pin before verified routing");
         NativeAudioInputMatrix inputMatrix(bank);inputMatrix.setVisible(true);inputMatrix.setSize(702,586);inputMatrix.refresh();
         const auto saveMatrix=[&]{
             auto dir=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2]));
@@ -3984,6 +4052,13 @@ int runBankProbe(int argc,char** argv){
             const auto noCapture=nativeDeviceRequest(aggregate,"ASIO",driver,driver,48000,512,"asio4all-no-capture");
             check(noCapture.isObject()&&noCapture.getProperty("config",{}).getProperty("enabledInputs",{}).size()==0,
                 "ASIO4ALL format Apply preserves intentionally inactive inputs");
+            active->setProperty("enabledOutputs",juce::var(juce::Array<juce::var>{2}));
+            const auto repair=nativeDeviceRequest(aggregate,"ASIO",driver,driver,48000,512,"asio4all-recover");
+            const auto repairConfig=repair.getProperty("config",{});
+            check(repair.isObject()&&repairConfig.getProperty("recoverDefaultOutputPins",{})==juce::var(true)&&
+                repairConfig.getProperty("enabledInputs",{}).isArray()&&repairConfig.getProperty("enabledInputs",{}).size()==0&&
+                repairConfig.getProperty("enabledOutputs",{}).isVoid()&&repairConfig.getProperty("enableAllDevicePins",{})==juce::var(false),
+                "ASIO4ALL partial output Apply is dispatched for same-driver default recovery, preserving inactive capture");
             active->setProperty("open",false);
             const auto first=nativeDeviceRequest(aggregate,"ASIO",driver,driver,48000,512,"asio4all-new");
             const auto firstConfig=first.getProperty("config",{});
@@ -4029,6 +4104,22 @@ int runBankProbe(int argc,char** argv){
         check(!carryWindowsAudioEndpoints(modes,"Windows Audio",true,"Removed Mic","Logi Speakers")&&
             !carryWindowsAudioEndpoints(modes,"Windows Audio",false,"Logi Mic","Logi Speakers"),
             "a missing microphone or non-separate backend does not fabricate endpoint continuity");
+        auto partial=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"deviceGeneration":42,"open":true,"backend":"Windows Audio","captureDevice":"","playbackDevice":"Logi Speakers","audioPathCode":"OUTPUT_PINS_MISSING","outputNames":["Left","Right"],"enabledInputs":[],"enabledOutputs":[0]},"types":[{"name":"Windows Audio","separate":true,"inputs":[],"outputs":["Logi Speakers"]}]})JSON");
+        for(const auto pins:{juce::var(juce::Array<juce::var>{0}),juce::var(juce::Array<juce::var>{})}){
+            partial.getProperty("active",{}).getDynamicObject()->setProperty("enabledOutputs",pins);
+            const auto repair=nativeDeviceRequest(partial,"Windows Audio","","Logi Speakers",48000,256,"stereo-recover");
+            const auto repairConfig=repair.getProperty("config",{});
+            check(repair.isObject()&&repair.getProperty("expectedDeviceGeneration",{})==juce::var(42)&&
+                repairConfig.getProperty("captureDevice",{}).toString().isEmpty()&&
+                repairConfig.getProperty("playbackDevice",{})==juce::var("Logi Speakers")&&
+                repairConfig.getProperty("useStereoPlayback",{})==juce::var(true)&&
+                repairConfig.getProperty("enabledOutputs",{}).isVoid()&&repairConfig.getProperty("enableAllDevicePins",{})==juce::var(false),
+                "Apply repairs exact output-only WASAPI endpoint with missing active stereo pins");
+        }
+        auto mono=partial.clone();
+        mono.getProperty("active",{}).getDynamicObject()->setProperty("outputNames",juce::Array<juce::var>{"Mono"});
+        check(!nativeDeviceRequest(mono,"Windows Audio","","Logi Speakers",48000,256,"mono").isObject(),
+            "known mono-only endpoint cannot fabricate a stereo route");
         auto stale=inventory.clone();stale.getDynamicObject()->setProperty("driverReadbackStale",true);
         check(!nativeDeviceRequest(stale,"ASIO","A","A",48000,256,"stale").isObject(),"stalled driver cannot admit Apply");
     }
