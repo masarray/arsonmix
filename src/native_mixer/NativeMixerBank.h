@@ -3371,6 +3371,18 @@ private:
             index>=0?"Connecting application audio...":"Stopping application audio...");
         auto dispatch=onIntent;dispatch(juce::var(request.release()));
     }
+    static constexpr int appListId=45002,appStopId=45003;
+    // Every IN picker uses the same application action dispatch before its
+    // branch-specific physical/internal choice validation. A displayed
+    // entry must never be silently ignored in a short/empty source list.
+    bool handleApplicationInputMenuChoice(int choice,const ApplicationPicker& target){
+        if(choice!=appListId&&choice!=appStopId)return false;
+        if(!applicationPickerCurrent(target)){
+            showApplicationInputStatus("Audio routing changed. Open the picker and choose again.");return true;
+        }
+        sendApplicationInput(target,choice==appListId?"applicationInputList":"applicationInputStop");
+        return true;
+    }
     void refreshExtOutputDevices(){
         if(!onIntent)return;
         auto request=std::make_unique<juce::DynamicObject>();
@@ -3412,7 +3424,6 @@ private:
         }
         auto* stripAnchor=dynamic_cast<NativeMixerStrip*>(anchor);
         const auto* row=projection.find(id);
-        constexpr int appListId=45002,appStopId=45003;
         // Application capture is an OS capability, not a physical pin or
         // a Browser assignment. Keep its entry discoverable even before
         // audio setup or on Windows without the per-process loopback API.
@@ -3470,9 +3481,12 @@ private:
             const auto targetId=anchor->getComponentID();
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(bounds).withMinimumWidth(bounds.getWidth()),
                 [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,targetId,context,id](int choice){
-                    if(choice<1||choice>3||!safe||!target||!target->isShowing()||target->getComponentID()!=targetId||
-                       !safe->wireMatches(context)||!safe->matrixInternalSourceEditable(id))return;
-                    if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent());strip&&strip->identity()!=id)return;
+                    if(!safe||!target||!target->isShowing()||target->getComponentID()!=targetId||choice<=0)return;
+                    auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent());
+                    if(strip&&strip->identity()!=id)return;
+                    if(safe->handleApplicationInputMenuChoice(choice,
+                        {target,juce::Component::SafePointer<NativeMixerStrip>(strip),targetId,context,id}))return;
+                    if(choice>3||!safe->wireMatches(context)||!safe->matrixInternalSourceEditable(id))return;
                     const auto* row=safe->projection.find(id);
                     constexpr std::array<const char*,3> labels{"None","Music Player","SoundPad"};
                     if(row&&row->source!=labels[std::size_t(choice-1)])
@@ -3530,10 +3544,12 @@ private:
             const auto target=juce::Component::SafePointer<juce::Component>(anchor);
             const auto strip=juce::Component::SafePointer<NativeMixerStrip>(stripAnchor);
             const auto targetId=anchor->getComponentID();
+            const auto context=menuContext();
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(anchor).withTargetScreenArea(bounds).withMinimumWidth(bounds.getWidth()),
-                [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,strip,targetId,id](int choice){
+                [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,strip,targetId,id,context,ext](int choice){
                     if(!safe||!target||!target->isShowing()||target->getComponentID()!=targetId||
                        (strip&&strip->identity()!=id)||!safe->projection.find(id))return;
+                    if(!ext&&safe->handleApplicationInputMenuChoice(choice,{target,strip,targetId,context,id}))return;
                     if(choice==refreshExtDevices)safe->refreshExtOutputDevices();
                 });
             return;
@@ -3671,11 +3687,10 @@ private:
                     if(dispatch)dispatch(juce::var(request.release()));
                     return;
                 }
-                if(!ext&&(n==appListId||n==appStopId)){
+                if(!ext){
                     auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent());
-                    safe->sendApplicationInput({target,juce::Component::SafePointer<NativeMixerStrip>(strip),targetId,context,id},
-                        n==appListId?"applicationInputList":"applicationInputStop");
-                    return;
+                    if(safe->handleApplicationInputMenuChoice(n,
+                        {target,juce::Component::SafePointer<NativeMixerStrip>(strip),targetId,context,id}))return;
                 }
                 if(!ext&&n==customStereoId){safe->showCustomStereoMenu(id,target,context);return;}
                 PhysicalChoice choice;
