@@ -2007,8 +2007,13 @@ int runBankProbe(int argc,char** argv){
         rows[0].getDynamicObject()->setProperty("source",juce::JSON::parse(R"({"label":"Mic","sourceFormat":"MONO","portId":"in:0"})"));
         const auto srcBefore=juce::JSON::toString(rows[1].getProperty("source",{}),true);
         bank.setVisible(true);bank.setSize(744,620);
+        juce::var inputRequest;
+        bank.onIntent=[&](auto q){inputRequest=std::move(q);};
         bank.acceptSnapshot(state);
         {
+            check(bank.routingReady()&&bank.routingProjection().epoch==91&&
+                  bank.routingProjection().find(9007199254740993ULL),
+                  "quick input fixture has the same admitted route and dispatcher as the live mixer");
             NativeAudioIoPanel quickPin;quickPin.bindInputs(bank);
             quickPin.setSize(744,740);quickPin.setVisible(true);
             const auto reopened=juce::JSON::parse(R"({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"authorized":true,"deviceGeneration":47,"readbackRouteEpoch":91,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","rate":48000,"buffer":128,"inputNames":["Mic","Line"],"outputNames":["Left","Right"],"enabledInputs":[0],"enabledOutputs":[0,1]},"types":[{"name":"ASIO","separate":false,"inputs":["A"],"outputs":["A"]}]})");
@@ -2026,8 +2031,7 @@ int runBankProbe(int argc,char** argv){
                   "quick input dispatches correct driver generation despite different graph route epoch");
             check(quickPin.expireApplyReceipt(q.getProperty("requestId",{}).toString()),"quick pin test releases pending receipt");
         }
-        juce::var inputRequest;
-        bank.onIntent=[&](auto q){inputRequest=std::move(q);};
+        check(inputRequest.isVoid(),"quick input only opens selected hardware pin before verified routing");
         NativeAudioInputMatrix inputMatrix(bank);inputMatrix.setVisible(true);inputMatrix.setSize(702,586);inputMatrix.refresh();
         const auto saveMatrix=[&]{
             auto dir=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[2]));
