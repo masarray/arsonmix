@@ -11,6 +11,7 @@ import shutil
 from public_community import localize_community_home
 
 COPY = json.loads(r'''{
+  "ArSonLink · Remote mixer help (in development) →": "ArSonLink · Bantuan mixer online (dalam pengembangan) →",
   "Watch the ArSonMix demo": "Tonton demo ArSonMix",
   "Set up audio and hear your first mix.": "Atur perangkat audio dan dengarkan hasilnya.",
   "Windows Native Beta.16 includes Audio Assistant, AntiVals, Enhancer V1/V2, Harmony V2 and Multiband Dynamics.": "Windows Native Beta.16 dilengkapi robot asisten, AntiVals, Enhancer V1/V2, Harmony V2 dan Multiband Dynamics.",

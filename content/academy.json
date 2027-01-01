@@ -6420,6 +6420,124 @@
       ],
       "image": null,
       "translation": "help/routing-diagnostics/"
+    },
+    {
+      "path": "help/arsonlink/",
+      "title": "ArSonLink: help friends set up their mixer online",
+      "summary": "ArSonLink is being developed for remote mixer help. Preview the planned invite, one-time consent and full mixer control.",
+      "kind": "explanation",
+      "designPreview": true,
+      "image": "arsonlink-mixer.webp",
+      "image_alt": "Planned ArSonLink full-control mixer interface showing channels, effects, routing and the end-help control",
+      "image_caption": "ArSonLink interface design preview. Example values only; not a released feature or a live mixer session.",
+      "flow": [],
+      "sections": [
+        {
+          "heading": "1. Request help and share an invitation",
+          "paragraphs": [
+            "The planned flow starts with Request help. Copy the one-time invitation and send it privately to a friend you trust."
+          ],
+          "image": "arsonlink-invite.webp",
+          "image_alt": "Design preview showing the invitation share button and example six-digit code",
+          "image_caption": "Example invitation; the displayed code is not active."
+        },
+        {
+          "heading": "2. Allow mixer control once",
+          "paragraphs": [
+            "Your friend joins with the invitation. Check their identity, then grant full mixer control once, or decline. Access is limited to ArSonMix, not your desktop or personal files."
+          ],
+          "image": "arsonlink-consent.webp",
+          "image_alt": "Design preview showing the one-time full mixer consent and decline buttons",
+          "image_caption": "Planned permission dialog."
+        },
+        {
+          "heading": "3. Let your friend configure the mixer",
+          "paragraphs": [
+            "They can help set up your audio devices, microphone, music, routing and effects through the mixer controls. You can watch or continue using your mixer."
+          ]
+        },
+        {
+          "heading": "4. End help whenever you want",
+          "paragraphs": [
+            "Select End help when finished. The design keeps your local mixer running if the connection is lost, preserves accepted settings and offers a return to the earlier settings when a usable snapshot exists."
+          ],
+          "image": "arsonlink-session-status.webp",
+          "image_alt": "Planned persistent status controls for active, disconnected and ended helper sessions",
+          "image_caption": "Planned session states; no active remote connection."
+        },
+        {
+          "heading": "Can I use ArSonLink today?",
+          "paragraphs": [
+            "Not yet. Remote help is a feature in development, and the pictures show the approved concept. For help with the currently available mixer, see the audio setup and no-sound guides below."
+          ]
+        }
+      ],
+      "related": [
+        "help/no-sound/",
+        "guide/audio-setup/",
+        "guide/wire-routing/",
+        "learn/quick-start/"
+      ],
+      "translation": "id/help/arsonlink/"
+    },
+    {
+      "path": "id/help/arsonlink/",
+      "title": "ArSonLink: bantu teman setting mixer secara online",
+      "summary": "ArSonLink sedang dikembangkan untuk bantu setting mixer dari jarak jauh. Lihat rancangan cara undang teman, izinkan sekali, dan mixer diatur bersama.",
+      "kind": "explanation",
+      "designPreview": true,
+      "image": "arsonlink-mixer.webp",
+      "image_alt": "Rancangan tampilan kendali penuh mixer ArSonMix dengan channel, FX, routing dan tombol Akhiri bantuan",
+      "image_caption": "Rancangan GUI ArSonLink. Angka hanya contoh, bukan fitur yang sudah dirilis atau sesi mixer aktif.",
+      "flow": [],
+      "sections": [
+        {
+          "heading": "1. Minta bantuan, kirim undangan",
+          "paragraphs": [
+            "Rencananya cukup klik Minta bantuan, salin tautan undangan, lalu kirim lewat chat pribadi ke teman yang kamu percaya."
+          ],
+          "image": "arsonlink-invite.webp",
+          "image_alt": "Rancangan dialog kirim undangan, tombol salin tautan dan kode bantuan contoh",
+          "image_caption": "Contoh undangan; kode pada gambar tidak aktif."
+        },
+        {
+          "heading": "2. Izinkan sekali saja",
+          "paragraphs": [
+            "Teman membuka undangan. Pastikan orangnya benar, lalu klik Izinkan kendali penuh atau Tolak. Teman hanya boleh mengatur ArSonMix, bukan membuka desktop atau file pribadi."
+          ],
+          "image": "arsonlink-consent.webp",
+          "image_alt": "Rancangan dialog izin kendali penuh mixer dengan tombol Izinkan kendali penuh dan Tolak",
+          "image_caption": "Rancangan dialog persetujuan."
+        },
+        {
+          "heading": "3. Teman yang atur mixer kamu",
+          "paragraphs": [
+            "Kamu bisa santai. Teman dapat membantu mengatur perangkat audio, mic, musik, routing dan FX dari kontrol mixernya."
+          ]
+        },
+        {
+          "heading": "4. Akhiri bantuan kapan saja",
+          "paragraphs": [
+            "Klik Akhiri bantuan setelah selesai. Desainnya menjaga mixer lokal tetap berjalan saat jaringan putus. Setting yang berhasil diubah dipertahankan, dengan pilihan pulihkan setting awal jika tersedia."
+          ],
+          "image": "arsonlink-session-status.webp",
+          "image_alt": "Rancangan indikator bantuan aktif, koneksi putus dan bantuan selesai di toolbar",
+          "image_caption": "Rancangan status sesi, bukan koneksi aktif."
+        },
+        {
+          "heading": "Apakah ArSonLink sudah bisa dipakai?",
+          "paragraphs": [
+            "Belum. Fitur masih dalam pengembangan dan gambar di sini adalah rancangan. Untuk mixer yang tersedia saat ini, gunakan panduan setting audio dan solusi tidak ada suara di bawah."
+          ]
+        }
+      ],
+      "related": [
+        "id/help/no-sound/",
+        "id/guide/audio-setup/",
+        "id/guide/wire-routing/",
+        "id/learn/quick-start/"
+      ],
+      "translation": "help/arsonlink/"
     }
   ]
 }
