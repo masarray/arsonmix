@@ -739,7 +739,8 @@ test("Audio-first CEF capture scheduling and notification remain independent of 
  assert.match(receive,/packetReady&&!backlog/);
  assert.match(receive,/WaitForMultipleObjects\(2,wake,FALSE,playing\?20:15\)/);
  assert.match(policy,/normalFps=30,pressureFps=15/);
+ assert.match(receive,/void receive\([\s\S]*?renderPressure\.observe[\s\S]{0,150}mailbox->markPressure\(GetTickCount64\(\)\)/);
  assert.doesNotMatch(broker,/SetPriorityClass\(|THREAD_PRIORITY_TIME_CRITICAL|REALTIME_PRIORITY_CLASS/);
  const pull=receive.split("bool pull(float* l,float* r,int frames)noexcept {")[1].split("transferredFrames()")[0];
- assert.doesNotMatch(pull,/SetEvent|WaitFor|lock_guard|CreateEvent/);
+ assert.doesNotMatch(pull,/SetEvent|WaitFor|lock_guard|CreateEvent|markPressure|renderPressure/);
 });

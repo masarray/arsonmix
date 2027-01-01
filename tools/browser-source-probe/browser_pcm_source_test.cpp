@@ -251,6 +251,37 @@ static bool gapAdmissionRemainsAtomic(){
     if(s.admitPacket(pcm,480,48000)!=BrowserPcmSource::PacketAdmission::Accepted)return false;
     return s.continuityStatus().concealedFrames==480+BrowserPcmSource::maxConcealFrames;
 }
+// Capture callback PTS and mailbox backpressure can remain normal while
+// a receiver scheduling stall starves the render path. The existing CEF
+// governor must see that evidence without falsely triggering on priming.
+static bool renderStarvationSignalsPressure(){
+    BrowserPcmSource source;
+    if(!source.prepare(48000,480))return false;
+    source.start(2,48000);
+    armix::browser::BrowserRenderPressure feedback;
+    armix::browser::BrowserAudioFirstPolicy policy;
+    std::array<float,480> l{},r{},ol{},orr{};
+    l.fill(.1f);r.fill(-.1f);
+    const float* pcm[]={l.data(),r.data()};
+    bool pressure=false;
+    for(int block=0;block<40;++block){
+        if(!source.tryPushPacket(pcm,480))return false;
+        source.pull(ol.data(),orr.data(),480);
+        pressure|=feedback.observe(1,source.status().underflowFrames,true);
+    }
+    if(pressure||source.status().primingFrames==0||source.status().underflowFrames!=0)return false;
+    // Withhold receiver transfers, not capture packets; no PTS/backlog hint.
+    for(int block=0;block<20;++block)source.pull(ol.data(),orr.data(),480);
+    const auto missing=source.status().underflowFrames;
+    if(missing==0||!feedback.observe(1,missing,true))return false;
+    if(policy.update(1000,1000,true)!=15||feedback.observe(1,missing,true))return false;
+    if(policy.update(6000,1000,true)!=30)return false;
+    // Stop/mute/restart/counter reset: never reuse stale underflow evidence.
+    if(feedback.observe(1,missing+1,false)||feedback.observe(3,missing+1,true)||
+       feedback.observe(3,0,true)||!feedback.observe(3,1,true))return false;
+    feedback.reset();
+    return !feedback.observe(3,5,true);
+}
 static bool pressureOnlyReducesPaint(){
     armix::browser::BrowserAudioFirstPolicy policy;
     if(policy.update(1000,0,true)!=0||policy.fps()!=30)return false;
@@ -380,7 +411,7 @@ int main(){
 #endif
     const bool timeline=timelineDetectsLoss(),seam=lossSeamIsConcealed(),gapAtomic=gapAdmissionRemainsAtomic();
     std::printf("timeline=%d seam=%d gap_atomic=%d\n",timeline,seam,gapAtomic);
-    const bool visual=pressureOnlyReducesPaint();
+    const bool visual=pressureOnlyReducesPaint()&&renderStarvationSignalsPressure();
     std::printf("audio-first visual governor=%d\n",visual);
     return steady&&a&&b&&c&&field&&fieldLong&&adaptive&&gradual&&packet&&pause&&mailbox&&timeline&&seam&&gapAtomic&&visual?0:1;
 }
