@@ -352,7 +352,7 @@ test("DLMS worker owns COM and the real shell timer commits its selected endpoin
  assert.ok(worker.indexOf("} apartment;")<worker.indexOf("output_.open("));
  assert.match(worker,/if\(error\.isEmpty\(\)&&\(!c.keepVerifiedStream\|\|close\|\|output_\.faulted\(\)\|\|!output_\.ready\(\)\|\|\s*output_\.endpointId\(\)!=c.selected.id\)\)\s*error=output_\.open\(name,c.primary,c.rate,c.period,c.selected.id\);/);
  assert.match(worker.trimEnd(),/output_\.stop\(\);\s*\}$/);
- assert.match(shell,/servicePendingDeviceApply\(\);[^\n]*\n\s*if\(deviceApply_\.busy\(\)\)return;\s*const bool extSelected=engine_\.serviceDlmsEndpointControl\(\);/);
+ assert.match(shell,/servicePendingDeviceApply\(\);[^\n]*\n\s*if\(deviceApply_\.busy\(\)\)return;\s*#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*if\(nativeAudioIoInventoryPending_&&!sessionLifecycleShuttingDown_&&!updaterProbeMode_&&\s*!nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_\.busy\(\)&&!automaticDriverLifecycleBlocked\(\)\)\{\s*nativeAudioIoInventoryPending_=false;\s*emitDeviceInventory\(false\);\s*\}\s*#endif\s*const bool extSelected=engine_\.serviceDlmsEndpointControl\(\);/);
  assert.match(engine,/bool serviceDlmsEndpointControl\(\) \{\s*const bool selected=pollExtWasapi\(\);\s*pollDlmsWasapi\(\);\s*return selected;\s*\}/);
  assert.match(engine,/dlmsWasapiFailed_=DlmsWasapiFailure\{p\.id,p\.label\};/);
  assert.match(ws,/pending\.label\+" \(opening\)"/);
