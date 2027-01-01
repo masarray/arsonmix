@@ -513,6 +513,29 @@ class ReleaseCatalogContract(unittest.TestCase):
         r["target_commitish"] = "f"*40
         self.assertIsNone(mod.catalog([r])["platforms"]["windows"])
 
+    def test_beta19_synchronized_catalog_requires_exact_windows_and_native_receipts(self):
+        tag = "v0.5.0-beta.19"
+        r = release(tag, suffixes=[("Windows-x64-Setup.exe","INSTALLER_PROVENANCE.json"), ("Linux-x86_64.tar.gz","LINUX_PROVENANCE.json"), ("macOS-universal.dmg","MACOS_PROVENANCE.json")])
+        r["target_commitish"] = "f84d8953051905c51b3686507a317512fe02f84f"
+        r["assets"][1]["digest"] = "sha256:db43f944e24be6a0285aded4bcb2ea5fe15806eb853f484aaf314c96931770bc"
+        r["assets"].extend(asset(tag, name, size=450) for name in ("CORRESPONDING_SOURCE.json", "NATIVE_INSTALLER_MIGRATION.json", "RELEASE_CUSTODY.json"))
+        for p, label in (("linux","Linux"), ("macos","macOS")):
+            r["assets"].extend((asset(tag, f"SHA256SUMS-{label}.txt", size=230), asset(tag, f"RELEASE_TRUST-{p}.json", size=450)))
+        both = mod.catalog([r])
+        for platform in ("windows","linux","macos"):
+            self.assertEqual(both["platforms"][platform]["tag"], tag)
+        r["assets"] = [a for a in r["assets"] if a["name"] != "RELEASE_TRUST-macos.json"]
+        partial = mod.catalog([r])
+        self.assertIsNone(partial["platforms"]["macos"])
+        self.assertEqual(partial["platforms"]["linux"]["tag"], tag)
+        self.assertEqual(partial["platforms"]["windows"]["tag"], tag)
+        r["assets"][1]["digest"] = "sha256:" + "f"*64
+        self.assertIsNone(mod.catalog([r])["platforms"]["linux"])
+        r["assets"][1]["digest"] = "sha256:db43f944e24be6a0285aded4bcb2ea5fe15806eb853f484aaf314c96931770bc"
+        r["target_commitish"] = "f"*40
+        self.assertIsNone(mod.catalog([r])["platforms"]["windows"])
+
+
     def test_publisher_does_not_replace_last_good_site_with_empty_catalog(self):
         with tempfile.TemporaryDirectory() as folder:
             fixture = Path(folder) / "releases.json"

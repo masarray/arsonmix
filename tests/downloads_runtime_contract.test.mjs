@@ -325,6 +325,32 @@ test('Beta18 synchronized live refresh requires exact Windows and platform recei
   assert.equal(corrupt.cards[1].nodes['[data-release-link]'].href,undefined);
 });
 
+test('Beta19 synchronized live refresh requires exact Windows and platform receipts', async()=>{
+  const old=tag(34),beta='v0.5.0-beta.19';
+  const candidate=release(34,['Windows-x64-Setup.exe','Linux-x86_64.tar.gz','macOS-universal.dmg']);
+  candidate.tag_name=beta;
+  candidate.target_commitish='f84d8953051905c51b3686507a317512fe02f84f';
+  candidate.prerelease=true;
+  candidate.assets=candidate.assets.map(a=>({...a,name:a.name.replaceAll(old,beta),browser_download_url:a.browser_download_url.replaceAll(old,beta)}));
+  const windows=candidate.assets.find(a=>a.name==='ArSonMix-'+beta+'-Windows-x64-Setup.exe');
+  windows.digest='sha256:db43f944e24be6a0285aded4bcb2ea5fe15806eb853f484aaf314c96931770bc';
+  const sidecar=candidate.assets.find(a=>a.name==='SHA256SUMS.txt');
+  for(const name of ['SHA256SUMS-Linux.txt','SHA256SUMS-macOS.txt','RELEASE_TRUST-linux.json','RELEASE_TRUST-macos.json','CORRESPONDING_SOURCE.json','NATIVE_INSTALLER_MIGRATION.json','RELEASE_CUSTODY.json'])
+    candidate.assets.push({...sidecar,name,browser_download_url:'https://github.com/masarray/arsonmix/releases/download/'+beta+'/'+name});
+  const result=await render(null,[candidate],false,true,null,'en');
+  assert.ok(result.cards[0].nodes['[data-release-link]'].href.includes(beta));
+  assert.ok(result.cards[1].nodes['[data-release-note]'].textContent.includes('Ubuntu 24.04'));
+  assert.ok(result.cards[2].nodes['[data-release-note]'].textContent.includes('Not notarized'));
+  candidate.assets=candidate.assets.filter(a=>a.name!=='RELEASE_TRUST-macos.json');
+  const partial=await render(null,[candidate],false,true,null,'en');
+  assert.equal(partial.cards[2].nodes['[data-release-link]'].href,undefined);
+  windows.digest='sha256:'+'f'.repeat(64);
+  const corrupt=await render(null,[candidate],false,true,null,'en');
+  assert.equal(corrupt.cards[0].nodes['[data-release-link]'].href,undefined);
+  assert.equal(corrupt.cards[1].nodes['[data-release-link]'].href,undefined);
+});
+
+
 test('appended native package has its own release date, static and localized live times agree', async()=>{
   const r=release(5,['Windows-x64-Setup.exe','Linux-x86_64.tar.gz','macOS-universal.dmg']);
   const mac=r.assets.find(a=>a.name.endsWith('.dmg'));

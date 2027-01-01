@@ -151,11 +151,12 @@ def catalog(releases):
                 not SHA.fullmatch(release["target_commitish"])):
             continue
         native_only = tag == "v0.5.0-beta.17"
-        synced = tag == "v0.5.0-beta.18"
+        synced = tag in ("v0.5.0-beta.18", "v0.5.0-beta.19")
+        sync_source, sync_setup = (("f84d8953051905c51b3686507a317512fe02f84f", "sha256:db43f944e24be6a0285aded4bcb2ea5fe15806eb853f484aaf314c96931770bc") if tag == "v0.5.0-beta.19" else ("e69d917573330e4532c0375e8d79beec0e539538", "sha256:f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f"))
         if synced:
             setup = [a for a in assets if signed_asset(a, f"ArSonMix-{tag}-Windows-x64-Setup.exe", tag, binary=True)]
-            if (release["target_commitish"] != "e69d917573330e4532c0375e8d79beec0e539538" or not release.get("prerelease") or
-                    len(setup) != 1 or setup[0]["digest"] != "sha256:f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f" or
+            if (release["target_commitish"] != sync_source or not release.get("prerelease") or
+                    len(setup) != 1 or setup[0]["digest"] != sync_setup or
                     any(sum(signed_asset(a, name, tag) for a in assets) != 1 for name in ("CORRESPONDING_SOURCE.json", "NATIVE_INSTALLER_MIGRATION.json", "RELEASE_CUSTODY.json", "INSTALLER_PROVENANCE.json"))):
                 continue
         if native_only and (release["target_commitish"] != "4105366b03eb4f3070d473c81cc837e4d79c35d4" or not release.get("prerelease")):
@@ -294,7 +295,7 @@ def hydrate_landing(html_source, verified):
                   "rc": " · Release candidate"}.get(tag.partition("-")[2].partition(".")[0], "")
                  if item["prerelease"] else "") +
                 (" · Extract ZIP, run Setup" if label == "Download installer ZIP" else ""))
-        if tag in ("v0.5.0-beta.14", "v0.5.0-beta.16", "v0.5.0-beta.17", "v0.5.0-beta.18") and platform != "windows":
+        if tag in ("v0.5.0-beta.14", "v0.5.0-beta.16", "v0.5.0-beta.17", "v0.5.0-beta.18", "v0.5.0-beta.19") and platform != "windows":
             note = tag + " · " + format(size / 1048576, ".1f") + " MB" + (
                 " · Native preview · Ubuntu 24.04 · Extract and open" if platform == "linux" else
                 " · Native preview · macOS 13.3+ target · Not notarized")
