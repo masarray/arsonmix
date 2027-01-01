@@ -1757,6 +1757,25 @@ int runBankProbe(int argc,char** argv){
             if(dynamic_cast<armix::ui::FloatingCloseButton*>(b)!=nullptr)closeButton=b;
         }
         check(applyButton&&closeButton,"Audio I/O actions present");
+        {
+            NativeAudioIoPanel repairPanel;
+            repairPanel.setSize(744,740);repairPanel.setVisible(true);
+            const auto incomplete=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"open":true,"deviceGeneration":43,"backend":"Windows Audio","captureDevice":"","playbackDevice":"Test speakers","rate":48000,"buffer":128,"audioPathCode":"OUTPUT_PINS_MISSING","inputNames":[],"outputNames":["Left","Right"],"enabledInputs":[],"enabledOutputs":[0]},"types":[{"name":"Windows Audio","separate":true,"inputs":[],"outputs":["Test speakers"]}]})JSON");
+            repairPanel.acceptInventory(incomplete);
+            juce::Button* repairButton=nullptr;
+            for(auto* child:repairPanel.getChildren())
+                if(child->getComponentID()=="audio.io.apply")repairButton=dynamic_cast<juce::Button*>(child);
+            juce::var repairSent;repairPanel.onApply=[&](auto v){repairSent=std::move(v);};
+            check(repairButton&&repairButton->isEnabled(),"Apply available for inspected stereo device with missing active pin");
+            repairButton->onClick();
+            check(repairPanel.busy()&&repairSent.getProperty("config",{}).getProperty("useStereoPlayback",{})==juce::var(true)&&
+                repairSent.getProperty("config",{}).getProperty("playbackDevice",{})==juce::var("Test speakers"),
+                "actual Apply click reaches canonical same-endpoint stereo recovery");
+            auto rejection=juce::JSON::parse(R"({"ok":false,"state":"RECOVERY_REQUIRED","error":"Driver did not open"})");
+            rejection.getDynamicObject()->setProperty("requestId",repairSent.getProperty("requestId",{}));
+            check(repairPanel.acceptAck(rejection)&&!repairPanel.busy()&&repairPanel.isVisible(),
+                "failed driver readback unlocks device setup without hiding or claiming accepted");
+        }
         panel.acceptInventory(initial);
         check(applyButton->getButtonText()=="Use this interface"&&input->getText()=="A"&&output->getText()=="A",
               "verified first use offers one named-interface action with both endpoints selected");
@@ -3984,6 +4003,13 @@ int runBankProbe(int argc,char** argv){
             const auto noCapture=nativeDeviceRequest(aggregate,"ASIO",driver,driver,48000,512,"asio4all-no-capture");
             check(noCapture.isObject()&&noCapture.getProperty("config",{}).getProperty("enabledInputs",{}).size()==0,
                 "ASIO4ALL format Apply preserves intentionally inactive inputs");
+            active->setProperty("enabledOutputs",juce::var(juce::Array<juce::var>{2}));
+            const auto repair=nativeDeviceRequest(aggregate,"ASIO",driver,driver,48000,512,"asio4all-recover");
+            const auto repairConfig=repair.getProperty("config",{});
+            check(repair.isObject()&&repairConfig.getProperty("recoverDefaultOutputPins",{})==juce::var(true)&&
+                repairConfig.getProperty("enabledInputs",{}).isArray()&&repairConfig.getProperty("enabledInputs",{}).size()==0&&
+                repairConfig.getProperty("enabledOutputs",{}).isVoid()&&repairConfig.getProperty("enableAllDevicePins",{})==juce::var(false),
+                "ASIO4ALL partial output Apply is dispatched for same-driver default recovery, preserving inactive capture");
             active->setProperty("open",false);
             const auto first=nativeDeviceRequest(aggregate,"ASIO",driver,driver,48000,512,"asio4all-new");
             const auto firstConfig=first.getProperty("config",{});
@@ -4029,6 +4055,22 @@ int runBankProbe(int argc,char** argv){
         check(!carryWindowsAudioEndpoints(modes,"Windows Audio",true,"Removed Mic","Logi Speakers")&&
             !carryWindowsAudioEndpoints(modes,"Windows Audio",false,"Logi Mic","Logi Speakers"),
             "a missing microphone or non-separate backend does not fabricate endpoint continuity");
+        auto partial=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"deviceGeneration":42,"open":true,"backend":"Windows Audio","captureDevice":"","playbackDevice":"Logi Speakers","audioPathCode":"OUTPUT_PINS_MISSING","outputNames":["Left","Right"],"enabledInputs":[],"enabledOutputs":[0]},"types":[{"name":"Windows Audio","separate":true,"inputs":[],"outputs":["Logi Speakers"]}]})JSON");
+        for(const auto pins:{juce::var(juce::Array<juce::var>{0}),juce::var(juce::Array<juce::var>{})}){
+            partial.getProperty("active",{}).getDynamicObject()->setProperty("enabledOutputs",pins);
+            const auto repair=nativeDeviceRequest(partial,"Windows Audio","","Logi Speakers",48000,256,"stereo-recover");
+            const auto repairConfig=repair.getProperty("config",{});
+            check(repair.isObject()&&repair.getProperty("expectedDeviceGeneration",{})==juce::var(42)&&
+                repairConfig.getProperty("captureDevice",{}).toString().isEmpty()&&
+                repairConfig.getProperty("playbackDevice",{})==juce::var("Logi Speakers")&&
+                repairConfig.getProperty("useStereoPlayback",{})==juce::var(true)&&
+                repairConfig.getProperty("enabledOutputs",{}).isVoid()&&repairConfig.getProperty("enableAllDevicePins",{})==juce::var(false),
+                "Apply repairs exact output-only WASAPI endpoint with missing active stereo pins");
+        }
+        auto mono=partial.clone();
+        mono.getProperty("active",{}).getDynamicObject()->setProperty("outputNames",juce::Array<juce::var>{"Mono"});
+        check(!nativeDeviceRequest(mono,"Windows Audio","","Logi Speakers",48000,256,"mono").isObject(),
+            "known mono-only endpoint cannot fabricate a stereo route");
         auto stale=inventory.clone();stale.getDynamicObject()->setProperty("driverReadbackStale",true);
         check(!nativeDeviceRequest(stale,"ASIO","A","A",48000,256,"stale").isObject(),"stalled driver cannot admit Apply");
     }
