@@ -145,6 +145,32 @@ public:
         editorCommand_=4;
         return FreshState::pending;
     }
+    // Project snapshots have a different lifetime from a strict rack/Show
+    // receipt. The worker already checks that the complete plugin state was
+    // stable DURING getStateInformation. An edit after that snapshot is a
+    // new revision, not a reason to discard this exact project's bytes.
+    // No stale recovery checkpoint, no vendor call or IPC wait on CONTROL.
+    FreshState captureProjectSnapshot(std::uint64_t ticket,juce::MemoryBlock& out) {
+        out.reset();
+        if(!ticket||needsReprepare()||fault()!=Host::Fault::none||pending_||
+           !active_||!active_->ready()||
+           active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire))
+            return FreshState::rejected;
+        const auto generation=workerGeneration_.load(std::memory_order_acquire);
+        if(projectTicket_!=ticket||projectGeneration_!=generation){
+            projectState_.reset();projectTicket_=ticket;projectGeneration_=generation;
+        }
+        if(!projectState_.isEmpty()&&Clock::now()<projectStateExpires_){
+            out=std::move(projectState_);return FreshState::ready;
+        }
+        if(editorCommand_||editorResult_==EditorResult::pending||closeRequested_||parameterWorkPending())
+            return FreshState::pending;
+        invalidateFreshState();
+        if(!active_->beginFreshStateCapture())return FreshState::rejected;
+        projectInFlightTicket_=ticket;projectInFlightGeneration_=generation;
+        editorCommand_=9;
+        return FreshState::pending;
+    }
     // Graceful shutdown never starts a replacement process or retries a
     // failed plugin. Only service exact healthy owner's editor-close/state
     // mailbox before its lifetime ends; a terminal failure preserves HEAD.
@@ -725,6 +751,7 @@ private:
         if(orbitResult_==OrbitResult::pending)orbitResult_=OrbitResult::rejected;
         orbitStopRequested_=false;queuedOrbit_.reset();orbitState_=juce::var();
         invalidateFreshState();
+        projectState_.reset();projectTicket_=projectInFlightTicket_=0;
         if(editorCommand_==5)++rejectedParameterWrites_;
         inflightMidiTicket_=0;
         for(auto& p:parameters_){
@@ -884,6 +911,7 @@ private:
         if(freshStateReady_&&(Clock::now()>=freshStateExpires_||
            active_->shared()->parameterRevision.load(std::memory_order_acquire)!=freshStateRevision_))
             invalidateFreshState();
+        if(!projectState_.isEmpty()&&Clock::now()>=projectStateExpires_)projectState_.reset();
         if(editorCommand_){
             auto receipt=active_->pollControl(true);
             if(receipt.result==Result::pending){
@@ -939,6 +967,20 @@ private:
             }
             if(command==2&&receipt.result==Result::accepted){
                 editorFaulted_=false;captureAfterClose_=true;
+            }
+            if(command==9){
+                // The accepted worker receipt is a coherent point-in-time
+                // state from THIS exact generation/ticket, even if the GUI
+                // subsequently moved. Release the Orbit state hold now.
+                active_->releaseOrbitCaptureHold();
+                if(projectInFlightTicket_==projectTicket_&&
+                   projectInFlightGeneration_==projectGeneration_&&
+                   projectGeneration_==workerGeneration_.load(std::memory_order_acquire)&&
+                   receipt.result==Result::accepted&&!receipt.state.isEmpty()){
+                    projectState_=std::move(receipt.state);
+                    projectStateExpires_=Clock::now()+std::chrono::seconds(10);
+                }
+                projectInFlightTicket_=0;
             }
             const bool stateCommand=command==3||command==4;
             const bool validState=stateCommand&&receipt.result==Result::accepted&&!receipt.state.isEmpty()&&
@@ -1077,6 +1119,9 @@ private:
     bool orbitStopRequested_=false;
     bool closeRequested_=false,captureAfterClose_=false,editorWasOpen_=false;
     bool freshStateReady_=false;
+    juce::MemoryBlock projectState_;
+    std::uint64_t projectTicket_=0,projectGeneration_=0,projectInFlightTicket_=0,projectInFlightGeneration_=0;
+    Clock::time_point projectStateExpires_{};
     Clock::time_point freshStateExpires_{},checkpointNotBefore_{},latencyStateExpires_{};
     std::uint64_t freshStateRevision_=0,observedStateRevision_=0;
     std::uint64_t checkpointObservedGeneration_=0,checkpointObservedRevision_=0;

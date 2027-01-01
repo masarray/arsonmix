@@ -222,6 +222,18 @@ public:
                 return true;
             } catch(...) {return false;}
         }
+        bool captureLiveSessionState(juce::MemoryBlock& out) noexcept {
+            if(!supportsLiveStateSnapshot()||processFaulted())return false;
+            try {
+                juce::MemoryBlock authored;
+                if(nativeControl->captureSessionIntentState(authored)){
+                    if(authored.isEmpty()||authored.getSize()>8U*1024U*1024U||processFaulted())
+                        return false;
+                    out=std::move(authored);return true;
+                }
+            }catch(...){return false;}
+            return captureLiveState(out);
+        }
         // G5E: vendor binary state capture is CONTROL only. This is the same
         // fail-closed gate used by realtime processBlock. While control owns
         // the gate, a racing muted callback returns silence without waiting.

@@ -26,9 +26,9 @@ public:
         }
         if(!ready){quietSince_=now;return false;}
         const bool overdue=dirty_&&maxDirtyAge&&now>=dirtySince_&&now-dirtySince_>=maxDirtyAge;
-        if(now<retryAt_||(!overdue&&(now<quietSince_||now-quietSince_<quietMs)))return false;
+        if(now<retryAt_||(!inFlight_&&!overdue&&(now<quietSince_||now-quietSince_<quietMs)))return false;
         if(!dirty_&&(now<lastAttempt_||now-lastAttempt_<refreshMs))return false;
-        dirty_=false;lastAttempt_=now;
+        dirty_=false;inFlight_=false;lastAttempt_=now;
         return true;
     }
     // Separate instance: eligible while live, metadata only, even during a
@@ -41,14 +41,14 @@ public:
     // revision fences retain authority. Never introduce a new audio wait.
     void pending(std::uint64_t now) noexcept {
         constexpr std::uint64_t pollMs=250;
-        dirty_=true;retryAt_=now>UINT64_MAX-pollMs?UINT64_MAX:now+pollMs;
+        dirty_=true;inFlight_=true;retryAt_=now>UINT64_MAX-pollMs?UINT64_MAX:now+pollMs;
     }
     void failed(std::uint64_t now) noexcept {
-        dirty_=true;retryAt_=now>UINT64_MAX-retryMs?UINT64_MAX:now+retryMs;
+        dirty_=true;inFlight_=false;retryAt_=now>UINT64_MAX-retryMs?UINT64_MAX:now+retryMs;
     }
 private:
     CheckpointStamp stamp_{};
-    bool wasDisarmed_=false,dirty_=true;
+    bool wasDisarmed_=false,dirty_=true,inFlight_=false;
     std::uint64_t quietSince_=0,lastAttempt_=0,retryAt_=0,dirtySince_=0;
 };
 // Pure, CONTROL-only close lifecycle shared by the native quit entry point
@@ -58,7 +58,7 @@ class GracefulCheckpointLifecycle final {
 public:
     enum class Action { idle,capture,finish,fail };
     static constexpr std::uint64_t retryMs=250,noticeMs=300,deadlineMs=12000;
-    explicit GracefulCheckpointLifecycle(std::uint64_t now) noexcept :started_(now),nextPoll_(now){}
+    explicit GracefulCheckpointLifecycle(std::uint64_t now) noexcept :started_(now),nextPoll_(now),progressAt_(now){}
     bool noticeDue(std::uint64_t now) noexcept {
         if(announced_||now<started_||now-started_<noticeMs)return false;
         announced_=true;return true;
@@ -72,7 +72,7 @@ public:
         // A submitted immutable commit must finish; its completion is the
         // authority, and the GUI remains responsive past the receipt deadline.
         if(submitted_)return Action::idle;
-        if(now>=started_&&now-started_>=deadlineMs)return Action::fail;
+        if(now>=progressAt_&&now-progressAt_>=deadlineMs)return Action::fail;
         if(blocked||now<nextPoll_)return Action::idle;
         nextPoll_=now>UINT64_MAX-retryMs?UINT64_MAX:now+retryMs;
         return Action::capture;
@@ -82,11 +82,12 @@ public:
         submitted_=true;completed_=false;accepted_=false;
     }
     void pending() noexcept {submitted_=false;completed_=false;}
+    void progress(std::uint64_t now)noexcept{if(now>progressAt_)progressAt_=now;}
     void complete(bool accepted) noexcept {
         if(submitted_){completed_=true;accepted_=accepted;}
     }
 private:
-    std::uint64_t started_,nextPoll_,savedWorkspace_=0;
+    std::uint64_t started_,nextPoll_,progressAt_,savedWorkspace_=0;
     CheckpointStamp savedStamp_{};
     bool submitted_=false,completed_=false,accepted_=false,announced_=false;
 };

@@ -48,6 +48,15 @@ public:
     }
     bool supportsLiveStateSnapshot() const noexcept override {return true;}
     bool stateSnapshotQuiescent() const noexcept override {return ready_&&session_.quiescent();}
+    bool captureSessionIntentState(juce::MemoryBlock& out) override {
+        if(!ready_)return false;
+        // desired() is the validated CONTROL program; flush/apply progress
+        // may trail a drag but durable project intent does not depend on it.
+        const auto bytes=dynamic_eq::StateCodec::encode(session_.desired());
+        dynamic_eq::ProgramState verified;
+        if(!dynamic_eq::StateCodec::decode(bytes.data(),bytes.size(),session_.rate(),verified))return false;
+        out.replaceAll(bytes.data(),bytes.size());return true;
+    }
     void getStateInformation(juce::MemoryBlock& out) override {
         out.reset();if(!stateSnapshotQuiescent())return;
         const auto bytes=dynamic_eq::StateCodec::encode(session_.desired());

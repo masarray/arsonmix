@@ -1217,6 +1217,21 @@ int main(int argc,char** argv){
         std::cout<<"SHUTDOWN_EDITOR_CLOSE_DRAIN_FRESH_STATE_PASS\n";
         std::cout<<"FRESH_STATE_RECEIPT_SINGLE_USE_EDITOR_FENCE_PASS\n";
         std::cout<<"OPEN_EDITOR_FRESH_STATE_CONTINUITY_PASS\n";
+        // Project Save is a coherent point-in-time receipt, not a perpetual
+        // lock on the current vendor revision. The actual worker completed
+        // getStateInformation before this later listener notification.
+        juce::MemoryBlock projectState;
+        assert(controlOwner->captureProjectSnapshot(101,projectState)==Fresh::pending);
+        await([&]{return shared->controlStatus.load(std::memory_order_acquire)==RuntimeVst3Shared::controlDone;});
+        shared->parameterRevision.fetch_add(1,std::memory_order_release);
+        controlOwner->serviceRecovery();
+        assert(controlOwner->captureProjectSnapshot(101,projectState)==Fresh::ready&&projectState==captured);
+        assert(controlOwner->captureProjectSnapshot(102,projectState)==Fresh::pending);
+        // A canceled job's late receipt cannot be used by a new ticket.
+        assert(controlOwner->captureProjectSnapshot(103,projectState)==Fresh::pending);
+        await([&]{controlOwner->serviceRecovery();return controlOwner->captureProjectSnapshot(103,projectState)==Fresh::ready;});
+        assert(projectState==captured);
+        std::cout<<"PROJECT_SNAPSHOT_LATER_EDIT_AND_TICKET_FENCE_PASS\n";
         {
             const auto params=controlOwner->browseParameters();
             const auto find=[&](const juce::String& name){

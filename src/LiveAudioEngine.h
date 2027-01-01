@@ -3012,7 +3012,8 @@ public:
     }
     juce::String captureNativeMixerSession(
             armix::session::MixerSessionDocument& document,
-            std::vector<armix::shows::BinaryState>& states,bool retained=false,bool live=false,bool explicitPortable=false) {
+            std::vector<armix::shows::BinaryState>& states,bool retained=false,bool live=false,bool explicitPortable=false,
+            LiveDryRoutingLab::LiveSessionFxBatch* batch=nullptr) {
         if(live&&(retained||!canCaptureLiveMixerSession(explicitPortable)))
             return "Live mixer snapshot capability changed";
         auto* device=deviceManager_.getCurrentAudioDevice();
@@ -3034,7 +3035,7 @@ public:
         if(retained && !acceptedMixerBinding_)
             return "Retained mixer device identity unavailable";
         const auto captureEpoch=dryRoutingLabEpoch();
-        auto error=dryRoutingLab_.captureNativeMixerSession(document,states,retained,live,explicitPortable);
+        auto error=dryRoutingLab_.captureNativeMixerSession(document,states,retained,live,explicitPortable,batch);
         if(error.isNotEmpty())return error;
         // Vendor state capture may re-enter CONTROL or span a driver STOP.
         // Never dereference the pre-capture device pointer after that call.

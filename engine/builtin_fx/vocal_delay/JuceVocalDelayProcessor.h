@@ -196,6 +196,15 @@ public:
         initial_=s;return true;
     }
     void setStateInformation(const void* data,int bytes) override{(void)restoreUnpublishedState(data,bytes);}
+    bool captureSessionIntentState(juce::MemoryBlock& out) override{
+        // The local singer owner coalesces valid user and FollowMusic knobs.
+        // A pending DSP/timer receipt does not invalidate authored settings.
+        // MIDI commands can be cancelled, so those still require exact ACK.
+        if(!prepared_||!active_||!localMailbox_||midiPending())return false;
+        StateCodec::Bytes bytes{};
+        if(!singer_.checkpoint(session_.acceptedSnapshot(),bytes))return false;
+        out.replaceAll(bytes.data(),bytes.size());return true;
+    }
     void getStateInformation(juce::MemoryBlock& out) override{
         StateCodec::Bytes bytes{};out.reset();
         const bool ok=prepared_?(stateSnapshotQuiescent()&&session_.save(bytes)):StateCodec::encode(initial_,bytes);
