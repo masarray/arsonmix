@@ -3749,6 +3749,42 @@ static void verifyLiveSameNameMixerSave(){
     assert(restoredDeEzzer&&std::abs(restoredDeEzzer->readback().settings.amount-.41f)<1.e-6f);
     assert(render()>.01f);
     std::cout<<"LIVE_SAME_FILE_SAVE_NEW_FX_REOPEN_PASS\n";
+
+    // Deleting initial channels is an ordinary live mixer workflow. The
+    // retired fixed M4 aliases must not poison the accepted ChannelId
+    // snapshot with an ID absent from its own roster.
+    auto revision=revisions();
+    const auto deletedInput=mixer.removeNativeInputChannel(pins.epoch,revision[0],revision[1],{2},true);
+    assert(deletedInput.accepted);render();render();
+    revision=revisions();
+    const auto deletedAux=mixer.editNativeBus(pins.epoch,revision[0],revision[1],
+        ChannelRole::fxReturn,{},"",0.f,{12},true);
+    assert(deletedAux.accepted);render();render();
+    assert(render()>.01f); // unrelated CH01 through MAIN remains audible
+    MixerSessionDocument postDelete;
+    std::vector<BinaryState> postDeleteBlobs;
+    assert(mixer.captureNativeMixerSession(postDelete,postDeleteBlobs,false,true,true).isEmpty());
+    postDelete.id=doc.id;postDelete.savedMs=doc.savedMs;postDelete.binding=doc.binding;
+    assert(!postDelete.roster.find({2})&&!postDelete.roster.find({12}));
+    assert(!postDelete.legacyIds.inputs[1].value&&!postDelete.legacyIds.aux[1].value);
+    assert(postDelete.legacyIds.inputs[0].value==1&&postDelete.legacyIds.aux[0].value==11);
+    assert(postDelete.legacyIds.main==doc.legacyIds.main);
+    // Use the actual Save admission policy that previously returned the
+    // field's "Mixer session document validation rejected" error.
+    const auto staged=Recovery::stageSave(postDelete,false,{},doc.savedMs);
+    assert(staged.error.isEmpty()&&!staged.unchanged);
+    assert(NativeMixerSessionStore::writeFile(project,postDelete,postDeleteBlobs).isEmpty());
+    MixerSessionDocument afterDeleteReopen;
+    std::vector<BinaryState> afterDeleteBlobs;
+    assert(NativeMixerSessionStore::readFile(project,afterDeleteReopen,afterDeleteBlobs).isEmpty());
+    assert(Codec::encode(afterDeleteReopen)==Codec::encode(postDelete));
+    assert(afterDeleteReopen.inserts.size()==reopened.inserts.size());
+    for(const auto& existing:reopened.inserts)
+        assert(std::any_of(afterDeleteReopen.inserts.begin(),afterDeleteReopen.inserts.end(),
+            [&](const auto& kept){return kept.channel==existing.channel&&kept.instanceId==existing.instanceId&&
+                kept.catalogId==existing.catalogId&&kept.sha256==existing.sha256;}));
+    assert(render()>.01f);
+    std::cout<<"LIVE_DELETE_LEGACY_STRIPS_SAME_FILE_SAVE_REOPEN_FX_PASS\n";
     assert(directory.deleteRecursively());
 }
 static void checkCheckpointCadenceAndRecoveredMute() {

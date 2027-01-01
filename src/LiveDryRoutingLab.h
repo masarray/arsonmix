@@ -2295,6 +2295,8 @@ public:
                     dormantAddition?"SILENT_BUS_CONTINUITY_NOT_VERIFIED":"NATIVE_PCM_COMMIT_REJECTED";return reply;
             }
             nativeAccepted_.graph.roster=std::move(next);
+            if(remove.value)
+                nativeAccepted_.graph.ids.forgetRetiredStrips(nativeAccepted_.graph.roster);
             nativeAccepted_.fxOwners=std::move(owner);
             nativeAccepted_.pcmRevision=published.revision;
             reapplyExternalOutputsSameEpoch();
@@ -2772,6 +2774,7 @@ public:
             nativeAccepted_.graph.request=std::move(request);
             nativeAccepted_.fxOwners=std::move(owner);
             nativeAccepted_.pcmRevision=published.revision;
+            nativeAccepted_.graph.ids.forgetRetiredStrips(nativeAccepted_.graph.roster);
             reapplyExternalOutputsSameEpoch();
             std::erase_if(waitingAsioInputs_,[&](const auto& pin){return wasRemoved(pin.id);});
             bool logicalChanged=false;
@@ -4116,6 +4119,7 @@ public:
             doc.roster=nativeAccepted_.graph.roster;
             doc.acceptedRevision=doc.roster.revision();
             doc.legacyIds=nativeAccepted_.graph.ids;
+            doc.legacyIds.forgetRetiredStrips(doc.roster);
             doc.outputs=nativeAccepted_.hardware;
             doc.request=nativeAccepted_.graph.request;
             std::erase_if(doc.request.sources,[](const auto& source){
@@ -4409,6 +4413,7 @@ public:
         draft.roster=nativeAccepted_.graph.roster;
         draft.acceptedRevision=draft.roster.revision();
         draft.legacyIds=nativeAccepted_.graph.ids;
+        draft.legacyIds.forgetRetiredStrips(draft.roster);
         draft.outputs=nativeAccepted_.hardware;
         draft.request=nativeAccepted_.graph.request;
         std::erase_if(draft.request.sources,[](const auto& source){
@@ -4569,6 +4574,7 @@ public:
             draft.roster=nativeAccepted_.graph.roster;
             draft.acceptedRevision=draft.roster.revision();
             draft.legacyIds=nativeAccepted_.graph.ids;
+            draft.legacyIds.forgetRetiredStrips(draft.roster);
             draft.outputs=nativeAccepted_.hardware;
             draft.request=nativeAccepted_.graph.request;
             std::erase_if(draft.request.sources,[](const auto& source){
@@ -5010,6 +5016,7 @@ public:
         document.roster=nativeAccepted_.graph.roster;
         document.request=nativeAccepted_.graph.request;
         document.legacyIds=nativeAccepted_.graph.ids;
+        document.legacyIds.forgetRetiredStrips(document.roster);
         document.outputs=nativeAccepted_.hardware;
         document.waitingAsioInputs=waitingAsioInputs_;
         document.logicalInputs=logicalInputs_;
