@@ -3,6 +3,7 @@
 #include "BrowserSourceIdentity.h"
 #if defined(_WIN32)
 #include "BrowserPcmMailboxWin.h"
+#include "BrowserAudioFirstPolicy.h"
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -168,6 +169,7 @@ private:
     };
     void receive(std::stop_token token)noexcept {
         ReceiverSchedule schedule;
+        BrowserRenderPressure renderPressure;
         auto* mailbox=mapping_.get();
         using Clock=std::chrono::steady_clock;
         auto lastPump=Clock::time_point{};
@@ -190,6 +192,7 @@ private:
                 }
                 if(flush_||!ready_||(state&1u)){
                     mailbox->discardQueued();observed_=0;flush_=false;
+                    renderPressure.reset();
                 }
                 // Measure actual time between pumps on this worker, not
                 // process CPU and not an ASIO driver xrun count.
@@ -210,6 +213,13 @@ private:
                     }else lastPump={};
                     transferred_.fetch_add(mailbox->pump(source_,observed_),std::memory_order_relaxed);
                     backlog=BrowserPcmMailbox::load(mailbox->write)>BrowserPcmMailbox::load(mailbox->read);
+                    // A receiver scheduling gap may starve Browser without
+                    // losing a mailbox packet. Inform the existing visual
+                    // governor from this worker, not the audio callback.
+                    const auto active=playing&&observed_==BrowserPcmMailbox::load(mailbox->stream);
+                    if(renderPressure.observe(static_cast<std::uint64_t>(observed_),
+                            source_.status().underflowFrames,active))
+                        mailbox->markPressure(GetTickCount64());
                     if(notificationActive_)packetReady=mapping_.readyEvent();
                 }else lastPump={};
             }
