@@ -6919,6 +6919,11 @@ private:
         // Keep even disconnected G0 snapshots monotonic to invalidate UI.
         (void) armix::console::synchronizeApprovedRouteDeviceEpoch (
             accepted, live);
+        // Device START generation is the Audio I/O Apply token. The
+        // projected device.epoch counts START and STOP and owns graph edits.
+        // Publish separately so UI never compares different clocks.
+        if(auto* root=accepted.getDynamicObject())
+            root->setProperty("audioDeviceGeneration",live.getProperty("deviceGeneration",{}));
         ensureLogicalWorkspace();
         // A silent starter may exist internally to verify the callback. Keep
         // the authored mixer visible until its FX and graph are admitted.

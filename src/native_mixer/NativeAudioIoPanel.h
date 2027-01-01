@@ -462,13 +462,13 @@ public:
         const auto& projection=routingBank->routingProjection();
         if(!draft||!projection.find(channel)||pin<0||pin>=draft->names[0].size()||
            draft->names[0][pin]!=name||draft->installed[0].test(std::size_t(pin))||
-           draft->opened.getProperty("deviceGeneration",{}).toString()!=decimalText(projection.epoch))return;
+           draft->opened.getProperty("readbackRouteEpoch",{}).toString()!=decimalText(projection.epoch))return;
         draft->staged[0].set(std::size_t(pin));
         const auto id="svg-in-"+juce::Uuid().toDashedString();
         const auto request=draft->request(id);
         if(!request.isObject())return;
         quickInputRoute=QuickInputRoute{channel,projection.workspace,pin,name};
-        requestedPins=std::move(draft);pinAckGeneration.reset();pending=id;sync();
+        requestedPins=std::move(draft);pinAckGeneration.reset();pinAckRouteEpoch.reset();pending=id;sync();
         const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
         juce::Timer::callAfterDelay(15000,[safe,id]{if(safe)safe->expireApplyReceipt(id);});
         if(onQuickStatus)onQuickStatus("Enabling selected input...");
@@ -482,7 +482,7 @@ public:
         const auto& projection=routingBank->routingProjection();
         if(!projection.find(channel)||!backend.startsWith("Windows Audio")||
            active.getProperty("captureDevice",{}).toString().isNotEmpty()||
-           active.getProperty("deviceGeneration",{}).toString()!=decimalText(projection.epoch))return;
+           active.getProperty("readbackRouteEpoch",{}).toString()!=decimalText(projection.epoch))return;
         const auto rid="svg-capture-"+juce::Uuid().toDashedString();
         const auto request=nativeDeviceRequest(inventory,backend,capture,playback,0.,0,rid);
         if(!request.isObject())return;
@@ -593,28 +593,36 @@ public:
             const auto a=ack.getProperty("active",{}),state=ack.getProperty("state",{});
             const auto generation=AudioPinDraft::integer(a.getProperty("deviceGeneration",{}));
             const auto original=AudioPinDraft::integer(requestedPins->opened.getProperty("deviceGeneration",{}));
+            const auto routeEpoch=AudioPinDraft::integer(a.getProperty("readbackRouteEpoch",{}));
+            const auto originalEpoch=AudioPinDraft::integer(requestedPins->opened.getProperty("readbackRouteEpoch",{}));
             if(ack.getProperty("ok",{})!=juce::var(true)||
                (state!=juce::var("ACCEPTED_LIVE")&&state!=juce::var("ACCEPTED_MUTED"))||
                a.getProperty("driverReadbackStale",{})!=juce::var(false)||
                a.getProperty("open",{})!=juce::var(true)||a.getProperty("authorized",{})!=juce::var(true)||
-               !generation||!original||*generation<*original||!requestedPins->matches(a,false)){
+               !generation||!original||*generation<*original||!routeEpoch||!originalEpoch||
+               *routeEpoch<*originalEpoch||!requestedPins->matches(a,false)){
                 const auto error=ack.getProperty("error",{}).toString();
                 finishPins(false,error.isNotEmpty()?error:"Installed pins not confirmed. Refresh Audio I/O and verify routes.");
                 return true;
             }
-            pinAckGeneration=generation;
+            pinAckGeneration=generation;pinAckRouteEpoch=routeEpoch;
             message="Verifying installed pins...";body.repaint();return true;
         }
         pending.clear();
         const auto active=ack.getProperty("active",{});const auto error=ack.getProperty("error",{}).toString();
         const auto state=ack.getProperty("state",{}).toString();
         if(quickCapture){
-            const auto verified=ack.getProperty("ok",{})==juce::var(true)&&
+            const auto generation=AudioPinDraft::integer(active.getProperty("deviceGeneration",{}));
+            const auto routeEpoch=AudioPinDraft::integer(active.getProperty("readbackRouteEpoch",{}));
+            const auto verified=ack.getProperty("ok",{})==juce::var(true)&&generation&&routeEpoch&&
+                active.getProperty("driverReadbackStale",{})==juce::var(false)&&
+                active.getProperty("open",{})==juce::var(true)&&active.getProperty("authorized",{})==juce::var(true)&&
                 active.getProperty("captureDevice",{}).toString()==quickCapture->capture&&
                 active.getProperty("playbackDevice",{}).toString()==quickCapture->playback&&
                 active.getProperty("backend",{}).toString()==quickCapture->backend;
             if(verified){
-                quickCapture->epoch=active.getProperty("deviceGeneration",{}).toString();
+                quickCapture->generation=generation;
+                quickCapture->epoch=juce::String(*routeEpoch);
                 const auto expected=quickCapture->epoch;
                 const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
                 juce::Timer::callAfterDelay(5000,[safe,expected]{
@@ -649,6 +657,30 @@ public:
     }
     void observeDeviceSnapshot(const juce::var& state){
         const auto stale=state.getProperty("driverReadbackStale",{});
+        const auto observedGeneration=AudioPinDraft::integer(state.getProperty("audioDeviceGeneration",{}));
+        const auto observedDevice=state.getProperty("device",{});
+        const auto epochText=observedDevice.getProperty("epoch",{}).toString();
+        const auto epochBytes=epochText.toStdString();
+        juce::int64 observedRouteEpoch{};
+        const auto epochParse=std::from_chars(epochBytes.data(),epochBytes.data()+epochBytes.size(),observedRouteEpoch);
+        const bool validRouteEpoch=observedDevice.getProperty("epoch",{}).isString()&&
+            epochParse.ec==std::errc{}&&epochParse.ptr==epochBytes.data()+epochBytes.size()&&observedRouteEpoch>=0;
+        const bool canonical=state.getProperty("schemaVersion",{})==juce::var(6)&&
+            stale==juce::var(false)&&validRouteEpoch&&observedGeneration;
+        // A healthy restart need not toggle the stale-driver flag. The
+        // fresh inventory receipt belongs to its own device/route tokens;
+        // invalidate it once on any newer authoritative token, preserving
+        // the staged endpoint until the normal fresh catalog readback.
+        if(canonical&&isVisible()&&!busy()&&inventoryFresh){
+            const auto current=inventory.getProperty("active",{});
+            const auto generation=AudioPinDraft::integer(current.getProperty("deviceGeneration",{}));
+            const auto routeEpoch=AudioPinDraft::integer(current.getProperty("readbackRouteEpoch",{}));
+            if((generation&&*observedGeneration>*generation)||
+               (routeEpoch&&observedRouteEpoch>*routeEpoch)){
+                rejectInventory("Audio device changed. Updating available choices.");
+                scheduleInventoryRefresh();
+            }
+        }
         if(stale.isBool()&&!busy()){
             const bool was=std::exchange(driverWasStale,bool(stale));
             if(bool(stale)&&!was)
@@ -660,7 +692,6 @@ public:
         secondary.observe(state);
         secondary.setSuspended(busy());
         if(isVisible())refreshMatrices();
-        const auto epochText=state.getProperty("device",{}).getProperty("epoch",{}).toString();
         const bool active=state.getProperty("nativeAudioMainToneActive",{})==juce::var(true);
         const bool capable=active||(state.getProperty("nativeAudioMainToneAvailable",{})==juce::var(true)&&epochText.isNotEmpty()&&!busy());
         if(diagnosticEpoch!=epochText||toneActive!=active||toneCapable!=capable){
@@ -669,37 +700,45 @@ public:
             testMain.setEnabled(toneCapable);
             if(page==Page::diagnostics)body.repaint();
         }
-        const auto device=state.getProperty("device",{});
-        const auto epoch=device.getProperty("epoch",{}).toString();
-        if(state.getProperty("schemaVersion",{})!=juce::var(6)||
-           state.getProperty("driverReadbackStale",false)!=juce::var(false)||
-           epoch.isEmpty()||epoch.length()>19||!epoch.containsOnly("0123456789"))return;
-        if(quickCapture&&quickCapture->epoch==epoch&&device.getProperty("captureDevice",{}).toString()==quickCapture->capture&&
+        const auto& device=observedDevice;
+        const auto& epoch=epochText;
+        if(!canonical)return;
+        if(quickCapture&&quickCapture->generation&&
+           (observedRouteEpoch>quickCapture->epoch.getLargeIntValue()||*observedGeneration>*quickCapture->generation)){
+            quickCapture.reset();
+            if(onQuickStatus)onQuickStatus("Audio device changed before input assignment. Choose the input again.");
+        }
+        if(quickCapture&&quickCapture->generation==observedGeneration&&quickCapture->epoch==epoch&&
+           device.getProperty("captureDevice",{}).toString()==quickCapture->capture&&
            device.getProperty("playbackDevice",{}).toString()==quickCapture->playback&&
            device.getProperty("backend",{}).toString()==quickCapture->backend&&!captureRouteScheduled){
             captureRouteScheduled=true;
             const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
-            juce::MessageManager::callAsync([safe,epoch]{
+            juce::MessageManager::callAsync([safe,epoch,generation=observedGeneration]{
                 if(!safe)return;
                 safe->captureRouteScheduled=false;
-                if(!safe->quickCapture||safe->quickCapture->epoch!=epoch||!safe->routingBank||
-                   safe->routingBank->routingSnapshot().getProperty("device",{}).getProperty("epoch",{}).toString()!=epoch)return;
+                if(!safe->quickCapture||safe->quickCapture->epoch!=epoch||safe->quickCapture->generation!=generation||!safe->routingBank||
+                   safe->routingBank->routingSnapshot().getProperty("device",{}).getProperty("epoch",{}).toString()!=epoch||
+                   AudioPinDraft::integer(safe->routingBank->routingSnapshot().getProperty("audioDeviceGeneration",{}))!=generation)return;
                 auto choice=*safe->quickCapture;
                 if(safe->routingBank->assignNewlyOpenedInput(choice.channel,choice.workspace,-1,{}))safe->quickCapture.reset();
             });
         }
-        if(!requestedPins||!pinAckGeneration||!device.getProperty("epoch",{}).isString())return;
-        const auto text=epoch.toStdString();juce::int64 number{};
-        const auto parsed=std::from_chars(text.data(),text.data()+text.size(),number);
-        if(parsed.ec!=std::errc{}||parsed.ptr!=text.data()+text.size()||
-           number<*pinAckGeneration||!requestedPins->matches(device,true))return;
+        if(!requestedPins||!pinAckGeneration||!pinAckRouteEpoch)return;
+        if(observedRouteEpoch<*pinAckRouteEpoch||*observedGeneration<*pinAckGeneration)return;
+        if(observedRouteEpoch!=*pinAckRouteEpoch||*observedGeneration!=*pinAckGeneration){
+            finishPins(false,"Audio device changed before pin verification. Review current pins.");
+            return;
+        }
+        if(!requestedPins->matches(device,true))return;
         const auto route=std::exchange(quickInputRoute,std::optional<QuickInputRoute>{});
         finishPins(true,"Hardware pins verified. Mixer routing and output state remain explicit.");
         if(route){
             const auto safe=juce::Component::SafePointer<NativeAudioIoPanel>(this);
-            juce::MessageManager::callAsync([safe,route,epoch]{
+            juce::MessageManager::callAsync([safe,route,epoch,generation=observedGeneration]{
                 if(!safe||!safe->routingBank)return;
                 if(safe->routingBank->routingSnapshot().getProperty("device",{}).getProperty("epoch",{}).toString()==epoch&&
+                   AudioPinDraft::integer(safe->routingBank->routingSnapshot().getProperty("audioDeviceGeneration",{}))==generation&&
                    safe->routingBank->assignNewlyOpenedInput(route->channel,route->workspace,route->pin,route->name))return;
                 if(safe->onQuickStatus)safe->onQuickStatus("Input enabled. Choose it again if the mixer changed during the switch.");
             });
@@ -837,7 +876,7 @@ private:
     bool refreshAfterApplyError=false,inventoryFresh=false,retryScheduled=false,driverWasStale=false;
     unsigned inventoryRetries=0;
     static constexpr const char* inventoryKeys[]{"deviceGeneration","backend","captureDevice","playbackDevice",
-        "open","rate","buffer","rates","buffers","enabledInputs","enabledOutputs","inputNames","outputNames"};
+        "readbackRouteEpoch","open","rate","buffer","rates","buffers","enabledInputs","enabledOutputs","inputNames","outputNames"};
     void requestInventory(){
         if(busy()||!onInventory)return;
         inventoryRetries=3;onInventory();
@@ -860,7 +899,8 @@ private:
     juce::String quickMainRequest;
     struct QuickInputRoute{ std::uint64_t channel,workspace;int pin;juce::String name; };
     std::optional<QuickInputRoute> quickInputRoute;
-    struct QuickCapture{ std::uint64_t channel,workspace;juce::String capture,playback,backend,epoch; };
+    struct QuickCapture{ std::uint64_t channel,workspace;juce::String capture,playback,backend,epoch;
+        std::optional<juce::int64> generation; };
     std::optional<QuickCapture> quickCapture;
     bool captureRouteScheduled=false;
     void finishQuickInput(const juce::var& v){
@@ -962,7 +1002,7 @@ private:
     Body body;
     juce::Viewport controls;
     std::optional<AudioPinDraft> pinDraft,requestedPins;
-    std::optional<juce::int64> pinAckGeneration;
+    std::optional<juce::int64> pinAckGeneration,pinAckRouteEpoch;
     std::array<std::vector<std::unique_ptr<juce::ToggleButton>>,2> pinControls;
     std::array<juce::TextButton,2> selectAll;
     bool hasApplyFooter()const{return page==Page::device||page==Page::pins;}
@@ -1011,7 +1051,7 @@ private:
             quickInputRoute.reset();quickCapture.reset();quickMainRequest.clear();
             if(onQuickStatus)onQuickStatus(text);
         }
-        pending.clear();pinAckGeneration.reset();
+        pending.clear();pinAckGeneration.reset();pinAckRouteEpoch.reset();
         // Require fresh inventory before allowing another Apply. An ACK
         // or a graph snapshot does not replace the driver capability list.
         if(verified&&requestedPins){pinDraft=requestedPins;pinDraft->installed=pinDraft->staged;}
@@ -1166,7 +1206,7 @@ private:
             if(alternate&&alternate->endpoints==selectedEndpoints())
                 request.getProperty("config",{}).getDynamicObject()->setProperty("suggestedRenderId",alternate->endpointId);
         }
-        if(applyingPins){requestedPins=pinDraft;pinAckGeneration.reset();}
+        if(applyingPins){requestedPins=pinDraft;pinAckGeneration.reset();pinAckRouteEpoch.reset();}
         pending=id;
         // A missing receipt must not hold the panel forever. This expires
         // only the presentation request, never the host's device lease.
