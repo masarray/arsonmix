@@ -1878,7 +1878,7 @@ public:
     }
     void openRoutingCell(std::uint64_t id,int column,juce::Component& anchor){
         if(!routingReady()||!isShowing()||!anchor.isShowing()||!projection.find(id))return;
-        if(column==2)showPhysicalMenu(id,false,&anchor);
+        if(column==2)showPhysicalMenu(id,false,&anchor,-1,true);
         else if(column==3)showOutMenu(id,&anchor);
         else if(column==4)showPhysicalMenu(id,true,&anchor);
     }
@@ -3346,7 +3346,8 @@ private:
     bool applicationPickerCurrent(const ApplicationPicker& target)const{
         return target.anchor&&target.anchor->isShowing()&&target.anchor->getComponentID()==target.anchorId&&
             (!target.strip||target.strip->identity()==target.channel)&&projection.find(target.channel)&&
-            matches(target.context)&&bool(physicalSnapshot.getProperty("applicationInputAvailable",false));
+            matches(target.context)&&routingReady()&&physicalPatchAdmitted(projection,physicalSnapshot)&&
+            physicalSnapshot.getProperty("applicationInputAvailable",{})==juce::var(true);
     }
     void showApplicationInputStatus(juce::String message){
         physical.status=std::move(message);
@@ -3411,6 +3412,30 @@ private:
         }
         auto* stripAnchor=dynamic_cast<NativeMixerStrip*>(anchor);
         const auto* row=projection.find(id);
+        constexpr int appListId=45002,appStopId=45003;
+        // Application capture is an OS capability, not a physical pin or
+        // a Browser assignment. Keep its entry discoverable even before
+        // audio setup or on Windows without the per-process loopback API.
+        const auto addApplicationSource=[&](juce::PopupMenu& menu){
+            if(ext||!anchor||(!stripAnchor&&!includeInternal)||pin>=0||!row||
+               !row->known||row->role!="INPUT")return;
+            const auto support=physicalSnapshot.getProperty("applicationInputAvailable",{});
+            if(!support.isBool())return; // not an advertised platform capability
+            if(support!=juce::var(true)){
+                menu.addItem(appListId,"From Application... (requires Windows 11 / Server 2022 or later)",false);
+                return;
+            }
+            if(!routingReady()||!physicalPatchAdmitted(projection,physicalSnapshot)){
+                menu.addItem(appListId,"From Application... (set up audio output first)",false);
+                return;
+            }
+            menu.addItem(appListId,"From Application...");
+            const auto graph=physicalSnapshot.getProperty("graph",{});
+            const auto source=physicalRow(graph.getProperty("channels",{}),id,"id").getProperty("source",{});
+            if(source.getProperty("sourceFormat",{}).toString()=="APPLICATION"||
+               decimalId(physicalSnapshot.getProperty("applicationInputWaitingChannel",{}))==id)
+                menu.addItem(appStopId,"Stop application audio");
+        };
         if(ext&&pin<0&&stripAnchor&&row&&extRequiresPlaybackSetup(projection)){
             // EXT enumeration cannot establish a primary clock. Offer the real
             // MAIN chooser without inventing or silently replacing any route.
@@ -3438,6 +3463,7 @@ private:
             menu.addItem(1,"None",true,row->source=="None");
             menu.addItem(2,"Music Player",true,row->source=="Music Player");
             menu.addItem(3,"SoundPad",true,row->source=="SoundPad");
+            addApplicationSource(menu);
             const auto bounds=stripAnchor?stripAnchor->routeMenuBounds(0):anchor->getScreenBounds();
             const auto context=menuContext();
             const auto target=juce::Component::SafePointer<juce::Component>(anchor);
@@ -3495,15 +3521,19 @@ private:
                 }
         }
         if(choices.empty()&&wasapi.empty()&&!wasapiRoute.isObject()&&!auxLimiter.isBool()){
-            if(!stripAnchor||!projection.find(id))return;
+            if(!anchor||!projection.find(id))return;
             auto menu=makeStripRouteSvgMenu();
             if(ext){menu.addSectionHeader("EXT outputs");menu.addItem(refreshExtDevices,"Refresh playback devices");}
             menu.addItem(1,ext?"No playback device ready":"No input ready",false);
-            const auto anchor=stripAnchor->routeMenuBounds(ext?2:0);
+            addApplicationSource(menu);
+            const auto bounds=stripAnchor?stripAnchor->routeMenuBounds(ext?2:0):anchor->getScreenBounds();
+            const auto target=juce::Component::SafePointer<juce::Component>(anchor);
             const auto strip=juce::Component::SafePointer<NativeMixerStrip>(stripAnchor);
-            menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(anchor).withMinimumWidth(anchor.getWidth()),
-                [safe=juce::Component::SafePointer<NativeMixerBank>(this),strip,id](int choice){
-                    if(!safe||!strip||!strip->isShowing()||strip->identity()!=id)return;
+            const auto targetId=anchor->getComponentID();
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(anchor).withTargetScreenArea(bounds).withMinimumWidth(bounds.getWidth()),
+                [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,strip,targetId,id](int choice){
+                    if(!safe||!target||!target->isShowing()||target->getComponentID()!=targetId||
+                       (strip&&strip->identity()!=id)||!safe->projection.find(id))return;
                     if(choice==refreshExtDevices)safe->refreshExtOutputDevices();
                 });
             return;
@@ -3577,16 +3607,8 @@ private:
             if(auxLimiter.isBool())menu.addItem(auxLimiterItem,"AUX EXT peak limiter (-2 dBFS)",true,bool(auxLimiter));
             menu.addItem(refreshExtDevices,"Refresh playback devices");
         }
-        constexpr int customStereoId=45000,appListId=45002,appStopId=45003;
-        if(!ext&&anchor&&(stripAnchor||includeInternal)&&pin<0&&row&&row->role=="INPUT"&&
-           bool(physicalSnapshot.getProperty("applicationInputAvailable",false))){
-            menu.addItem(appListId,"From Application...");
-            const auto graph=physicalSnapshot.getProperty("graph",{});
-            const auto source=physicalRow(graph.getProperty("channels",{}),id,"id").getProperty("source",{});
-            if(source.getProperty("sourceFormat",{}).toString()=="APPLICATION"||
-               decimalId(physicalSnapshot.getProperty("applicationInputWaitingChannel",{}))==id)
-                menu.addItem(appStopId,"Stop application audio");
-        }
+        constexpr int customStereoId=45000;
+        addApplicationSource(menu);
         if(!ext&&pin<0&&verifiedPhysicalPins(physicalSnapshot,false).size()>1)
             menu.addItem(customStereoId,"Custom stereo L/R...");
         const auto context=menuContext();
