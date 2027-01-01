@@ -1983,6 +1983,9 @@ int runBankProbe(int argc,char** argv){
             "matching distinct START generation and START+STOP route epoch verify exact pins");
         panel.open();
         panel.acceptInventory(pins.clone());
+        out0=find(find,panel,"audio.pin.out.0");out2=find(find,panel,"audio.pin.out.2");
+        check(out0&&out2&&out0->getToggleState()&&!out2->getToggleState(),
+              "fresh pin catalog reacquires current controls for second Apply");
         out0->setToggleState(false,juce::dontSendNotification);out0->onClick();
         out2->setToggleState(true,juce::dontSendNotification);out2->onClick();
         applyButton->onClick();
