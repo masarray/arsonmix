@@ -203,6 +203,15 @@ public:
     }
     using juce::AudioProcessor::processBlock;
 
+    bool captureSessionIntentState(juce::MemoryBlock& out)override{
+        if(!isReady()||(batch_.load(std::memory_order_acquire)&1u))return false;
+        const auto revision=requested_.load(std::memory_order_acquire);
+        getStateInformation(out);
+        if((batch_.load(std::memory_order_acquire)&1u)||revision!=requested_.load(std::memory_order_acquire)){
+            out.reset();return false;
+        }
+        return true;
+    }
     void getStateInformation(juce::MemoryBlock& data) override
     {
         juce::MemoryOutputStream stream(data,false);

@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <iostream>
 
 // M4: a future native FX must extend the real host registry, not require
 // new branches in Main, the route graph, WebView or the JUCE callback.
@@ -705,6 +706,14 @@ static void verifyVocalDelayNativeInsert() {
     assert(typed->beginSingerEditor());auto next=typed->singerDisplay();next.echo=.33f;
     assert(typed->offerSinger(next));typed->serviceSingerControl();
     assert(!fx.tryCaptureState(captured));
+    // Project persistence is validated authored intent, not a false DSP ACK.
+    juce::MemoryBlock project;
+    {armix::rt::RealtimeRenderPermit held(fx.processing);assert(held);
+     assert(fx.captureLiveSessionState(project)&&project.getSize()==48);}
+    vd::State projectSettings{};
+    assert(vd::StateCodec::decode(project.getData(),project.getSize(),projectSettings)&&projectSettings.continuous.echo==next.echo);
+    assert(descriptor->prepare(48000.,128,project.getData(),48));
+    assert(!fx.tryCaptureState(captured));
     fx.bypassFade.prepare(true,48000.,0);fx.bypassRequested.store(true);
     l.fill(.1f);r.fill(-.1f);fx.render(l.data(),r.data(),128);
     assert(l[0]==.1f&&r[0]==-.1f&&!fx.tryCaptureState(captured));
@@ -1055,6 +1064,19 @@ int main(int argc,char** argv) {
         assert(reopened);
         juce::MemoryBlock restored;reopened->getStateInformation(restored);
         assert(restored==bytes);
+    }
+    // Audit every enabled registry identity, including derived processors,
+    // using the exact project persistence entry point and cold restore.
+    for(const auto& descriptor:armix::builtin_fx::nativeBuiltInFx){
+        auto processor=descriptor.prepare(48000.,128,nullptr,0);assert(processor);
+        armix::mixer::LiveChannelFxGraph::FxInstance fx(std::move(processor),descriptor.id,descriptor.name,128);
+        juce::MemoryBlock bytes;
+        {armix::rt::RealtimeRenderPermit audioOwns(fx.processing);assert(audioOwns);
+         if(!fx.captureLiveSessionState(bytes)||bytes.isEmpty()){
+            std::cerr<<"PROJECT_SAVE_FX_CAPTURE_FAILED "<<descriptor.id<<"\n";assert(false);
+         }}
+        auto reopened=descriptor.prepare(48000.,128,bytes.getData(),static_cast<int>(bytes.getSize()));
+        if(!reopened){std::cerr<<"PROJECT_SAVE_FX_RESTORE_FAILED "<<descriptor.id<<"\n";assert(false);}
     }
 #if defined(ARMIX_NATIVE_ENHANCER_CANDIDATE)
     verifyEnhancerNativeInsert();

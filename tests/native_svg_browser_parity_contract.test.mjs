@@ -589,3 +589,19 @@ test('explicit YouTube shortcuts navigate to the SonKuPik channel, not a retaine
   assert.match(host,/workspace_\.openShortcut\(url\)/);
   assert.match(workspace,/void openShortcut\(const juce::String& url\)\{\s*if\(currentUrl==url\)showSavedPage\(true\);\s*else navigate\(url\);/);
 });
+
+test('Application IN remains discoverable on every source menu path without authorizing unsupported capture',()=>{
+  const bank=read('src/native_mixer/NativeMixerBank.h');
+  const cell=bank.split('void openRoutingCell(')[1].split('void receiveApplicationInput(')[0];
+  assert.match(cell,/if\(column==2\)showPhysicalMenu\(id,false,&anchor,-1,true\)/);
+  const menu=bank.split('void showPhysicalMenu(')[1].split('void showOutMenu(')[0];
+  const capability=menu.split('const auto addApplicationSource=')[1].split('if(ext&&pin<0')[0];
+  assert.match(capability,/support\.isBool\(\)/);
+  assert.match(capability,/support!=juce::var\(true\)[\s\S]*?From Application\.\.\. \(requires Windows 11 \/ Server 2022 or later\)",false/);
+  assert.match(capability,/!routingReady\(\)\|\|!physicalPatchAdmitted[\s\S]*?From Application\.\.\. \(set up audio output first\)",false/);
+  assert.match(capability,/menu\.addItem\(appListId,"From Application\.\.\."\)/);
+  assert.equal((menu.match(/addApplicationSource\(menu\)/g)||[]).length,3);
+  const current=bank.split('bool applicationPickerCurrent(')[1].split('void showApplicationInputStatus(')[0];
+  assert.match(current,/routingReady\(\)&&physicalPatchAdmitted\(projection,physicalSnapshot\)/);
+  assert.match(current,/applicationInputAvailable",\{\}\)==juce::var\(true\)/);
+});

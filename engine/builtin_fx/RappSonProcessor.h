@@ -50,6 +50,10 @@ public:
         if(!isReady()||n<=0||n>maxFrames_||(ch!=1&&ch!=2))return;
         core_.render(pcm.getWritePointer(0),ch==2?pcm.getWritePointer(1):nullptr,n,hostBypassed_);
     }
+    bool captureSessionIntentState(juce::MemoryBlock& out)override{
+        if(!isReady())return false;
+        const auto text=core_.port.encode();out.replaceAll(text.data(),text.size());return true;
+    }
     void getStateInformation(juce::MemoryBlock& out)override{
         out.setSize(0);if(!stateSnapshotQuiescent())return;
         const auto text=core_.port.encode();out.replaceAll(text.data(),text.size());
