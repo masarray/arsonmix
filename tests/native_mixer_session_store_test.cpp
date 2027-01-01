@@ -5318,6 +5318,50 @@ int main(int argc,char** argv){
         assert(show.recoverPrevious(restored,showStates).isEmpty());
         assert(restored.masterGain==d.masterGain&&!restored.resumeMain.value_or(true));
     }
+    // Repeated auto-checkpoints rotate only the newly marked app-owned
+    // journal generations, not historical backups or user-exported files.
+    {
+        const auto rollingStudio=studio.getChildFile("RollingCheckpointFixture");
+        NativeMixerSessionStore rolling(rollingStudio);
+        const auto generationRoot=rollingStudio.getChildFile("MixerSession").getChildFile("versions");
+        using Retention=NativeMixerSessionStore::Retention;
+        auto snapshot=d;snapshot.resumeMain=false;
+        juce::String historic;
+        assert(rolling.commit(snapshot,{binary},&historic).isEmpty()); // legacy/unmarked
+        const auto explicitFile=rollingStudio.getChildFile("My Mixer.smix");
+        assert(NativeMixerSessionStore::writeFile(explicitFile,snapshot,{binary}).isEmpty());
+        const auto explicitHash=juce::SHA256(explicitFile);
+        juce::String previous,current;
+        for(int i=0;i<12;++i){
+            snapshot.savedMs+=1000;
+            snapshot.masterGain=.1f+.01f*static_cast<float>(i);
+            previous=current;
+            assert(rolling.commit(snapshot,{binary},&current,Retention::rollingCheckpoint).isEmpty());
+            MixerSessionDocument reopened;
+            std::vector<BinaryState> restored;
+            assert(rolling.load(reopened,restored).isEmpty());
+            assert(reopened.masterGain==snapshot.masterGain&&restored.size()==1&&restored[0].bytes==binary.bytes);
+            assert(generationRoot.getChildFile(current).isDirectory());
+            if(i>0)assert(generationRoot.getChildFile(previous).isDirectory());
+        }
+        assert(generationRoot.findChildFiles(juce::File::findDirectories,false).size()==3);
+        assert(generationRoot.getChildFile(historic).isDirectory());
+        assert(juce::SHA256(explicitFile)==explicitHash);
+        // An unexpected file prevents retirement, leaving the entire old
+        // generation intact rather than recursively removing a user file.
+        const auto keep=generationRoot.getChildFile(previous).getChildFile("keep.me");
+        assert(keep.replaceWithText("user file"));
+        assert(rolling.commit(snapshot,{binary},nullptr,Retention::rollingCheckpoint).isEmpty());
+        assert(keep.loadFileAsString()=="user file");
+        // Older checkpoints remain recoverable after rotation; corrupting
+        // HEAD must choose the exact independently verified PREVIOUS.
+        const auto pointer=rollingStudio.getChildFile("MixerSession").getChildFile("HEAD");
+        assert(pointer.replaceWithText("damaged"));
+        MixerSessionDocument recovered;
+        std::vector<BinaryState> recoveredStates;
+        assert(rolling.recoverPrevious(recovered,recoveredStates).isEmpty());
+        assert(recovered.masterGain==snapshot.masterGain&&recoveredStates.size()==1&&recoveredStates[0].bytes==binary.bytes);
+    }
     const auto firstId=studio.getChildFile("MixerSession").getChildFile("HEAD")
         .loadFileAsString().trim();
     assert(armix::shows::detail::uuid(firstId));

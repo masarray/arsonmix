@@ -7,6 +7,22 @@
 #include <utility>
 
 namespace armix::session {
+// A file Save targets the mixer workspace, not a transient hardware epoch.
+// CONTROL may wait for a device/graph transition and then collect a new,
+// exact-generation batch; a genuinely different project must never inherit
+// the pending filename or its cached FX bytes.
+struct ProjectSaveBinding final {
+    enum class Change { same, rebind, differentWorkspace };
+    std::uint64_t epoch=0,graph=0,workspace=0;
+    bool matchesWorkspace(std::uint64_t current)const noexcept{return workspace==current;}
+    Change observe(std::uint64_t currentEpoch,std::uint64_t currentGraph,
+                   std::uint64_t currentWorkspace)noexcept {
+        if(!matchesWorkspace(currentWorkspace))return Change::differentWorkspace;
+        if(epoch==currentEpoch&&graph==currentGraph)return Change::same;
+        epoch=currentEpoch;graph=currentGraph;
+        return Change::rebind;
+    }
+};
 // One CONTROL-owned snapshot transaction. Each exact live FX lease contributes
 // one immutable state. A late/slow slot never consumes another slot's receipt
 // twice. This is not a persisted cache: graph/epoch/owner change invalidates it.

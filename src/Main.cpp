@@ -3185,7 +3185,7 @@ private:
 #endif
     struct PendingRuntimeSave {
         juce::File file;
-        std::uint64_t epoch=0,graphRevision=0,workspaceGeneration=0;
+        armix::session::ProjectSaveBinding binding;
         std::chrono::steady_clock::time_point deadline;
     };
     std::optional<PendingRuntimeSave> pendingRuntimeSave_;
@@ -7785,13 +7785,12 @@ private:
     void servicePendingPortableMixerSave() {
         if(pendingRuntimeSave_){
             const auto job=*pendingRuntimeSave_;
-            const bool busy=deviceApply_.busy()||sessionLifecycleShuttingDown_||
-                nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy();
+            const bool busy=deviceApply_.busy()||pendingDeviceApply_||pendingSecondaryStop_||
+                sessionLifecycleShuttingDown_||nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy();
             juce::String error;
             const auto now=std::chrono::steady_clock::now();
             const bool expired=now>=job.deadline;
-            if(job.epoch!=engine_.dryRoutingLabEpoch()||
-               job.workspaceGeneration!=workspaceGeneration_)
+            if(!job.binding.matchesWorkspace(workspaceGeneration_))
                 error="Mixer changed while preparing Save; prior file preserved";
             else if(logicalEditorSaveFailure_.isNotEmpty())error=logicalEditorSaveFailure_;
             else if(busy||catalog_.mutating()||engine_.isGraphSwitchPending())
@@ -7802,12 +7801,13 @@ private:
                 error=expired?juce::String("Offline FX settings not ready; previous mixer preserved"):
                     juce::String("RUNTIME_VST3_STATE_PENDING");
             }else{
-                // Same-project routing edits need not cancel the user's Save.
-                // A new graph rebinds the collection, never reuses old bytes.
-                if(job.graphRevision!=engine_.sessionCheckpointStamp().graph){
+                // Same-project device reconnects and routing edits need not
+                // cancel Save. Wait for the existing transition owner above,
+                // then restart only the exact-generation FX collection.
+                if(pendingRuntimeSave_->binding.observe(engine_.dryRoutingLabEpoch(),
+                    engine_.sessionCheckpointStamp().graph,workspaceGeneration_)==
+                    armix::session::ProjectSaveBinding::Change::rebind)
                     manualFxSnapshot_.clear();
-                    pendingRuntimeSave_->graphRevision=engine_.sessionCheckpointStamp().graph;
-                }
                 const auto before=manualFxSnapshot_.size();
                 error=saveMixerSession(false,job.file);
                 if(error=="RUNTIME_VST3_STATE_PENDING"&&manualFxSnapshot_.size()>before)
@@ -16477,8 +16477,8 @@ private:
         if(!gracefulClose_)logicalEditorSaveFailure_.clear();
         emitMixerSessionAck("SAVE",{},file,true);
         pendingRuntimeSave_.emplace(PendingRuntimeSave{file,
-            engine_.dryRoutingLabEpoch(),engine_.sessionCheckpointStamp().graph,
-            workspaceGeneration_,std::chrono::steady_clock::now()+std::chrono::seconds(12)});
+            {engine_.dryRoutingLabEpoch(),engine_.sessionCheckpointStamp().graph,workspaceGeneration_},
+            std::chrono::steady_clock::now()+std::chrono::seconds(12)});
     }
 
     // Versioned setlist v3. Song paths remain external and are NEVER moved,
