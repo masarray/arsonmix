@@ -1599,6 +1599,24 @@ test('portable Save waits for an occupied IO worker but never commits to another
  assert.match(chooser,/file\.withFileExtension\("\.smix"\)[\s\S]*?if\(suggested!=juce::File\{\}\)[\s\S]*?emitMixerSessionAck[\s\S]*?chooseMixerFile\(true,false,file\)/);
 });
 
+test('accepted deletion retires only missing legacy aliases before durable Save capture',()=>{
+ const lab=read('src/LiveDryRoutingLab.h');
+ const legacy=read('engine/core/LegacyLiveGraphMigration.h');
+ const aliases=legacy.split('void forgetRetiredStrips(')[1].split('int legacyFxIndex')[0];
+ assert.match(aliases,/for\(auto& id:inputs\)if\(id.value&&!roster.find\(id\)\)id=\{\}/);
+ assert.match(aliases,/for\(auto& id:aux\)if\(id.value&&!roster.find\(id\)\)id=\{\}/);
+ assert.doesNotMatch(aliases,/main\s*=|monitor\s*=/);
+ const remove=lab.split('NativeBusResult removeNativeInputChannels(')[1].split('nativeInputPatchPins(')[0];
+ assert.ok(remove.indexOf('if(!published.ok())')<remove.indexOf('nativeAccepted_.graph.ids.forgetRetiredStrips'));
+ assert.match(remove,/nativeAccepted_\.graph\.roster=std::move\(roster\);[\s\S]*?nativeAccepted_\.graph\.ids\.forgetRetiredStrips\(nativeAccepted_\.graph\.roster\)/);
+ const bus=lab.split('NativeBusResult editNativeBus(')[1].split('NativeBusResult editNativeProcessingFormat(')[0];
+ assert.match(bus,/nativeAccepted_\.graph\.roster=std::move\(next\);\s*if\(remove.value\)\s*nativeAccepted_\.graph\.ids\.forgetRetiredStrips\(nativeAccepted_\.graph\.roster\)/);
+ assert.equal((lab.match(/(doc|draft|document)\.legacyIds\.forgetRetiredStrips\(\1\.roster\)/g)||[]).length,4);
+ const codec=read('src/NativeMixerSessionDocument.h');
+ assert.match(codec,/for\(auto id:doc\.legacyIds\.inputs\)if\(id.value&&!seek\(id,ChannelRole::input\)\)return false/);
+ assert.match(codec,/for\(auto id:doc\.legacyIds\.aux\)if\(id.value&&!seek\(id,ChannelRole::fxReturn\)\)return false/);
+});
+
 test('Save uses pending and a filename-qualified terminal notice, never success on request alone',()=>{
  const source=read('web/approved-native-bridge.js').split('    backend.addEventListener("arMixNativeSessionAck",ack=>{')[1].split('    const newSessionButtons=')[0];
  const status=[], toasts=[];

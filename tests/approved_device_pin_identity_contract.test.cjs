@@ -1060,3 +1060,19 @@ test("native Apply recovers incomplete playback masks and refreshes queued inven
   assert.match(host,/=="nativeAudioIoInventory"\)\{[\s\S]*?nativeAudioIoInventoryPending_=true;[\s\S]*?nativeAudioIoInventoryPending_=false;\s*emitDeviceInventory\(false\);return;/);
   assert.match(host,/servicePendingDeviceApply\(\);[^\n]*\n\s*if\(deviceApply_\.busy\(\)\)return;[\s\S]*?if\(nativeAudioIoInventoryPending_&&[^\n]*\n\s*!nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_\.busy\(\)&&!automaticDriverLifecycleBlocked\(\)\)\{\s*nativeAudioIoInventoryPending_=false;\s*emitDeviceInventory\(false\);/);
 });
+
+
+test("native Audio I/O keeps device START generation separate from the route epoch across healthy restart",()=>{
+  const panel=readFileSync("src/native_mixer/NativeAudioIoPanel.h","utf8");
+  const host=readFileSync("src/Main.cpp","utf8");
+  assert.match(host,/setProperty\("audioDeviceGeneration",live\.getProperty\("deviceGeneration",\{\}\)\)/);
+  assert.match(panel,/draft->opened\.getProperty\("readbackRouteEpoch",\{\}\)\.toString\(\)!=decimalText\(projection\.epoch\)/);
+  assert.match(panel,/active\.getProperty\("readbackRouteEpoch",\{\}\)\.toString\(\)!=decimalText\(projection\.epoch\)/);
+  assert.doesNotMatch(panel,/getProperty\("deviceGeneration",\{\}\)\.toString\(\)!=decimalText\(projection\.epoch\)/);
+  assert.match(panel,/quickCapture->generation=generation;\s*quickCapture->epoch=juce::String\(\*routeEpoch\)/);
+  assert.match(panel,/quickCapture->generation==observedGeneration&&quickCapture->epoch==epoch/);
+  assert.match(panel,/AudioPinDraft::integer\(safe->routingBank->routingSnapshot\(\)\.getProperty\("audioDeviceGeneration",\{\}\)\)!=generation/);
+  assert.match(panel,/pinAckGeneration=generation;pinAckRouteEpoch=routeEpoch/);
+  assert.match(panel,/observedRouteEpoch!=\*pinAckRouteEpoch\|\|\*observedGeneration!=\*pinAckGeneration[\s\S]*?finishPins\(false/);
+  assert.match(panel,/if\(canonical&&isVisible\(\)&&!busy\(\)&&inventoryFresh\)\{[\s\S]*?\*observedGeneration>\*generation[\s\S]*?observedRouteEpoch>\*routeEpoch[\s\S]*?rejectInventory\([\s\S]*?scheduleInventoryRefresh\(\);/);
+});
