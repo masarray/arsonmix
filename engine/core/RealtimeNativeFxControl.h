@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 
+namespace juce { class MemoryBlock; }
+
 // Optional native FX control mailbox hook. The existing FxInstance invokes
 // this on the SAME audio callback before its bypass fast path; the callback
 // may drain one bounded edit even when an insert is fully bypassed.
@@ -65,6 +67,10 @@ struct RealtimeNativeFxControl {
     // Opt in only when getStateInformation serializes CONTROL-owned or
     // atomic accepted state without touching the live DSP or its lock.
     virtual bool supportsLiveStateSnapshot() const noexcept {return false;}
+    // Optional project-persistence snapshot of validated CONTROL-owned authored
+    // intent. It can differ from the currently audible DSP state while an edit
+    // is pending. Do not use for Show/rack ACK or live PCM state claims.
+    virtual bool captureSessionIntentState(juce::MemoryBlock&) {return false;}
     // Only a restore hold may preserve a verified, originally empty blob.
     // An empty result from a real processor still means capture failed.
     virtual bool preservesEmptyStateSnapshot() const noexcept {return false;}

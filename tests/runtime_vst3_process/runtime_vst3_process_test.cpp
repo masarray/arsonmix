@@ -1217,6 +1217,21 @@ int main(int argc,char** argv){
         std::cout<<"SHUTDOWN_EDITOR_CLOSE_DRAIN_FRESH_STATE_PASS\n";
         std::cout<<"FRESH_STATE_RECEIPT_SINGLE_USE_EDITOR_FENCE_PASS\n";
         std::cout<<"OPEN_EDITOR_FRESH_STATE_CONTINUITY_PASS\n";
+        // Project Save is a coherent point-in-time receipt, not a perpetual
+        // lock on the current vendor revision. The actual worker completed
+        // getStateInformation before this later listener notification.
+        juce::MemoryBlock projectState;
+        assert(controlOwner->captureProjectSnapshot(101,projectState)==Fresh::pending);
+        await([&]{return shared->controlStatus.load(std::memory_order_acquire)==RuntimeVst3Shared::controlDone;});
+        shared->parameterRevision.fetch_add(1,std::memory_order_release);
+        controlOwner->serviceRecovery();
+        assert(controlOwner->captureProjectSnapshot(101,projectState)==Fresh::ready&&projectState==captured);
+        assert(controlOwner->captureProjectSnapshot(102,projectState)==Fresh::pending);
+        // A canceled job's late receipt cannot be used by a new ticket.
+        assert(controlOwner->captureProjectSnapshot(103,projectState)==Fresh::pending);
+        await([&]{controlOwner->serviceRecovery();return controlOwner->captureProjectSnapshot(103,projectState)==Fresh::ready;});
+        assert(projectState==captured);
+        std::cout<<"PROJECT_SNAPSHOT_LATER_EDIT_AND_TICKET_FENCE_PASS\n";
         {
             const auto params=controlOwner->browseParameters();
             const auto find=[&](const juce::String& name){
@@ -1719,6 +1734,18 @@ int main(int argc,char** argv){
         // Kill real child generations immediately after mailbox adoption,
         // with no second callback that could consume their first receipt.
         newProxy->serviceRecovery(); // previous generation has proven wet
+        // A saved edit with the editor still open must survive worker death,
+        // without relying on an editor-close or a background idle checkpoint.
+        assert(newProxy->beginEditorOpen());
+        await([&]{newProxy->serviceRecovery();return newProxy->pollEditorOpen()==Editor::accepted;});
+        const auto snapshotWrites=newProxy->acceptedParameterWrites();
+        assert(newProxy->queueParameterValue(gain->id,.75f));
+        await([&]{newProxy->serviceRecovery();return newProxy->acceptedParameterWrites()==snapshotWrites+1;});
+        juce::MemoryBlock savedBeforeFailure;
+        await([&]{newProxy->serviceRecovery();
+            return newProxy->captureProjectSnapshot(201,savedBeforeFailure)==Fresh::ready;});
+        assert(!savedBeforeFailure.isEmpty()&&savedBeforeFailure!=recoveredLatency);
+        assert(newProxy->activeSharedForControl()->editorOpen.load());
         const auto stopUnproven=[&]{
             auto* child=const_cast<RuntimeVst3Shared*>(newProxy->activeSharedForControl());
             child->stopRequested.store(1,std::memory_order_release);
@@ -1745,6 +1772,8 @@ int main(int argc,char** argv){
         juce::MemoryBlock recoveryBytes;
         assert(newProxy->captureDetachedState(recoveryBytes)==Fresh::rejected&&recoveryBytes.isEmpty());
         assert(newProxy->copyDetachedRecoveryCheckpoint(recoveryBytes)&&!recoveryBytes.isEmpty());
+        assert(recoveryBytes==savedBeforeFailure);
+        std::cout<<"PROJECT_SNAPSHOT_RECOVERY_CHECKPOINT_SURVIVES_WORKER_LOSS_PASS\n";
         assert(newProxy->requestFreshState()==Fresh::rejected&&!newProxy->stateSnapshotQuiescent());
         std::cout<<"DETACHED_TERMINAL_RECOVERY_CHECKPOINT_NOT_FRESH_STATE_PASS\n";
         std::cout<<"REAL_WORKER_FIRST_WET_FAILURE_CIRCUIT_AND_HEALTHY_CHANNEL_PASS\n";

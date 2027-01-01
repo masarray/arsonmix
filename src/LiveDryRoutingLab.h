@@ -32,6 +32,7 @@
 #include "../engine/core/MonitorTimingEdit.h"
 #include "NativeTopologyEditSafety.h"
 #include "NativeMixerSessionDocument.h"
+#include "SessionFxCaptureBatch.h"
 #include "../engine/midi/MidiMixerScalar.h"
 #include "NativeFxRackArchive.h"
 #include "NativeIoDefaults.h"
@@ -67,6 +68,7 @@ public:
     using Block=armix::mixer::PreparedMixerBlock;
     using FxGraph=armix::mixer::LiveChannelFxGraph;
     using Publisher=armix::rt::RealtimeRoutePublisher<FxGraph>;
+    using LiveSessionFxBatch=armix::session::SessionFxCaptureBatch<armix::shows::BinaryState>;
     struct FxSelection final {
         juce::String id,path,name;
         int uid=0;
@@ -4462,10 +4464,71 @@ public:
         return fx.captureLiveState(bytes);
     }
 
+    // Project Save uses an independent per-lease collection, not an
+    // all-rack simultaneous idle gate. Each state is captured at or after
+    // the request; edits after that slot's snapshot belong to the next Save.
+    // No vendor call, render permit, audio mute or stale recovery checkpoint.
+    juce::String captureLiveSessionBatch(armix::session::MixerSessionDocument& document,
+            std::vector<armix::shows::BinaryState>& blobs,LiveSessionFxBatch& batch,
+            bool explicitPortable) {
+        armix::session::MixerSessionDocument draft;
+        auto error=captureLiveMixerControls(draft);
+        if(error.isNotEmpty())return error;
+        const auto ep=epoch(),rev=nativeAccepted_.pcmRevision;
+        const auto owners=nativeAccepted_.fxOwners;
+        batch.bind(ep,rev,owners.get());
+        bool pending=false;
+        for(auto& slot:draft.inserts){
+            const auto* owner=owners->ownerForControl(slot.channel,slot.slot);
+            if(!owner||!*owner||(*owner)->instanceId!=slot.instanceId||
+               (*owner)->catalogId!=slot.catalogId||!supportsSessionLiveCapture(**owner,explicitPortable))
+                return "FX owner changed during session capture: "+slot.catalogId;
+            const auto* key=owner->get();
+            if(const auto* saved=batch.find(key)){slot.sha256=saved->sha256;continue;}
+            juce::MemoryBlock bytes;
+            bool captured=false;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+            if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>((*owner)->processor.get())){
+                using Fresh=armix::vst::RuntimeVst3GraphProcessor::FreshState;
+                const auto result=isolated->captureProjectSnapshot(batch.ticket(),bytes);
+                if(result==Fresh::rejected)
+                    return "Isolated VST3 state unavailable: "+slot.catalogId;
+                captured=result==Fresh::ready;
+            }else
+#endif
+                captured=(*owner)->captureLiveSessionState(bytes);
+            if(!captured){pending=true;continue;}
+            const auto size=bytes.getSize();
+            armix::shows::BinaryState state;
+            state.sha256=juce::SHA256(bytes).toHexString();
+            slot.sha256=state.sha256;state.bytes=std::move(bytes);
+            if(!batch.put(key,std::move(state),size))
+                return "Native mixer vendor-state budget exceeded";
+        }
+        if(epoch()!=ep||nativeAccepted_.fxOwners!=owners||
+           !nativeAccepted_.matches(nativePublisher_,ep,rev))
+            return "Native graph changed during FX snapshot";
+        if(pending)return "RUNTIME_VST3_STATE_PENDING"; // also native mailbox; CONTROL retries
+        std::vector<armix::shows::BinaryState> staged;
+        std::set<juce::String> hashes;
+        for(auto& [key,state]:batch.take()){
+            (void)key;
+            if(hashes.insert(state.sha256).second)staged.push_back(std::move(state));
+        }
+        document=std::move(draft);
+        blobs=std::move(staged);
+        return {};
+    }
+
     juce::String captureNativeMixerSession(
             armix::session::MixerSessionDocument& document,
             std::vector<armix::shows::BinaryState>& blobs,
-            bool retained=false,bool live=false,bool explicitPortable=false) noexcept {
+            bool retained=false,bool live=false,bool explicitPortable=false,
+            LiveSessionFxBatch* batch=nullptr) noexcept {
+        if(live&&batch&&!retained){
+            try{return captureLiveSessionBatch(document,blobs,*batch,explicitPortable);}
+            catch(...){return "Native graph/VST3 state capture failed";}
+        }
         using namespace armix::mixer;
         const auto observedEpoch=epoch();
         const auto documentEpoch=retained?nativeAccepted_.deviceEpoch:observedEpoch;

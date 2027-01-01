@@ -137,6 +137,15 @@ public:
     void processBlock(juce::AudioBuffer<double>&,juce::MidiBuffer&)override{}
     // Versioned native session state. The UI/controller owns the two A/B
     // slots, the audio owner only reads normalized parameter values.
+    bool captureSessionIntentState(juce::MemoryBlock& out)override{
+        out.reset();if(!ready_||batch_.load(std::memory_order_seq_cst))return false;
+        const auto revision=revision_.load(std::memory_order_seq_cst);
+        const auto saved=workflow_.save(config());
+        if(revision!=revision_.load(std::memory_order_seq_cst)||batch_.load(std::memory_order_seq_cst))return false;
+        juce::MemoryOutputStream s(out,false);s.writeInt(0x41564e32);s.writeInt(int(saved.active));s.writeInt64(static_cast<juce::int64>(guideRequested_.load(std::memory_order_acquire)));
+        for(const auto& slot:saved.slots)for(const auto& p:antivals::parameterSchema)s.writeDouble(slot.get(p.id));
+        return true;
+    }
     void getStateInformation(juce::MemoryBlock& out)override{
         out.setSize(0);if(!stateSnapshotQuiescent())return;
         const auto revision=revision_.load(std::memory_order_seq_cst);

@@ -1474,9 +1474,9 @@ test('persistent endpoint loss offers existing setup without automatic output or
 
 test('live-safe complete session snapshot does not mute or take a render permit',()=>{
  const save=main.split('juce::String saveMixerSession(bool resumeMain')[1].split('void openMixerFile(')[0];
- assert.match(save,/save\.liveCapture=\(!shutdownCheckpoint\|\|closeCompletion\)&&\s*\(!automatic\|\|!engine_\.allOutputsDisarmed\(\)\)&&\s*engine_\.canCaptureLiveMixerSession\(!automatic\)/);
+ assert.match(save,/save\.liveCapture=\(!shutdownCheckpoint\|\|closeCompletion\)&&\s*engine_\.canCaptureLiveMixerSession\(!automatic\)/);
  const live=save.split('if(save.liveCapture){')[1].split('}else{')[0];
- assert.match(live,/captureNativeMixerSession\(doc,states,false,true,!automatic\)/);
+ assert.match(live,/captureNativeMixerSession\(doc,states,false,true,!automatic,&fxSnapshot\)/);
  assert.doesNotMatch(live,/setOutputMuted|setMonitorEnabled|disarmSecondaryOutput/);
  const dry=read('src/LiveDryRoutingLab.h');
  const cap=dry.split('juce::String captureNativeMixerSession(')[1].split('// O1 CONTROL:')[0];
@@ -1499,7 +1499,7 @@ test('isolated state is automatically checkpointed and normal exit drains fresh 
  const cadence=read('src/SessionCheckpointCadence.h');
  assert.match(cadence,/void pending\(std::uint64_t now\)[\s\S]*?pollMs=250/);
  assert.match(main,/if\(error=="RUNTIME_VST3_STATE_PENDING"\)\{\s*sessionCheckpointCadence_\.pending\(checkpointNow\);/);
- assert.match(main,/checkpointReady&&!engine_\.hasRuntimeFxFault\(\),engine_\.automaticSessionCheckpointStamp\(\)/);
+ assert.match(main,/checkpointReady&&!engine_\.hasRuntimeFxFault\(\),engine_\.automaticSessionCheckpointStamp\(\),10000\)/);
  assert.match(engine,/stateChanged\|=isolated->consumeSessionCheckpointChange\(\)/);
  assert.match(engine,/if\(stateChanged\)\+\+runtimeStateCheckpointRevision_/);
  const runtime=read('src/RuntimeVst3GraphProcessor.h');
@@ -1548,11 +1548,12 @@ test('real close checkpoint policy: pending state and slow IO keep timer respons
 test('portable Save waits for an occupied IO worker but never commits to another workspace',()=>{
  const manual=main.split('void servicePendingPortableMixerSave()')[1].split('void serviceDeferredRetirementControl()')[0];
  assert.match(manual,/job\.workspaceGeneration!=workspaceGeneration_/);
- assert.match(manual,/now\(\)>=job\.deadline/);
- assert.ok(manual.indexOf('logicalEditorSaveFailure_.isNotEmpty()')<manual.indexOf('now()>=job.deadline'));
- assert.match(manual,/logicalVendorEditor_\?juce::String\("Offline FX settings not ready; previous mixer preserved"\)/);
+ assert.match(manual,/const bool expired=now>=job\.deadline/);
+ assert.match(manual,/logicalEditorSaveFailure_\.isNotEmpty\(\)/);
+ assert.match(manual,/expired\?juce::String\("Offline FX settings not ready; previous mixer preserved"\)/);
  assert.match(manual,/else if\(logicalVendorEditor_\)\{\s*serviceLogicalEditorForSave\(\);/);
- assert.match(manual,/else if\(busy\|\|catalog_\.mutating\(\)\|\|engine_\.isGraphSwitchPending\(\)\)[\s\S]*?error="RUNTIME_VST3_STATE_PENDING"/);
+ assert.match(manual,/else if\(busy\|\|catalog_\.mutating\(\)\|\|engine_\.isGraphSwitchPending\(\)\)[\s\S]*?juce::String\("RUNTIME_VST3_STATE_PENDING"\)/);
+ assert.match(manual,/error=saveMixerSession\(false,job\.file\);[\s\S]*?expired\)\s*error=savePortableLiveSnapshot\(job\.file\)/);
  const chooser=main.split('void chooseMixerFile(')[1].split('// Versioned setlist')[0];
  assert.match(chooser,/emitMixerSessionAck\("SAVE",\{\},file,true\)/);
  assert.match(chooser,/if\(logicalVendorEditor_&&!save\)return emitMixerSessionAck\("OPEN"/);
@@ -2176,4 +2177,32 @@ test('driver output overrange evidence is cumulative and never changes the mix',
   assert.match(engine,/"driverOverrangeBlocks"[^\n]*driverOverrangeBlocks_\.load/);
   assert.doesNotMatch(engine,/driverOverrangeBlocks_\.store\(/);
   assert.doesNotMatch(publish,/clamp|jmin|gain|clear|std::fill/);
+});
+
+test('project Save collects exact immutable per-slot state without an all-rack idle gate',()=>{
+ const lab=read('src/LiveDryRoutingLab.h');
+ const batch=lab.split('juce::String captureLiveSessionBatch(')[1].split('juce::String captureNativeMixerSession(')[0];
+ assert.match(batch,/batch\.bind\(ep,rev,owners\.get\(\)\)/);
+ assert.match(batch,/batch\.find\(key\)[\s\S]*?continue/);
+ assert.match(batch,/captureProjectSnapshot\(batch\.ticket\(\),bytes\)/);
+ assert.match(batch,/captureLiveSessionState\(bytes\)/);
+ assert.match(batch,/if\(!captured\)\{pending=true;continue;\}/);
+ assert.match(batch,/if\(pending\)return "RUNTIME_VST3_STATE_PENDING";[\s\S]*?batch\.take\(\)/);
+ assert.doesNotMatch(batch,/RealtimeRenderPermit|tryCaptureState|Thread::sleep|setOutputMuted/);
+ const proxy=read('src/RuntimeVst3GraphProcessor.h');
+ const project=proxy.split('FreshState captureProjectSnapshot(')[1].split('// Graceful shutdown')[0];
+ assert.match(project,/projectTicket_!=ticket\|\|projectGeneration_!=generation/);
+ assert.match(project,/out=std::move\(projectState_\);return FreshState::ready/);
+ assert.doesNotMatch(project,/getStateInformation\(|waitForThread|Thread::sleep/);
+ assert.match(proxy,/if\(command==9\)[\s\S]*?projectInFlightTicket_==projectTicket_[\s\S]*?receipt\.result==Result::accepted[\s\S]*?projectState_=std::move\(receipt\.state\)/);
+ const manual=main.split('void servicePendingPortableMixerSave()')[1].split('void serviceDeferredRetirementControl()')[0];
+ assert.match(manual,/manualFxSnapshot_\.size\(\)>before[\s\S]*?deadline=now\+std::chrono::seconds\(12\)/);
+});
+test('exact project snapshot policy: persistent dirty state, independent slots, pending Vocal Delay', {skip:process.platform!=='linux'},()=>{
+ const dir=mkdtempSync(join(tmpdir(),'arsonmix-project-save-'));
+ try{
+    const exe=join(dir,'project-snapshot');
+    execFileSync(process.env.CXX||'c++',['-std=c++20','-Wall','-Wextra','-Werror','-I',fileURLToPath(new URL('../',import.meta.url)),fileURLToPath(new URL('./session_fx_capture_transaction_test.cpp',import.meta.url)),'-o',exe],{encoding:'utf8',timeout:20000});
+    execFileSync(exe,[],{encoding:'utf8',timeout:2000});
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });

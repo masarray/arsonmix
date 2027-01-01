@@ -32,6 +32,10 @@ public:
     bool supportsLiveStateSnapshot()const noexcept override{return true;}
     bool stateSnapshotQuiescent()const noexcept override{return core_.quiescent();}
     void processBlock(juce::AudioBuffer<float>& pcm,juce::MidiBuffer& midi)override{juce::ScopedNoDenormals noDenormals;midi.clear();const int n=pcm.getNumSamples(),ch=pcm.getNumChannels();if(n==0)return;if(!isReady()||(ch!=1&&ch!=2)||!core_.render(pcm.getWritePointer(0),ch==2?pcm.getWritePointer(1):nullptr,n))pcm.clear();}
+    bool captureSessionIntentState(juce::MemoryBlock& out)override{
+        if(!isReady())return false;
+        const auto s=core_.port.encode();out.replaceAll(s.data(),s.size());return true;
+    }
     void getStateInformation(juce::MemoryBlock& out)override{out.setSize(0);if(!stateSnapshotQuiescent())return;const auto s=core_.port.encode();out.replaceAll(s.data(),s.size());}
     bool restoreUnpublishedState(const void* data,int bytes){if(sealed_||bytes<=0||!core_.port.decode(data,std::size_t(bytes)))return false;if(isReady())core_.consume();return !isReady()||core_.quiescent();}
     void setStateInformation(const void* data,int bytes)override{(void)restoreUnpublishedState(data,bytes);}
