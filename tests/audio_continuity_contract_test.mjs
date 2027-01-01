@@ -1187,6 +1187,24 @@ test('canonical session manifest validates each owner once and commit verifies w
  assert.match(store,/if\(retainBlobs\)binaries\.push_back\(std::move\(blob\)\)/);
 });
 
+test('rolling mixer checkpoints retire only an exact, superseded app-owned generation after commit',()=>{
+ const store=read('src/NativeMixerSessionStore.h'),worker=read('src/NativeMixerSessionSaveWorker.h');
+ const commit=store.split('juce::String commit(const MixerSessionDocument& doc,')[1].split('enum class ArchiveMode')[0];
+ assert.match(commit,/Retention retention=Retention::preserve/);
+ assert.match(commit,/retention==Retention::rollingCheckpoint&&[\s\S]*?ROLLING_CHECKPOINT/);
+ assert.ok(commit.indexOf('writePointer(previousPointer,previous)')<commit.indexOf('writePointer(head,id)'));
+ assert.ok(commit.indexOf('writePointer(head,id)')<commit.indexOf('retireRollingGeneration(retired,id,previous)'));
+ const retire=store.split('void retireRollingGeneration(')[1].split('enum class OverlayResult')[0];
+ assert.match(retire,/retired==current\|\|retired==previous/);
+ assert.match(retire,/readPointer\(head\)==current&&readPointer\(prev\)==previous/);
+ assert.match(retire,/readPointer\(owned\)!=retired/);
+ assert.match(retire,/validChildren\(generation,generationNames\)\|\|!validChildren\(blobs,blobNames\)/);
+ assert.match(retire,/Input::managedPath\(root_,file\)&&file\.deleteFile\(\)/);
+ assert.doesNotMatch(retire,/deleteRecursively\(/);
+ assert.match(worker,/store\.commit\(doc_,states_,nullptr,\s*NativeMixerSessionStore::Retention::rollingCheckpoint\)/);
+ assert.match(worker,/NativeMixerSessionStore::writeFile\(exportFile_,doc_,states_\)/);
+});
+
 test('deep Windows Show roots retain full SHA verification with bounded compact blob paths',()=>{
  const store=read('src/NativeMixerSessionStore.h');
  assert.match(store,/getNumBytesAsUTF8\(\)\+1u\+68u\+32u>=260u/);
@@ -1547,7 +1565,10 @@ test('real close checkpoint policy: pending state and slow IO keep timer respons
 
 test('portable Save waits for an occupied IO worker but never commits to another workspace',()=>{
  const manual=main.split('void servicePendingPortableMixerSave()')[1].split('void serviceDeferredRetirementControl()')[0];
- assert.match(manual,/job\.workspaceGeneration!=workspaceGeneration_/);
+ assert.match(manual,/!job\.binding\.matchesWorkspace\(workspaceGeneration_\)/);
+ assert.doesNotMatch(manual,/job\.epoch!=engine_\.dryRoutingLabEpoch/);
+ assert.match(manual,/deviceApply_\.busy\(\)\|\|pendingDeviceApply_\|\|pendingSecondaryStop_/);
+ assert.match(manual,/binding\.observe\(engine_\.dryRoutingLabEpoch\(\),[\s\S]*?ProjectSaveBinding::Change::rebind\)\s*manualFxSnapshot_\.clear\(\);[\s\S]*?saveMixerSession\(false,job\.file\)/);
  assert.match(manual,/const bool expired=now>=job\.deadline/);
  assert.match(manual,/logicalEditorSaveFailure_\.isNotEmpty\(\)/);
  assert.match(manual,/expired\?juce::String\("Offline FX settings not ready; previous mixer preserved"\)/);

@@ -30,6 +30,22 @@ int main(){
     batch.bind(1,3,&bank);
     assert(batch.ticket()!=oldTicket&&batch.size()==0);
 
+    // A device restart is not a project switch. A fresh epoch/graph must
+    // receive a new isolated worker ticket, discarding all earlier cached
+    // bytes, while a genuinely different project cannot adopt the file Save.
+    ProjectSaveBinding binding{1,3,9};
+    using Binding=ProjectSaveBinding::Change;
+    assert(binding.matchesWorkspace(9));
+    assert(batch.put(&first,"pre-reconnect state",19));
+    const auto preReconnectTicket=batch.ticket();
+    assert(binding.observe(2,3,9)==Binding::rebind);
+    batch.clear();batch.bind(2,3,&bank);
+    assert(batch.ticket()!=preReconnectTicket&&batch.size()==0);
+    assert(binding.observe(2,3,9)==Binding::same);
+    assert(binding.observe(2,4,9)==Binding::rebind);
+    assert(binding.observe(2,4,10)==Binding::differentWorkspace);
+    assert(binding.workspace==9&&binding.epoch==2&&binding.graph==4);
+
     SessionCheckpointCadence automatic;
     CheckpointStamp stamp{};stamp.epoch=1;stamp.graph=2;
     unsigned fullAttempts=0;

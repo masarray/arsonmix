@@ -112,7 +112,8 @@ private:
                 }
                 else error=archiveMode_!=NativeMixerSessionStore::ArchiveMode::none?
                     store.commitNewSession(doc_,states_,archiveMode_,archivedSoundPadBank_):
-                    exportFile_==juce::File{}?store.commit(doc_,states_):
+                    exportFile_==juce::File{}?store.commit(doc_,states_,nullptr,
+                        NativeMixerSessionStore::Retention::rollingCheckpoint):
                     NativeMixerSessionStore::writeFile(exportFile_,doc_,states_);
             }
         }catch(...) {error="Mixer session IO worker exception";}

@@ -133,7 +133,7 @@ test('required VST3 isolation uses the existing production transaction, not an a
  assert.match(midi,/p\.midiTicket=\+\+midiSerial_;p\.midiFence=fence;p\.midiGeneration=generation;\s*invalidateFreshState\(\);return true;/);
  assert.match(native,/isolated->queueParameterOperation\(mapping\.paramId,mapping\.operation\)/);
  assert.match(native,/isolated->browseParameters\(\)/);
- assert.match(native,/job\.graphRevision!=engine_\.sessionCheckpointStamp\(\)\.graph/);
+ assert.match(native,/binding\.observe\(engine_\.dryRoutingLabEpoch\(\),\s*engine_\.sessionCheckpointStamp\(\)\.graph,workspaceGeneration_\)==\s*armix::session::ProjectSaveBinding::Change::rebind\)\s*manualFxSnapshot_\.clear\(\)/);
  const process=readFileSync('src/RuntimeVst3Process.h','utf8');
  assert.match(process,/~RuntimeVst3Process\(\)\{ retireWithoutWait\(\); \}/);
  assert.match(proxy,/editorCommand_=4;/);
