@@ -2168,6 +2168,9 @@ if(BUILD_TESTING)
   # Device reopen must not silently replace an authored ChannelId mixer.
   add_executable(ARMixDeviceSessionTransitionTests tests/device_session_transition_policy_test.cpp engine/device/DeviceSessionTransitionPolicy.h)
   target_compile_features(ARMixDeviceSessionTransitionTests PRIVATE cxx_std_20)
+  if(ARMIX_NATIVE_WINDOWS_RC)
+    target_compile_options(ARMixDeviceSessionTransitionTests PRIVATE /UNDEBUG)
+  endif()
   add_test(NAME NonDestructiveAudioSetupRetainsMixerDocument COMMAND ARMixDeviceSessionTransitionTests)
   # M2 control-thread device Apply owner: UI preflight, exact pin identity,
   # nested modal reentry, accepted readback and fail-closed rollback.
@@ -2331,6 +2334,16 @@ if(BUILD_TESTING)
   add_executable(ARMixBrowserPcmTests tools/browser-source-probe/browser_pcm_source_test.cpp)
   target_compile_features(ARMixBrowserPcmTests PRIVATE cxx_std_20)
   add_test(NAME BrowserPcmContinuity COMMAND ARMixBrowserPcmTests)
+  # Keep the long deterministic replay explicit; normal development only runs
+  # BrowserPcmContinuity. RC qualification selects the long case by exact name.
+  if(ARMIX_NATIVE_WINDOWS_RC)
+    add_test(NAME BrowserPcmRcDriftJitterLongSoak COMMAND ARMixBrowserPcmTests --long-soak)
+    set_tests_properties(BrowserPcmRcDriftJitterLongSoak PROPERTIES TIMEOUT 300)
+    add_executable(ARMixSessionFxCaptureTransactionTests tests/session_fx_capture_transaction_test.cpp)
+    target_compile_features(ARMixSessionFxCaptureTransactionTests PRIVATE cxx_std_20)
+    target_compile_options(ARMixSessionFxCaptureTransactionTests PRIVATE /UNDEBUG)
+    add_test(NAME SessionFxCaptureTransaction COMMAND ARMixSessionFxCaptureTransactionTests)
+  endif()
   add_executable(ARMixVirtualClockSoakTests tests/adaptive_clock_virtual_soak_test.cpp)
   target_compile_features(ARMixVirtualClockSoakTests PRIVATE cxx_std_20)
   add_test(NAME IndependentClockASRCDriftJitterSoak COMMAND ARMixVirtualClockSoakTests)

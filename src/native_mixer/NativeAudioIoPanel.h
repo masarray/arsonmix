@@ -114,15 +114,27 @@ inline juce::var nativeDeviceRequest(const juce::var& inventory,const juce::Stri
         armix::device::DirectWasapiRecoveryMode::supported(backend.toRawUTF8());
     const auto outputs=!same?emptyPins:(asio4all||stereoPicker)?active.getProperty("enabledOutputs",{}):
         allPins("outputNames",true);
-    if(!inputs.isArray()||!outputs.isArray()||(same&&outputs.size()<2))return {};
+    if(!inputs.isArray()||!outputs.isArray())return {};
+    const bool missingOutputs=same&&outputs.size()<2;
+    // A previously opened output-only WASAPI endpoint may have lost its
+    // active stereo mask. Explicit Apply is allowed to re-open that same
+    // endpoint with its inspected FL/FR pair, not silently drop the click.
+    // ASIO4ALL may advertise a stale WDM pin mask: rediscover its own
+    // defaults without inventing a physical WDM endpoint or enabling all pins.
+    const bool recoverAggregate=asio4all&&missingOutputs;
+    if(missingOutputs&&!recoverAggregate&&
+       (!stereoPicker||active.getProperty("outputNames",{}).size()<2))return {};
     auto config=std::make_unique<juce::DynamicObject>();
     config->setProperty("backend",backend);config->setProperty("captureDevice",capture);config->setProperty("playbackDevice",playback);
     config->setProperty("sampleRate",same?rate:0.);config->setProperty("bufferSize",same?buffer:0);
     // The simple picker selects a stereo listening endpoint. Preserve a
     // healthy same-device mask; Hardware Pins has its own explicit Apply.
     const bool defaultStereo=stereoPicker &&
-        (!same || active.getProperty("audioPathCode",{}).toString()=="NATIVE_ROUTE_UNBOUND");
-    if(!defaultStereo){
+        (!same || missingOutputs || active.getProperty("audioPathCode",{}).toString()=="NATIVE_ROUTE_UNBOUND");
+    if(recoverAggregate){
+        config->setProperty("enabledInputs",inputs);
+        config->setProperty("recoverDefaultOutputPins",true);
+    }else if(!defaultStereo){
         config->setProperty("enabledInputs",inputs);
         config->setProperty("enabledOutputs",outputs);
     }
@@ -1141,7 +1153,14 @@ private:
             nativeDeviceRequest(inventory,backend.getText(),captureName(),playback.getText(),
                                 selectedFormat(rate,rateChoices),static_cast<int>(selectedFormat(buffer,bufferChoices)),id,
                                 starterInputs.isVisible()&&starterInputs.getToggleState());
-        if(!request.isObject()){message="Refresh inventory and review the current device settings.";body.repaint();return false;}
+        if(!request.isObject()){
+            const auto active=inventory.getProperty("active",{});
+            const bool inspectedMono=!applyingPins&&active.getProperty("open",{})==juce::var(true)&&
+                selectedEndpoints()==mainOutputIdentity(active)&&active.getProperty("outputNames",{}).size()<2;
+            message=inspectedMono?"This device reports fewer than two playback channels. Review its driver or choose a stereo output.":
+                "Refresh inventory and review the current device settings.";
+            rejected=true;body.repaint();return false;
+        }
         if(!applyingPins&&recoveryPanel){
             const auto alternate=recoveryOutputCandidate(inventory);
             if(alternate&&alternate->endpoints==selectedEndpoints())

@@ -3,6 +3,7 @@
 #undef NDEBUG
 #endif
 #include "../src/NativeDeviceApplyCoordinator.h"
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <iostream>
@@ -290,6 +291,19 @@ int main() {
         assert(!Coordinator::parse(juce::JSON::parse(juce::String(invalid))));
     }
 
+    const auto aggregateRecovery=config(R"({"backend":"ASIO","captureDevice":"ASIO4ALL v2",
+        "playbackDevice":"ASIO4ALL v2","sampleRate":48000,"bufferSize":256,
+        "enabledInputs":[],"recoverDefaultOutputPins":true,"enableAllDevicePins":false})");
+    const auto recovery=Coordinator::parse(aggregateRecovery);
+    assert(recovery&&recovery.value.recoverDefaultOutputPins&&!recovery.value.assignMain);
+    for(const auto& [key,value]:std::array<std::pair<const char*,juce::var>,6>{{
+        {"backend",juce::var("Windows Audio")},{"playbackDevice",juce::var("Unselected ASIO")},
+        {"enableAllDevicePins",juce::var(true)},{"enabledOutputs",juce::JSON::parse("[0,1]")},
+        {"assignSelectedPlaybackPinsToMain",juce::var(true)},{"recoverDefaultOutputPins",juce::var(1)}
+    }}){
+        auto invalid=aggregateRecovery.clone();invalid.getDynamicObject()->setProperty(key,value);
+        assert(!Coordinator::parse(invalid));
+    }
     auto input=juce::JSON::parse("[0,2]");
     auto outputs=juce::JSON::parse("[1,3]");
     juce::BigInteger inMask,outMask;
@@ -343,6 +357,14 @@ int main() {
     actual.deviceRate=44100.;actual.deviceBuffer=512;
     actual.outputNames={"VB-Audio Point 1","VB-Audio Point 2"};
     for(int i=2;i<16;++i)actual.outputNames.add("Advertised inactive "+juce::String(i));
+    // A default output rediscovery cannot claim success with a mono-only
+    // returned mask or a changed capture/driver identity.
+    auto recoveredSetup=active;recoveredSetup.useDefaultOutputChannels=true;
+    auto mono=actual;mono.activeOutputs.clearBit(1);mono.actual.outputChannels=mono.activeOutputs;
+    assert(!Coordinator::matchesApplied(chosen,recoveredSetup,mono,false));
+    auto incorrectCapture=actual;incorrectCapture.activeInputs.clear();incorrectCapture.actual.inputChannels.clear();
+    assert(!Coordinator::matchesApplied(chosen,recoveredSetup,incorrectCapture,false));
+    assert(Coordinator::matchesApplied(chosen,recoveredSetup,actual,false));
     assert(Coordinator::soleExplicitAsioMainPair(chosen,active,actual,true));
     assert(!Coordinator::soleExplicitAsioMainPair(chosen,active,actual,false));
     auto ambiguous=actual;

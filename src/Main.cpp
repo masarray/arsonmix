@@ -2707,6 +2707,7 @@ private:
     }
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
     unsigned nativeMainToneSerial_=0;
+    bool nativeAudioIoInventoryPending_=false; // one read after the active CONTROL transaction
 #endif
     void dispatchNativeMixerIntent(juce::var request){
         if(!nativeMixerTarget()||sessionLifecycleShuttingDown_||updaterProbeMode_)return;
@@ -2722,8 +2723,13 @@ private:
             }
             if(request.getProperty("action",{}).toString()=="nativeAudioIoInventory"){
                 if(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()){
-                    nativeMixerHost_->deviceInventoryRejected("Finish the active device or session operation first.");return;
+                    // The panel's brief retries may all fall inside a valid
+                    // multi-second FX checkpoint. Coalesce a fresh inventory
+                    // receipt after ownership clears, even if it stops polling.
+                    nativeAudioIoInventoryPending_=true;
+                    nativeMixerHost_->deviceInventoryRejected("Audio settings are finishing. Device choices will refresh automatically.");return;
                 }
+                nativeAudioIoInventoryPending_=false;
                 emitDeviceInventory(false);return;
             }
 #endif
@@ -25272,6 +25278,13 @@ private:
         }
         servicePendingDeviceApply(); // latest explicit choice precedes passive recovery
         if(deviceApply_.busy())return;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeAudioIoInventoryPending_&&!sessionLifecycleShuttingDown_&&!updaterProbeMode_&&
+           !nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&!automaticDriverLifecycleBlocked()){
+            nativeAudioIoInventoryPending_=false;
+            emitDeviceInventory(false);
+        }
+#endif
         const bool extSelected=engine_.serviceDlmsEndpointControl(); // worker ACKs, no driver calls
         if(extSelected&&!operatorOutputMuted_&&!engine_.isMonitorEnabled())
             requestAutomaticMain(false); // accepted EXT can be the only intended output

@@ -55,6 +55,55 @@ static bool run(int rate){
     source.start(2,44100);
     return source.push(pcm,480)==0&&silent();
 }
+// The producer may publish a burst before render observes the new stream.
+// Keep current-generation PCM; discard only the previous generation.
+static bool generationBoundaryKeepsFreshPcm(){
+    BrowserPcmSource s;
+    if(!s.prepare(48000,480))return false;
+    std::array<float,480> l{},r{},ol{},orr{};
+    const float* pcm[]={l.data(),r.data()};
+    const auto burst=[&](float level){
+        l.fill(level);r.fill(-level);
+        for(int i=0;i<11;++i)if(!s.tryPushPacket(pcm,480))return false;
+        return true;
+    };
+    const auto audible=[&](float level){
+        s.pull(ol.data(),orr.data(),480);
+        return std::abs(ol.back()-level)<.002f&&std::abs(orr.back()+level)<.002f;
+    };
+    s.start(2,48000);
+    const bool first=burst(.25f)&&audible(.25f);
+    s.stop();s.start(2,48000);
+    // Two epoch changes without intervening render; no stale PCM may leak.
+    const bool restarted=burst(.4f)&&audible(.4f);
+    s.stop();
+    s.pull(ol.data(),orr.data(),480);
+    const bool quiet=std::all_of(ol.begin(),ol.end(),[](float v){return v==0.f;})&&
+                     std::all_of(orr.begin(),orr.end(),[](float v){return v==0.f;});
+    std::printf("Browser generation fence: first=%d restarted=%d quiet=%d\n",first,restarted,quiet);
+    return first&&restarted&&quiet&&s.status().overflowFrames==0;
+}
+// Simulate an old callback which took its write receipt just before the
+// producer published a new generation. It must not render or retire it.
+static bool generationWriteCeilingFencesRender(){
+    armix::device::AdaptiveClockBridge bridge;
+    if(!bridge.prepare(48000,48000,2,16384,100.))return false;
+    std::array<float,480> l{},r{},ol{},orr{};
+    const float* in[]={l.data(),r.data()};
+    float* out[]={ol.data(),orr.data()};
+    l.fill(.25f);r.fill(-.25f);
+    if(bridge.push(in,2,480)!=480)return false;
+    const auto boundary=bridge.publishedWriteFrames();
+    l.fill(.4f);r.fill(-.4f);
+    for(int i=0;i<11;++i)if(bridge.push(in,2,480)!=480)return false;
+    std::uint64_t receipt=0;
+    if(bridge.pullWithReceipt(out,2,480,&receipt,boundary)||receipt!=boundary||
+       ol.back()!=0.f||orr.back()!=0.f)return false;
+    bridge.discardConsumerBefore(boundary);
+    bridge.pull(out,2,480);
+    return std::abs(ol.back()-.4f)<.002f&&std::abs(orr.back()+.4f)<.002f&&
+           bridge.status().overflowFrames==0;
+}
 // Consecutive 10 ms packets are delayed twice during producer scheduling stalls.
 // The render clock and all other sources continue. Distinguish priming
 // before playback from a real loss after the reserve is already full.
@@ -434,6 +483,7 @@ static bool longReceiverClockSoak(){
 }
 int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--long-soak")return longReceiverClockSoak()?0:1;
+    const bool generation=generationBoundaryKeepsFreshPcm()&&generationWriteCeilingFencesRender();
     const bool steady=run(44100)&&run(48000)&&run(96000);
     const bool a=recoverJitter(44100,128),b=recoverJitter(48000,128),c=recoverJitter(96000,256);
     // The field report uses Windows Audio at a 10 ms / 480-frame quantum.
@@ -456,7 +506,7 @@ int main(int argc,char** argv){
     std::printf("timeline=%d seam=%d gap_atomic=%d\n",timeline,seam,gapAtomic);
     const bool visual=pressureOnlyReducesPaint()&&renderStarvationSignalsPressure();
     std::printf("audio-first visual governor=%d\n",visual);
-    return steady&&a&&b&&c&&field&&fieldLong&&adaptive&&gradual&&packet&&pause&&mailbox&&timeline&&seam&&gapAtomic&&visual?0:1;
+    return generation&&steady&&a&&b&&c&&field&&fieldLong&&adaptive&&gradual&&packet&&pause&&mailbox&&timeline&&seam&&gapAtomic&&visual?0:1;
 }
 
 
