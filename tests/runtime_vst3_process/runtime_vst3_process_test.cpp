@@ -1734,6 +1734,18 @@ int main(int argc,char** argv){
         // Kill real child generations immediately after mailbox adoption,
         // with no second callback that could consume their first receipt.
         newProxy->serviceRecovery(); // previous generation has proven wet
+        // A saved edit with the editor still open must survive worker death,
+        // without relying on an editor-close or a background idle checkpoint.
+        assert(newProxy->beginEditorOpen());
+        await([&]{newProxy->serviceRecovery();return newProxy->pollEditorOpen()==Editor::accepted;});
+        const auto snapshotWrites=newProxy->acceptedParameterWrites();
+        assert(newProxy->queueParameterValue(gain->id,.75f));
+        await([&]{newProxy->serviceRecovery();return newProxy->acceptedParameterWrites()==snapshotWrites+1;});
+        juce::MemoryBlock savedBeforeFailure;
+        await([&]{newProxy->serviceRecovery();
+            return newProxy->captureProjectSnapshot(201,savedBeforeFailure)==Fresh::ready;});
+        assert(!savedBeforeFailure.isEmpty()&&savedBeforeFailure!=recoveredLatency);
+        assert(newProxy->activeSharedForControl()->editorOpen.load());
         const auto stopUnproven=[&]{
             auto* child=const_cast<RuntimeVst3Shared*>(newProxy->activeSharedForControl());
             child->stopRequested.store(1,std::memory_order_release);
@@ -1760,6 +1772,8 @@ int main(int argc,char** argv){
         juce::MemoryBlock recoveryBytes;
         assert(newProxy->captureDetachedState(recoveryBytes)==Fresh::rejected&&recoveryBytes.isEmpty());
         assert(newProxy->copyDetachedRecoveryCheckpoint(recoveryBytes)&&!recoveryBytes.isEmpty());
+        assert(recoveryBytes==savedBeforeFailure);
+        std::cout<<"PROJECT_SNAPSHOT_RECOVERY_CHECKPOINT_SURVIVES_WORKER_LOSS_PASS\n";
         assert(newProxy->requestFreshState()==Fresh::rejected&&!newProxy->stateSnapshotQuiescent());
         std::cout<<"DETACHED_TERMINAL_RECOVERY_CHECKPOINT_NOT_FRESH_STATE_PASS\n";
         std::cout<<"REAL_WORKER_FIRST_WET_FAILURE_CIRCUIT_AND_HEALTHY_CHANNEL_PASS\n";

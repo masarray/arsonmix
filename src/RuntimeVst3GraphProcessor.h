@@ -977,6 +977,10 @@ private:
                    projectInFlightGeneration_==projectGeneration_&&
                    projectGeneration_==workerGeneration_.load(std::memory_order_acquire)&&
                    receipt.result==Result::accepted&&!receipt.state.isEmpty()){
+                    // This exact worker snapshot is also the latest verified
+                    // recovery state, even if the editor stays open. Keep
+                    // future revision-driven checkpoint scheduling intact.
+                    checkpoint_=receipt.state;
                     projectState_=std::move(receipt.state);
                     projectStateExpires_=Clock::now()+std::chrono::seconds(10);
                 }
