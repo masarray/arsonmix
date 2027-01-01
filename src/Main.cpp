@@ -2393,9 +2393,16 @@ private:
     int applicationActive_=-1,applicationStaged_=-1;
     std::optional<ApplicationInputRequest> applicationRequest_;
     std::vector<armix::ui::ApplicationInputChoice> applicationChoices_;
-    juce::String applicationChoiceLease_,applicationInputLabel_;
+    juce::String applicationChoiceLease_,applicationChoiceSession_,applicationInputLabel_;
     std::uint64_t applicationChoiceSerial_{},applicationChoiceExpiry_{};
     armix::mixer::ChannelId applicationChoiceChannel_{};
+    struct ApplicationListRequest {
+        juce::String requestId,session;
+        armix::mixer::ChannelId channel{};
+        std::uint64_t epoch{},revision{},roster{};
+    };
+    // One enumeration worker; the latest open picker owns its result.
+    std::optional<ApplicationListRequest> applicationListRequest_;
     bool applicationListPending_{};
 #endif
     armix::soundpad::NativeSoundPadController soundPad_{engine_,settingsDirectory().getChildFile("soundpad-bank-v1.json")};
@@ -18177,6 +18184,8 @@ private:
                (!rememberedApplication_||rememberedApplication_->channel!=target)){
                 applicationInputResult(request,"This channel no longer owns the application input.");return;
             }
+            applicationListRequest_.reset();
+            applicationChoiceLease_.clear();
             clearApplicationPreferenceFor(target);
             stopApplicationCapture();
             applicationInputLabel_="Application Audio (stopped)";
@@ -18185,26 +18194,34 @@ private:
             return;
         }
         if(action=="applicationInputList"){
-            if(applicationListPending_){applicationInputResult(request,"Refreshing available applications.");return;}
             ++applicationIntentRevision_;
             if(applicationRequest_&&applicationRequest_->automatic){
                 applicationCapture_[applicationStaged_].requestStop();
                 applicationStaged_=-1;applicationRequest_.reset();
             }
             applicationChoices_.clear();applicationChoiceLease_.clear();
+            applicationListRequest_=ApplicationListRequest{request,mixerSessionId_,target,epoch,revision,roster};
+            // A second IN click must not discard the first enumeration's
+            // result merely because the GUI now owns a newer request ID.
+            if(applicationListPending_)return;
             applicationListPending_=true;
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
-            if(!juce::Thread::launch([safe,request,target,epoch,revision]{
+            if(!juce::Thread::launch([safe]{
                 std::vector<armix::ui::ApplicationInputChoice> choices;
                 try { choices=armix::ui::listApplicationInputChoices(); } catch(...) {}
-                juce::MessageManager::callAsync([safe,request,target,epoch,revision,choices=std::move(choices)]() mutable {
+                juce::MessageManager::callAsync([safe,choices=std::move(choices)]() mutable {
                     if(!safe)return;
                     safe->applicationListPending_=false;
-                    if(!safe->engine_.nativeTopologyMatches(epoch,revision)){
+                    auto listing=std::exchange(safe->applicationListRequest_,std::nullopt);
+                    if(!listing)return;
+                    const auto& request=listing->requestId;
+                    if(listing->session!=safe->mixerSessionId_||
+                       !safe->engine_.nativeTopologyMatches(listing->epoch,listing->revision,listing->roster)){
                         safe->applicationInputResult(request,"Routing changed. Open the application list again.");return;
                     }
                     safe->applicationChoices_=std::move(choices);
-                    safe->applicationChoiceChannel_=target;
+                    safe->applicationChoiceChannel_=listing->channel;
+                    safe->applicationChoiceSession_=listing->session;
                     safe->applicationChoiceExpiry_=static_cast<std::uint64_t>(safe->monotonicMilliseconds())+60'000;
                     safe->applicationChoiceLease_=juce::String(std::to_string(++safe->applicationChoiceSerial_));
                     auto reply=std::make_unique<juce::DynamicObject>();
@@ -18215,17 +18232,21 @@ private:
                     safe->publishApplicationInput("arMixApplicationInputList",std::move(reply));
                 });
             })){
-                applicationListPending_=false;applicationInputResult(request,"Could not list running applications.");
+                applicationListPending_=false;applicationListRequest_.reset();
+                applicationInputResult(request,"Could not list running applications.");
             }
             return;
         }
         if(applicationChoiceLease_.isEmpty()||args.getProperty("lease",{}).toString()!=applicationChoiceLease_||
-           target!=applicationChoiceChannel_||static_cast<std::uint64_t>(monotonicMilliseconds())>=applicationChoiceExpiry_||
+           target!=applicationChoiceChannel_||applicationChoiceSession_!=mixerSessionId_||
+           static_cast<std::uint64_t>(monotonicMilliseconds())>=applicationChoiceExpiry_||
            !args.getProperty("index",{}).isInt()) {
             applicationInputResult(request,"Application list expired. Open IN and choose again.");return;
         }
         const int index=static_cast<int>(args.getProperty("index",{}));
-        if(index<0||static_cast<std::size_t>(index)>=applicationChoices_.size())return;
+        if(index<0||static_cast<std::size_t>(index)>=applicationChoices_.size()){
+            applicationInputResult(request,"Application list changed. Open IN and choose again.");return;
+        }
         auto choice=applicationChoices_[static_cast<std::size_t>(index)];
         applicationChoiceLease_.clear();
         const auto assigned=engine_.applicationInputChannel();
