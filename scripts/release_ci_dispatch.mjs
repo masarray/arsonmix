@@ -267,7 +267,9 @@ export async function portDispatch({event,api}) {
   if(previous.some(r=>r.conclusion==='success'))
     return {kind:'skipped',reason:'OS source already qualified',...cmd};
   if(cmd.retryOrchestrationSha){
-    if(!previous.some(r=>r.conclusion==='failure'))throw Error('PORT_RETRY_REQUIRES_FAILED_ATTEMPT');
+    // Beta20 macOS exhausted its outer Actions time budget; GitHub reports cancellation.
+    // Only an explicit owner retry on changed orchestration may resume that unfinished port.
+    if(!previous.some(r=>r.conclusion==='failure'||(cmd.nativeBeta20&&cmd.platform==='macos'&&r.conclusion==='cancelled')))throw Error('PORT_RETRY_REQUIRES_FAILED_ATTEMPT');
     if(previous.some(r=>r.head_sha===cmd.retryOrchestrationSha))throw Error('PORT_RETRY_REQUIRES_CHANGED_ORCHESTRATION');
   }else if(previous.length)throw Error('PORT_FAILED_SAME_SHA_REQUIRES_FIX_NOT_RETRY');
   await api('/actions/workflows/'+workflow+'/dispatches','POST',
