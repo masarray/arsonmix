@@ -57,6 +57,7 @@
     if (platform === "windows" && data.tag === "v0.5.0-beta.17") return false;
     if (platform === "windows" && data.tag === "v0.5.0-beta.18" && (data.sha256 !== "f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f" || !data.name.endsWith("-Setup.exe"))) return false;
     if (platform === "windows" && data.tag === "v0.5.0-beta.19" && (data.sha256 !== "db43f944e24be6a0285aded4bcb2ea5fe15806eb853f484aaf314c96931770bc" || !data.name.endsWith("-Setup.exe"))) return false;
+    if (platform === "windows" && data.tag === "v0.5.0-beta.20" && (data.sha256 !== "9170df7bf2026ad09a697aaa7b73db5cd0eb7d5b1aea46001e76f97de1f937d0" || !data.name.endsWith("-Setup.exe"))) return false;
     if (platform === "windows" && windowsMinRelease) {
       if (!versionParts(windowsMinRelease) || compareTags(data.tag, windowsMinRelease) < 0) return false;
       if (data.tag === "v0.5.0-beta.16" && (data.sha256 !== beta16SetupSha || !data.name.endsWith("-Setup.exe"))) return false;
@@ -261,9 +262,9 @@
           || !Array.isArray(release.assets) || !validReleaseTime(release.published_at)) continue;
       const tag = release.tag_name, assets = release.assets;
       const nativeOnly = tag === "v0.5.0-beta.17";
-      const synced = tag === "v0.5.0-beta.18" || tag === "v0.5.0-beta.19";
-      const syncSource = tag === "v0.5.0-beta.19" ? "f84d8953051905c51b3686507a317512fe02f84f" : "e69d917573330e4532c0375e8d79beec0e539538";
-      const syncSetup = tag === "v0.5.0-beta.19" ? "sha256:db43f944e24be6a0285aded4bcb2ea5fe15806eb853f484aaf314c96931770bc" : "sha256:f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f";
+      const synced = tag === "v0.5.0-beta.18" || tag === "v0.5.0-beta.19" || tag === "v0.5.0-beta.20";
+      const syncSource = tag === "v0.5.0-beta.20" ? "e097954190fc27fc5e437200efc12c635c8e9d0a" : tag === "v0.5.0-beta.19" ? "f84d8953051905c51b3686507a317512fe02f84f" : "e69d917573330e4532c0375e8d79beec0e539538";
+      const syncSetup = tag === "v0.5.0-beta.20" ? "sha256:9170df7bf2026ad09a697aaa7b73db5cd0eb7d5b1aea46001e76f97de1f937d0" : tag === "v0.5.0-beta.19" ? "sha256:db43f944e24be6a0285aded4bcb2ea5fe15806eb853f484aaf314c96931770bc" : "sha256:f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f";
       if (synced) {
         const setup = assets.filter(a => signedAsset(a, "ArSonMix-" + tag + "-Windows-x64-Setup.exe", tag, 2097152));
         const custody = ["CORRESPONDING_SOURCE.json", "NATIVE_INSTALLER_MIGRATION.json", "RELEASE_CUSTODY.json", "INSTALLER_PROVENANCE.json"];
@@ -334,7 +335,7 @@
     link.removeAttribute("tabindex");
     link.setAttribute("aria-label", tr("Download verified ", "Unduh paket terverifikasi ") + item.name);
     const stage = tagPattern.exec(item.tag)?.[4];
-    const nativePortPreview = ["v0.5.0-beta.14", "v0.5.0-beta.16", "v0.5.0-beta.17", "v0.5.0-beta.18", "v0.5.0-beta.19"].includes(item.tag) && card.dataset.platform !== "windows";
+    const nativePortPreview = ["v0.5.0-beta.14", "v0.5.0-beta.16", "v0.5.0-beta.17", "v0.5.0-beta.18", "v0.5.0-beta.19", "v0.5.0-beta.20"].includes(item.tag) && card.dataset.platform !== "windows";
     const stageLabel = nativePortPreview ? (card.dataset.platform === "linux"
       ? tr(" · Native preview · Ubuntu 24.04 · Extract and open", " · Versi uji · Ubuntu 24.04 · Ekstrak lalu buka")
       : tr(" · Native preview · macOS 13.3+ target · Not notarized", " · Versi uji · Target macOS 13.3+ · Belum dinotarisi Apple")) : {
