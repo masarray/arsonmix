@@ -65,7 +65,9 @@ jobs:
     # The hosted ARM64 pool cancelled before runner assignment (52243928256).
     # Standard Intel macOS 15 has a separate pool and still builds both SDK slices.
     runs-on: ${{ inputs.platform == 'macos' && 'macos-15-intel' || 'ubuntu-24.04' }}
-    timeout-minutes: 50
+    # Universal Intel build reached 9/10 passing CTests at the 50-min outer deadline.
+    # Leave room for final catalog fixture, packaging and mounted startup; Linux unchanged.
+    timeout-minutes: ${{ inputs.platform == 'macos' && 80 || 50 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

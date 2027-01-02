@@ -788,6 +788,16 @@ test('Beta20 native publication is append-only after exact canonical Windows wit
   assert.equal((await portDispatch({event,api:makeApi({runs:[{head_sha:main,display_title:'Beta20 native port linux e0979541',status:'in_progress'}]})})).kind,'skipped');
   assert.equal((await portDispatch({event,api:makeApi()})).kind,'dispatched');
   assert.deepEqual(calls.at(-1).data,{ref:'main',inputs:{platform:'linux'}});
+  const macEvent=ev('/arsonmix-publish macos '+tag+' '+sha);
+  const macRetry=ev('/arsonmix-publish macos '+tag+' '+sha+' retry '+main);
+  const timeoutRun={head_sha:'b'.repeat(40),display_title:'Beta20 native port macos e0979541',status:'completed',conclusion:'cancelled'};
+  await assert.rejects(portDispatch({event:macEvent,api:makeApi({runs:[timeoutRun]})}),/PORT_FAILED_SAME_SHA_REQUIRES_FIX_NOT_RETRY/);
+  assert.equal((await portDispatch({event:macRetry,api:makeApi({runs:[timeoutRun]})})).kind,'dispatched');
+  assert.deepEqual(calls.at(-1).data,{ref:'main',inputs:{platform:'macos',retry_orchestration_sha:main}});
+  await assert.rejects(portDispatch({event:macRetry,api:makeApi({runs:[{...timeoutRun,head_sha:main}]})}),/PORT_RETRY_REQUIRES_CHANGED_ORCHESTRATION/);
+  assert.equal((await portDispatch({event:macRetry,api:makeApi({runs:[{...timeoutRun,status:'in_progress'}]})})).kind,'skipped');
+  assert.equal((await portDispatch({event:macRetry,api:makeApi({assets:[...assets,{name:'ArSonMix-'+tag+'-macOS-universal.dmg'}],runs:[timeoutRun]})})).kind,'skipped');
+  await assert.rejects(portDispatch({event:ev('/arsonmix-publish linux '+tag+' '+sha+' retry '+main),api:makeApi({runs:[{...timeoutRun,display_title:'Beta20 native port linux e0979541'}]})}),/PORT_RETRY_REQUIRES_FAILED_ATTEMPT/);
   const wf=readFileSync(new URL('../.github/workflows/native-beta20-port-publish.yml',import.meta.url),'utf8');
   assert.match(wf,/needs: \[native, linux-runtime\]/);
   assert.match(wf,/inputs\.platform == 'macos' && 'macos-15-intel'/);
