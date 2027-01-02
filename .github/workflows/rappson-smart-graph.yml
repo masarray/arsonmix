@@ -16,22 +16,22 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: juce-framework/JUCE
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
           path: third_party/JUCE
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: rappson-smart-v060-win-x64-field
           path: smart-binary
           run-id: '47511380717'
           github-token: ${{ github.token }}
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: rappson-vst3-windows-x64-qualified
           path: legacy-binary
@@ -70,7 +70,7 @@ jobs:
           $result = Get-Content $receipt -Raw | ConvertFrom-Json
           if (!$result.smartCompatibilityCoexistence -or !$result.graphChannelAuxMain -or $result.graphBypassedImpulseSample -ne $result.graphLatencySamples -or !$result.graphRackStateRecall) { throw 'GRAPH_VERDICT_MISSING' }
           Get-Content $receipt
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rappson-smart-production-graph-evidence

@@ -74,11 +74,11 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 55
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.expected_sha }}
           persist-credentials: false
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: juce-framework/JUCE
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
@@ -184,7 +184,7 @@ jobs:
           Get-Content $stderr
           if ($p.ExitCode -ne 0) { throw "PLUGINVAL_FAILED $($p.ExitCode)" }
           if (!(Select-String -Path $stdout -Pattern '\bSUCCESS\b|ALL TESTS PASSED' -Quiet)) { throw 'PLUGINVAL_VERDICT_MISSING' }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rappson-pluginval-log
@@ -192,7 +192,7 @@ jobs:
             pluginval-stdout.txt
             pluginval-stderr.txt
           if-no-files-found: ignore
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: ${{ !cancelled() && steps.native_compile.outcome == 'success' }}
         with:
           repository: steinbergmedia/vst3sdk
@@ -236,7 +236,7 @@ jobs:
           $meta = Get-Content 'smart-field/buildinfo.json' -Raw | ConvertFrom-Json
           if ($meta.binarySha256 -ne $hash -or $meta.sourceCommit -ne (git rev-parse HEAD).Trim()) { throw 'CANDIDATE_PROVENANCE_CHANGED' }
           @{candidateSource=$meta.sourceCommit;binarySha256=$hash;sdkCommit='3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96';testsPassed=$passed;testsFailed=0;hostProgramName='Default';hostProgramCount=1;status='PASS'} | ConvertTo-Json | Set-Content rappson-sdk-evidence/sdk-receipt.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: rappson-steinberg-sdk-validation
@@ -250,7 +250,7 @@ jobs:
           $meta.status='AUTOMATED_HOST_PLUGINVAL_SDK_QUALIFIED'
           $meta | Add-Member -NotePropertyName physicalFAT -NotePropertyValue 'NOT_RUN'
           $meta | ConvertTo-Json | Set-Content smart-field/buildinfo.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() && steps.native_compile.outcome == 'success' && steps.native_host.outcome == 'success' && steps.pluginval.outcome == 'success' && steps.sdk_validator.outcome == 'success' }}
         with:
           name: rappson-smart-win-x64-field-${{ inputs.expected_sha }}
@@ -261,7 +261,7 @@ jobs:
             pluginval-stderr.txt
             rappson-sdk-evidence/
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: failure()
         with:
           name: rappson-smart-native-failure

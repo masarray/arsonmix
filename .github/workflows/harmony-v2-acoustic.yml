@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
@@ -40,7 +40,7 @@ jobs:
           g++ -std=c++20 -O2 -Wall -Wextra tools/harmony-v2/verify_acoustic_m2.cpp -o /tmp/harmony-m2
           python3 scripts/harmony_v2_m2_qualification.py /tmp/harmony-m2 "$RUNNER_TEMP/harmony-m2" "$(git rev-parse HEAD)"
       - name: Check out pinned M3.4 baseline for final acoustic calibration
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: c8777278507166e4550af36508c9904e5ba70486
           path: m34-baseline
@@ -51,7 +51,7 @@ jobs:
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -Iengine/builtin_fx/harmony_v2 tools/harmony-v2/verify_final_m35.cpp -o /tmp/m35-final
           python3 scripts/harmony_v2_m35_quality.py /tmp/m34-final /tmp/m35-final "$RUNNER_TEMP/harmony-m2/evidence"
       - name: Check out pinned M2.1 baseline for paired timing
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: 82e5883cbff9be32298fd965bbfa183d2600b52b
           path: m21-baseline
@@ -62,7 +62,7 @@ jobs:
           g++ -std=c++20 -O2 -Wall -Wextra -Iengine/builtin_fx/harmony_v2 tools/harmony-v2/benchmark_realtime_m22.cpp -o /tmp/m22-rt
           python3 scripts/harmony_v2_m22_benchmark.py /tmp/m21-rt /tmp/m22-rt "$RUNNER_TEMP/harmony-m2/evidence"
       - name: Check out pinned qualified M2.2 baseline for M3 timing
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: c7a3d2a86907c088d7e60c093db754acaa95abfa
           path: m22-baseline
@@ -72,7 +72,7 @@ jobs:
           g++ -std=c++20 -O2 -Wall -Wextra -Im22-baseline/engine/builtin_fx/harmony_v2 tools/harmony-v2/benchmark_realtime_m22.cpp -o /tmp/m22-pinned-rt
           python3 scripts/harmony_v2_m3_benchmark.py /tmp/m22-pinned-rt /tmp/m22-rt "$RUNNER_TEMP/harmony-m2/evidence"
       - name: Check out pinned M3.2 baseline for natural rendering
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: 622143f19282369d93d2ef465819c1d652f37731
           path: m32-baseline
@@ -87,7 +87,7 @@ jobs:
           g++ -std=c++20 -O2 -Wall -Wextra -Im32-baseline/engine/builtin_fx/harmony_v2 tools/harmony-v2/benchmark_realtime_m22.cpp -o /tmp/m32-rt
           python3 scripts/harmony_v2_m3_benchmark.py /tmp/m32-rt /tmp/m22-rt "$RUNNER_TEMP/harmony-m2/evidence/m33-vs-m32" m32 m33
       - name: Check out pinned M3.3 baseline for wet latency
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: 724724343558f4e7c39ff1ae702b4e4cd515c430
           path: m33-baseline
@@ -107,7 +107,7 @@ jobs:
           python3 scripts/harmony_v2_m3_benchmark.py /tmp/m34-rt /tmp/m22-rt "$RUNNER_TEMP/harmony-m2/evidence/m35-vs-m34" m34 m35
       - name: Publish acoustic evidence including failed oracle results
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: harmony-v2-m2-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/harmony-m2/evidence/
