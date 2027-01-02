@@ -113,11 +113,11 @@ test('Beta.13 keeps standard CEF and verifies only exact scanned Beta.12 migrati
  assert.match(s,/elseif\(\$nativeBeta13\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.12'\s+sha='a934dbc0c5021a3c2cef1bb799b4a9cf3ec6d5b6'\s+installerSha='06ca42a0eca4db8eb4f49f424984e705fcab0f000297414a94b7ee5d53f8b50e'/);
  assert.match(s,/elseif\(\$nativeBeta13 -and \$tag -ceq 'v0\.5\.0-beta\.12'\)[\s\S]*native-beta12-promotion-preflight/);
  assert.match(s,/elseif\(\$nativeBeta13\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA12'\}/);
- assert.match(s,/Verify-InstalledBrowserRuntime \$baseline\.sha "\$previous baseline" -CurrentNativeSdk:\(\$nativeBeta13 -or \$nativeBeta14 -or \$nativeBeta15 -or \$nativeBeta16 -or \$nativeBeta18 -or \$nativeBeta19\)/);
- assert.match(s,/Verify-InstalledBrowserRuntime \$baseline\.sha "\$previous manual rollback" -CurrentNativeSdk:\(\$nativeBeta13 -or \$nativeBeta14 -or \$nativeBeta15 -or \$nativeBeta16 -or \$nativeBeta18 -or \$nativeBeta19\)/);
+ assert.match(s,/Verify-InstalledBrowserRuntime \$baseline\.sha "\$previous baseline" -CurrentNativeSdk:\(\$nativeBeta13 -or \$nativeBeta14 -or \$nativeBeta15 -or \$nativeBeta16 -or \$nativeBeta18 -or \$nativeBeta19 -or \$nativeBeta20\)/);
+ assert.match(s,/Verify-InstalledBrowserRuntime \$baseline\.sha "\$previous manual rollback" -CurrentNativeSdk:\(\$nativeBeta13 -or \$nativeBeta14 -or \$nativeBeta15 -or \$nativeBeta16 -or \$nativeBeta18 -or \$nativeBeta19 -or \$nativeBeta20\)/);
 });
 
-test('All versioned native RC gate consumers agree on Beta7–16, Beta18 and Beta19, exact manifest and installer versions', () => {
+test('All versioned native RC gate consumers agree on Beta7–16 and Beta18–20, exact manifest and installer versions', () => {
  const paths=[
    'cmake/NativeWindowsPublicProfile.cmake',
    'scripts/verify_native_mixer_primary_startup.ps1',
@@ -129,8 +129,8 @@ test('All versioned native RC gate consumers agree on Beta7–16, Beta18 and Bet
    const regex=code.match(/\^qualification\/native-windows-beta[^"'\r\n]+\$/);
    assert.ok(regex, path+' must contain a finite native RC branch fence');
    const admit=new RegExp(regex[0]);
-   for(const v of [7,8,9,10,11,12,13,14,15,16,18,19]) assert.ok(admit.test('qualification/native-windows-beta'+v),path+' missing Beta'+v);
-   for(const v of ['6','17','20','180','18x','019','19/extra','']) assert.ok(!admit.test('qualification/native-windows-beta'+v),path+' accepts invalid '+v);
+   for(const v of [7,8,9,10,11,12,13,14,15,16,18,19,20]) assert.ok(admit.test('qualification/native-windows-beta'+v),path+' missing Beta'+v);
+   for(const v of ['6','17','21','180','18x','019','19/extra','']) assert.ok(!admit.test('qualification/native-windows-beta'+v),path+' accepts invalid '+v);
    assert.match(code,/ARMIX_NATIVE_RC_VERSION/,path+' must verify the exact expected version');
  }
  const cmake=read('CMakeLists.txt'),w=read('.github/workflows/native-mixer-hardware.yml');
@@ -205,8 +205,8 @@ test('Beta.18 is standard CEF only, migration uses previously scanned Beta.16', 
 
 test('Beta.18 qualifies exactly six FX CTests with the same release application build after clean startup and before portable upload', () => {
  const w=read('.github/workflows/native-mixer-hardware.yml');
- assert.match(w,/\$testFlag = if \(\$env:ARMIX_NATIVE_RC_VERSION -cin @\('0\.5\.0-beta\.18','0\.5\.0-beta\.19'\)\) \{ 'ON' \} else \{ 'OFF' \}/);
- assert.match(w,/\$expectedTesting = if \(\$env:ARMIX_NATIVE_BETA7_RC -ceq 'true' -and \$env:ARMIX_NATIVE_RC_VERSION -cin @\('0\.5\.0-beta\.18','0\.5\.0-beta\.19'\)\) \{ 'BUILD_TESTING:BOOL=ON' \} else \{ 'BUILD_TESTING:BOOL=OFF' \}/);
+ assert.match(w,/\$testFlag = if \(\$env:ARMIX_NATIVE_RC_VERSION -cin @\('0\.5\.0-beta\.18','0\.5\.0-beta\.19','0\.5\.0-beta\.20'\)\) \{ 'ON' \} else \{ 'OFF' \}/);
+ assert.match(w,/\$expectedTesting = if \(\$env:ARMIX_NATIVE_BETA7_RC -ceq 'true' -and \$env:ARMIX_NATIVE_RC_VERSION -cin @\('0\.5\.0-beta\.18','0\.5\.0-beta\.19','0\.5\.0-beta\.20'\)\) \{ 'BUILD_TESTING:BOOL=ON' \} else \{ 'BUILD_TESTING:BOOL=OFF' \}/);
  assert.match(w,/--target ARMixConsole[\s\S]*--target ARMixDurableMixerSessionTests ARMixPluginCatalogTests ARMixVst3StartupSafetyTests runtime_vst3_process_test[\s\S]*--show-only=json-v1[\s\S]*NATIVE_RC_EXACT_SELECTED_TESTS_REQUIRED[\s\S]*--output-junit[\s\S]*NATIVE_RC_SELECTED_RESULTS_INCOMPLETE[\s\S]*BETA18_FX_QUALIFIED_APP_PAYLOAD_CHANGED[\s\S]*BETA18_FX_QUALIFIED_DIST_INVENTORY_CHANGED[\s\S]*TARGETED_SIX_FX_CTESTS_NOT_FULL_CTEST[\s\S]*Beta18-exact-FX-CTest-[\s\S]*Upload private-to-repository pilot FIELD evidence/);
  assert.match(w,/Canonical portable package[\s\S]*verify_native_mixer_primary_startup\.ps1[\s\S]*verify_native_mixer_normal_launch\.ps1[\s\S]*Qualify the exact Windows Beta18 FX persistence[\s\S]*Upload private-to-repository pilot FIELD evidence/);
  assert.match(w,/Get-Beta18DistFingerprint[\s\S]*ReparsePoint[\s\S]*dist-before\.json[\s\S]*--target ARMixDurableMixerSessionTests[\s\S]*dist-after\.json[\s\S]*\$distAfter -cne \$distBefore[\s\S]*distInventorySha256/);
@@ -239,3 +239,17 @@ test('Beta.19 keeps the exact six FX tests plus six P0 tests and distinguishes u
   assert.match(cmake,/target_compile_options\(ARMixSessionFxCaptureTransactionTests PRIVATE \/UNDEBUG\)[\s\S]*add_test\(NAME SessionFxCaptureTransaction COMMAND ARMixSessionFxCaptureTransactionTests\)/);
   assert.match(w,/Beta19-exact-P0-CTest-[\s\S]*Upload private-to-repository pilot FIELD evidence/);
 });
+
+ test('Beta.20 stays private, standard CEF and adds real media PCM qualification and verified Beta.19 migration', () => {
+ const w=read('.github/workflows/native-mixer-hardware.yml'), s=read('scripts/test_two_genuine_inno_releases_windows.ps1'), p=read('scripts/build_verify_windows_installer.ps1');
+ assert.match(w,/github\.head_ref == 'qualification\/native-windows-beta20'/);
+ assert.equal(w.match(/github\.head_ref != 'qualification\/native-windows-beta20'/g)?.length,3);
+ assert.match(w,/\$standard = .*'qualification\/native-windows-beta20'/);
+ assert.match(p,/\$standardCef=.*'qualification\/native-windows-beta20'/);
+ assert.match(w,/if \(\$beta20\) \{\s*\$expected \+= 'NativeGraphLatencyAlignedFanInAndHardwarePCM'\s*\$extraTargets \+= 'ARMixLatencyCompensationTests'/);
+ assert.match(w,/TARGETED_THIRTEEN_P0_CTESTS_NOT_FULL_CTEST/);
+ assert.match(s,/if\(\$nativeBeta20\)\{[\s\S]*53101048783[\s\S]*164433905123[\s\S]*53103568126[\s\S]*164441669026[\s\S]*53103940139[\s\S]*164442844002[\s\S]*BETA20_BASELINE_SECURITY_QUALIFICATION_REQUIRED/);
+ assert.match(s,/elseif\(\$nativeBeta20\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.19'\s+sha='f84d8953051905c51b3686507a317512fe02f84f'\s+installerSha='db43f944e24be6a0285aded4bcb2ea5fe15806eb853f484aaf314c96931770bc'/);
+ assert.match(s,/elseif\(\$nativeBeta20 -and \$tag -ceq 'v0\.5\.0-beta\.19'\)[\s\S]*native-beta19-promotion-preflight/);
+ assert.match(s,/UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA19/);
+ });

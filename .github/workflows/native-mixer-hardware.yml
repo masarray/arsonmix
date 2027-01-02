@@ -42,7 +42,7 @@ jobs:
     # A normal source push must not compile JUCE or package Windows.
     if: ${{ (github.event.pull_request.number == 1049 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/native-svg-mixer-visual-parity') ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'feature/native-sof-send-mix') ||
-            (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && (github.head_ref == 'qualification/native-windows-beta7' || github.head_ref == 'qualification/native-windows-beta8' || github.head_ref == 'qualification/native-windows-beta9' || github.head_ref == 'qualification/native-windows-beta10' || github.head_ref == 'qualification/native-windows-beta11' || github.head_ref == 'qualification/native-windows-beta12' || github.head_ref == 'qualification/native-windows-beta13' || github.head_ref == 'qualification/native-windows-beta14' || github.head_ref == 'qualification/native-windows-beta15' || github.head_ref == 'qualification/native-windows-beta16' || github.head_ref == 'qualification/native-windows-beta18' || github.head_ref == 'qualification/native-windows-beta19')) ||
+            (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && (github.head_ref == 'qualification/native-windows-beta7' || github.head_ref == 'qualification/native-windows-beta8' || github.head_ref == 'qualification/native-windows-beta9' || github.head_ref == 'qualification/native-windows-beta10' || github.head_ref == 'qualification/native-windows-beta11' || github.head_ref == 'qualification/native-windows-beta12' || github.head_ref == 'qualification/native-windows-beta13' || github.head_ref == 'qualification/native-windows-beta14' || github.head_ref == 'qualification/native-windows-beta15' || github.head_ref == 'qualification/native-windows-beta16' || github.head_ref == 'qualification/native-windows-beta18' || github.head_ref == 'qualification/native-windows-beta19' || github.head_ref == 'qualification/native-windows-beta20')) ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'qualification/native-app-browser-field') ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'qualification/native-standard-cef-field') ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'qualification/browser-brave-standard-field') ||
@@ -100,7 +100,7 @@ jobs:
             printf '%s\n' native_rc=false requested=true "browser=$browser" installer=false menu=false >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [[ "$GITHUB_HEAD_REF" == qualification/native-windows-beta7 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta8 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta9 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta10 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta11 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta12 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta13 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta14 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta15 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta16 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta18 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta19 ]]; then
+          if [[ "$GITHUB_HEAD_REF" == qualification/native-windows-beta7 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta8 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta9 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta10 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta11 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta12 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta13 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta14 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta15 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta16 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta18 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta19 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta20 ]]; then
             beta="${GITHUB_HEAD_REF##*beta}"
             [[ "$subject" == *"[native-windows-beta${beta}-rc]"* ]]
             printf '%s\n' native_rc=true "native_rc_version=0.5.0-beta.${beta}" requested=true browser=true installer=true menu=false >> "$GITHUB_OUTPUT"
@@ -334,7 +334,7 @@ jobs:
     needs: [cutover-request, native-hardware]
     if: ${{ needs.cutover-request.outputs.requested == 'true' && needs.native-hardware.result == 'success' }}
     runs-on: windows-2022
-    timeout-minutes: ${{ needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.19' && 90 || needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.18' && 85 || 40 }}
+    timeout-minutes: ${{ (needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.19' || needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.20') && 90 || needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.18' && 85 || 40 }}
     env:
       EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
       # Enables the opt-in audition only in this exact-branch FIELD job.
@@ -392,14 +392,14 @@ jobs:
             # Each Actions step starts a new PowerShell process. Keep private FIELD
             # disabled for the later independent package/inventory checks as well.
             'FIELD_PREVIEW=' >> $env:GITHUB_ENV
-            $testFlag = if ($env:ARMIX_NATIVE_RC_VERSION -cin @('0.5.0-beta.18','0.5.0-beta.19')) { 'ON' } else { 'OFF' }
+            $testFlag = if ($env:ARMIX_NATIVE_RC_VERSION -cin @('0.5.0-beta.18','0.5.0-beta.19','0.5.0-beta.20')) { 'ON' } else { 'OFF' }
             cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/NativeWindowsPublicCache.cmake -DARMIX_NATIVE_WINDOWS_RC=ON "-DBUILD_TESTING=$testFlag" "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
           } else {
             cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" -DARMIX_NATIVE_WEBVIEW_FREE=ON -DARMIX_BROWSER_WORKSPACE=ON -DBUILD_TESTING=OFF -DARMIX_NATIVE_MIXER_PILOT=ON -DARMIX_NATIVE_MIXER_PRIMARY=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_IMMERSIB_NATURAL_BALANCE_FIELD=OFF -DARMIX_SONKU_APPROVED_P99_MAIN=ON -DARMIX_SONKU_NATIVE_GUI_PILOT=ON -DARMIX_NATIVE_ANTIVALS_CANDIDATE=ON "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $cache = @(Get-Content -LiteralPath build/CMakeCache.txt -Encoding UTF8)
-          $expectedTesting = if ($env:ARMIX_NATIVE_BETA7_RC -ceq 'true' -and $env:ARMIX_NATIVE_RC_VERSION -cin @('0.5.0-beta.18','0.5.0-beta.19')) { 'BUILD_TESTING:BOOL=ON' } else { 'BUILD_TESTING:BOOL=OFF' }
+          $expectedTesting = if ($env:ARMIX_NATIVE_BETA7_RC -ceq 'true' -and $env:ARMIX_NATIVE_RC_VERSION -cin @('0.5.0-beta.18','0.5.0-beta.19','0.5.0-beta.20')) { 'BUILD_TESTING:BOOL=ON' } else { 'BUILD_TESTING:BOOL=OFF' }
           foreach ($flag in @($expectedTesting,'ARMIX_NATIVE_MIXER_PILOT:BOOL=ON','ARMIX_NATIVE_MIXER_PRIMARY:BOOL=ON','ARMIX_NATIVE_WEBVIEW_FREE:BOOL=ON','ARMIX_BROWSER_WORKSPACE:BOOL=ON','ARMIX_IMMERSIB_RELEASE_CANDIDATE:BOOL=ON','ARMIX_SONKU_APPROVED_P99_MAIN:BOOL=ON','ARMIX_IMMERSIB_STAGE_MONITOR_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_MUSICAL_EQ_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD:BOOL=OFF')) {
             if ($flag -notin $cache) { throw "NATIVE_FIELD_CONFIG_MISMATCH: $flag" }
           }
@@ -464,15 +464,20 @@ jobs:
       # No machine or user-data deletion, and the downstream Setup job starts
       # on a separate hosted runner. Portable upload remains gated on all mandatory selected tests.
       - name: Qualify the exact Windows Beta18 FX persistence and Beta19 P0 reliability
-        if: ${{ needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.18' || needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.19' }}
+        if: ${{ needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.18' || needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.19' || needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.20' }}
         shell: pwsh
         run: |
           $expected = @('NativePluginCatalogScanFolderPersistence','P0DynamicMixerSessionDocumentAndCrashSafeRecovery','P0LivePortableMixerSaveOverwriteAndRecovery','WavesVst3IdentityAndStartupCrashRecovery','Vst3WaveShellHostContextOrderingFixture','ProductVst3RuntimeProcessStateHangCrash')
-          $beta19 = $env:ARMIX_NATIVE_RC_VERSION -ceq '0.5.0-beta.19'
+          $beta20 = $env:ARMIX_NATIVE_RC_VERSION -ceq '0.5.0-beta.20'
+          $beta19 = $env:ARMIX_NATIVE_RC_VERSION -cin @('0.5.0-beta.19','0.5.0-beta.20')
           $extraTargets = @()
           if ($beta19) {
             $expected += @('SessionFxCaptureTransaction','BrowserPcmContinuity','BrowserPcmRcDriftJitterLongSoak','IndependentClockASRCDriftJitterSoak','NonDestructiveAudioSetupRetainsMixerDocument','NativeDeviceApplyPinValidationAndRollbackEvidence')
             $extraTargets += @('ARMixSessionFxCaptureTransactionTests','ARMixBrowserPcmTests','ARMixVirtualClockSoakTests','ARMixDeviceSessionTransitionTests','ARMixDeviceApplyCoordinatorTests','ARMixApplicationInputCaptureTest')
+          }
+          if ($beta20) {
+            $expected += 'NativeGraphLatencyAlignedFanInAndHardwarePCM'
+            $extraTargets += 'ARMixLatencyCompensationTests'
           }
           $selection = '^(' + ($expected -join '|') + ')$'
           $evidence = Join-Path $PWD $(if ($beta19) { 'beta19-reliability-evidence' } else { 'beta18-fx-evidence' })
@@ -568,6 +573,7 @@ jobs:
             $receipt.scope = 'TARGETED_TWELVE_P0_CTESTS_NOT_FULL_CTEST'
             $receipt.applicationInput = $applicationInput
           }
+          if ($beta20) { $receipt.scope = 'TARGETED_THIRTEEN_P0_CTESTS_NOT_FULL_CTEST' }
           $receipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence 'receipt.json') -Encoding utf8
       - name: Store exact Beta18 FX CTest evidence
         if: ${{ always() && needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.18' }}
@@ -578,10 +584,10 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Store exact Beta19 P0 reliability CTest evidence
-        if: ${{ always() && needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.19' }}
+        if: ${{ always() && (needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.19' || needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.20') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Beta19-exact-P0-CTest-${{ github.event.pull_request.head.sha }}
+          name: ${{ needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.20' && 'Beta20-exact-P0-CTest-' || 'Beta19-exact-P0-CTest-' }}${{ github.event.pull_request.head.sha }}
           path: beta19-reliability-evidence/
           if-no-files-found: error
           retention-days: 30
@@ -676,14 +682,14 @@ jobs:
           name: native-cef-sdk-transport
           path: ${{ runner.temp }}/native-cef-sdk
       - name: Acquire and preserve authenticated upstream Brave profile
-        if: ${{ github.head_ref != 'qualification/native-standard-cef-field' && github.head_ref != 'qualification/native-windows-beta12' && github.head_ref != 'qualification/native-windows-beta13' && github.head_ref != 'qualification/native-windows-beta14' && github.head_ref != 'qualification/native-windows-beta15' && github.head_ref != 'qualification/native-windows-beta16' && github.head_ref != 'qualification/native-windows-beta18' && github.head_ref != 'qualification/native-windows-beta19' }}
+        if: ${{ github.head_ref != 'qualification/native-standard-cef-field' && github.head_ref != 'qualification/native-windows-beta12' && github.head_ref != 'qualification/native-windows-beta13' && github.head_ref != 'qualification/native-windows-beta14' && github.head_ref != 'qualification/native-windows-beta15' && github.head_ref != 'qualification/native-windows-beta16' && github.head_ref != 'qualification/native-windows-beta18' && github.head_ref != 'qualification/native-windows-beta19' && github.head_ref != 'qualification/native-windows-beta20' }}
         timeout-minutes: 6
         shell: pwsh
         run: |
           & "$PWD/tools/browser-source-probe/ad_filter/prepare_signed_brave_profile.ps1" -WorkDirectory (Join-Path $env:RUNNER_TEMP 'armix-brave-production')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify SDK and build pinned ad-filter dependency
-        if: ${{ github.head_ref != 'qualification/native-standard-cef-field' && github.head_ref != 'qualification/native-windows-beta12' && github.head_ref != 'qualification/native-windows-beta13' && github.head_ref != 'qualification/native-windows-beta14' && github.head_ref != 'qualification/native-windows-beta15' && github.head_ref != 'qualification/native-windows-beta16' && github.head_ref != 'qualification/native-windows-beta18' && github.head_ref != 'qualification/native-windows-beta19' }}
+        if: ${{ github.head_ref != 'qualification/native-standard-cef-field' && github.head_ref != 'qualification/native-windows-beta12' && github.head_ref != 'qualification/native-windows-beta13' && github.head_ref != 'qualification/native-windows-beta14' && github.head_ref != 'qualification/native-windows-beta15' && github.head_ref != 'qualification/native-windows-beta16' && github.head_ref != 'qualification/native-windows-beta18' && github.head_ref != 'qualification/native-windows-beta19' && github.head_ref != 'qualification/native-windows-beta20' }}
         env:
           ARMIX_BRAVE_EXPECT_STANDARD: '1'
         timeout-minutes: 16
@@ -713,7 +719,7 @@ jobs:
             Add-Content -LiteralPath $notices -Encoding utf8 -Value "Exact filter data: AD-FILTER-SOURCES.zip; manifest SHA256 $env:ARMIX_BRAVE_DOCUMENT_PROFILE_SHA256"
           } finally { Pop-Location }
       - name: Compile BrowserRuntime and run Windows viewport smoke
-        if: ${{ github.head_ref != 'qualification/native-standard-cef-field' && github.head_ref != 'qualification/native-windows-beta12' && github.head_ref != 'qualification/native-windows-beta13' && github.head_ref != 'qualification/native-windows-beta14' && github.head_ref != 'qualification/native-windows-beta15' && github.head_ref != 'qualification/native-windows-beta16' && github.head_ref != 'qualification/native-windows-beta18' && github.head_ref != 'qualification/native-windows-beta19' }}
+        if: ${{ github.head_ref != 'qualification/native-standard-cef-field' && github.head_ref != 'qualification/native-windows-beta12' && github.head_ref != 'qualification/native-windows-beta13' && github.head_ref != 'qualification/native-windows-beta14' && github.head_ref != 'qualification/native-windows-beta15' && github.head_ref != 'qualification/native-windows-beta16' && github.head_ref != 'qualification/native-windows-beta18' && github.head_ref != 'qualification/native-windows-beta19' && github.head_ref != 'qualification/native-windows-beta20' }}
         timeout-minutes: 12
         shell: pwsh
         run: |
@@ -762,7 +768,7 @@ jobs:
           python scripts/stage_browser_workspace.py --sdk $cef --build $dir --dist runtime-stage --source $env:EXPECTED_SOURCE_SHA --sdk-sha $env:CEF_SDK_SHA256 --receipt browser-workspace-receipt.json --ad-filter-notices $notices --brave-source-archive $env:ARMIX_BRAVE_PROFILE_ARCHIVE --brave-profile-sha $env:ARMIX_BRAVE_DOCUMENT_PROFILE_SHA256
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build and qualify standard CEF browser without optional Shields modules
-        if: ${{ github.head_ref == 'qualification/native-standard-cef-field' || github.head_ref == 'qualification/native-windows-beta12' || github.head_ref == 'qualification/native-windows-beta13' || github.head_ref == 'qualification/native-windows-beta14' || github.head_ref == 'qualification/native-windows-beta15' || github.head_ref == 'qualification/native-windows-beta16' || github.head_ref == 'qualification/native-windows-beta18' || github.head_ref == 'qualification/native-windows-beta19' }}
+        if: ${{ github.head_ref == 'qualification/native-standard-cef-field' || github.head_ref == 'qualification/native-windows-beta12' || github.head_ref == 'qualification/native-windows-beta13' || github.head_ref == 'qualification/native-windows-beta14' || github.head_ref == 'qualification/native-windows-beta15' || github.head_ref == 'qualification/native-windows-beta16' || github.head_ref == 'qualification/native-windows-beta18' || github.head_ref == 'qualification/native-windows-beta19' || github.head_ref == 'qualification/native-windows-beta20' }}
         timeout-minutes: 12
         shell: pwsh
         run: |
@@ -841,7 +847,7 @@ jobs:
           $app = Get-Content -LiteralPath dist/BUILD_PROVENANCE.json -Raw | ConvertFrom-Json
           $path = 'runtime-incoming/CEF_RUNTIME_PROVENANCE.json'
           $cef = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
-          $standard = $env:GITHUB_HEAD_REF -cin @('qualification/native-windows-beta12','qualification/native-windows-beta13','qualification/native-windows-beta14','qualification/native-windows-beta15','qualification/native-windows-beta16','qualification/native-windows-beta18','qualification/native-windows-beta19')
+          $standard = $env:GITHUB_HEAD_REF -cin @('qualification/native-windows-beta12','qualification/native-windows-beta13','qualification/native-windows-beta14','qualification/native-windows-beta15','qualification/native-windows-beta16','qualification/native-windows-beta18','qualification/native-windows-beta19','qualification/native-windows-beta20')
           if ($standard) {
             if ($cef.workspaceReceipt.adFilterBraveStandardProfile -ne $false -or
                 $cef.workspaceReceipt.adFilterTogglePreservedPcm -ne $false -or
