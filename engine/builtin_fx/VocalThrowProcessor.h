@@ -118,6 +118,7 @@ public:
             const auto revision=gridRevision_.load(std::memory_order_relaxed);
             anchor=gridAnchor_.load(std::memory_order_relaxed);
             interval=musicInterval_.load(std::memory_order_relaxed);
+            std::atomic_thread_fence(std::memory_order_acquire);
             const auto v1=gridVersion_.load(std::memory_order_acquire);
             valid=v0==v1 && block.epoch==epoch &&
                   block.revision==revision && interval>0;
@@ -182,6 +183,7 @@ public:
                           std::uint64_t epoch,
                           std::uint64_t revision) noexcept {
         gridVersion_.fetch_add(1,std::memory_order_acq_rel); // odd, unstable
+        std::atomic_thread_fence(std::memory_order_acq_rel);
         publishMusicBpm(bpm);
         gridAnchor_.store(bpm>=60.f&&bpm<=200.f?anchorFrame:0,
                           std::memory_order_relaxed);

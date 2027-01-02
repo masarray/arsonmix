@@ -89,6 +89,7 @@ public:
         for(std::size_t i=0;i<values.size();++i)
             values[i]=bandValues_[i]->load(std::memory_order_relaxed);
         const float levelDb=levelValue_->load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
         const auto after=presetWriteSeq_.load(std::memory_order_acquire);
         if(before!=after||(after&1u)!=0u)return;
         for(std::size_t i=0;i<values.size();++i)
@@ -130,8 +131,9 @@ public:
         if(before&1u)return false;
         for(auto* value:bandValues_)
             if(value->load(std::memory_order_relaxed)!=0.f)return false;
-        if(levelValue_->load(std::memory_order_relaxed)!=0.f||
-           presetWriteSeq_.load(std::memory_order_acquire)!=before||
+        if(levelValue_->load(std::memory_order_relaxed)!=0.f)return false;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if(presetWriteSeq_.load(std::memory_order_acquire)!=before||
            !queuedGeq_.empty())return false;
         float peak=0.f;
         if(!core_.tryUnityPeak(left,right,static_cast<std::size_t>(frames),peak))return false;
@@ -249,6 +251,7 @@ public:
         // CONTROL thread only. Two atomic increments fence one committed
         // 31-band target array; realtime skips incomplete batches.
         presetWriteSeq_.fetch_add(1u,std::memory_order_acq_rel);
+        std::atomic_thread_fence(std::memory_order_acq_rel);
         for(std::size_t i=0;i<values.size();++i)
             setBandFromUi(i,values[i]);
         setLevelFromUi(levelDb);
