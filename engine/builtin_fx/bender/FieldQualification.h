@@ -142,10 +142,20 @@ static void runFluxFieldQualification(const juce::File& out,const juce::String& 
             dynamic_cast<BenderProcessor*>((*healthy)->processor.get())!=nullptr,"only failed FX held");
         juce::MemoryBlock saved;require((*failed)->captureLiveState(saved)&&saved==bad.bytes,"failed state retained byte exact");
         std::array<float,480> l{},r{};l.fill(.25f);r.fill(.25f);
-        (*failed)->render(l.data(),r.data(),480);
+        // Match the native publisher's role-aware dispatch. Calling the
+        // bare instance omits serial authorization and deliberately fails closed.
+        require((*failed)->restoreMode==LiveChannelFxGraph::RestoreMode::dryOnSerial,
+                "failed serial slot retains dry restore mode");
+        DynamicChannelFxLeaseBank::renderForRole(bank.get(),{1},l.data(),r.data(),480,ChannelRole::input);
         require(std::all_of(l.begin(),l.end(),[](float v){return v==.25f;})&&
                 std::all_of(r.begin(),r.end(),[](float v){return v==.25f;}),
                 "active failed serial slot preserves PCM");
+        // A return must not leak dry PCM even if a retained lease originated
+        // on a serial input. Check the same dispatcher with a non-serial role.
+        DynamicChannelFxLeaseBank::renderForRole(bank.get(),{1},l.data(),r.data(),480,ChannelRole::fxReturn);
+        require(std::all_of(l.begin(),l.end(),[](float v){return v==0.f;})&&
+                std::all_of(r.begin(),r.end(),[](float v){return v==0.f;}),
+                "non-serial dispatch remains silent");
         require(!(*failed)->bypassRequested.load(std::memory_order_acquire),
                 "fallback does not rewrite saved bypass intent");
         auto original=std::make_shared<const juce::MemoryBlock>(bad.bytes);
