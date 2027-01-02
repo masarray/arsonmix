@@ -42,7 +42,7 @@ jobs:
     # A normal source push must not compile JUCE or package Windows.
     if: ${{ (github.event.pull_request.number == 1049 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feature/native-svg-mixer-visual-parity') ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'feature/native-sof-send-mix') ||
-            (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && (github.head_ref == 'qualification/native-windows-beta7' || github.head_ref == 'qualification/native-windows-beta8' || github.head_ref == 'qualification/native-windows-beta9' || github.head_ref == 'qualification/native-windows-beta10' || github.head_ref == 'qualification/native-windows-beta11' || github.head_ref == 'qualification/native-windows-beta12' || github.head_ref == 'qualification/native-windows-beta13')) ||
+            (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && (github.head_ref == 'qualification/native-windows-beta7' || github.head_ref == 'qualification/native-windows-beta8' || github.head_ref == 'qualification/native-windows-beta9' || github.head_ref == 'qualification/native-windows-beta10' || github.head_ref == 'qualification/native-windows-beta11' || github.head_ref == 'qualification/native-windows-beta12' || github.head_ref == 'qualification/native-windows-beta13' || github.head_ref == 'qualification/native-windows-beta14' || github.head_ref == 'qualification/native-windows-beta15' || github.head_ref == 'qualification/native-windows-beta16' || github.head_ref == 'qualification/native-windows-beta18' || github.head_ref == 'qualification/native-windows-beta19')) ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'qualification/native-app-browser-field') ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'qualification/native-standard-cef-field') ||
             (github.repository == 'masarray/arsonmix' && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'main' && github.head_ref == 'qualification/browser-brave-standard-field') ||
@@ -100,7 +100,7 @@ jobs:
             printf '%s\n' native_rc=false requested=true "browser=$browser" installer=false menu=false >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [[ "$GITHUB_HEAD_REF" == qualification/native-windows-beta7 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta8 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta9 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta10 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta11 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta12 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta13 ]]; then
+          if [[ "$GITHUB_HEAD_REF" == qualification/native-windows-beta7 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta8 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta9 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta10 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta11 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta12 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta13 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta14 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta15 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta16 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta18 || "$GITHUB_HEAD_REF" == qualification/native-windows-beta19 ]]; then
             beta="${GITHUB_HEAD_REF##*beta}"
             [[ "$subject" == *"[native-windows-beta${beta}-rc]"* ]]
             printf '%s\n' native_rc=true "native_rc_version=0.5.0-beta.${beta}" requested=true browser=true installer=true menu=false >> "$GITHUB_OUTPUT"
@@ -138,6 +138,26 @@ jobs:
             *'[native-menu-raster]'*) echo 'menu=true' >> "$GITHUB_OUTPUT" ;;
             *) echo 'menu=false' >> "$GITHUB_OUTPUT" ;;
           esac
+
+      - name: Preflight all selected FIELD source contracts before native compilation
+        if: ${{ steps.cutover.outputs.requested == 'true' || steps.cutover.outputs.browser == 'true' }}
+        shell: bash
+        env:
+          BUILD_APP: ${{ steps.cutover.outputs.requested }}
+          BUILD_BROWSER: ${{ steps.cutover.outputs.browser }}
+        run: |
+          set -euo pipefail
+          if [[ "$BUILD_APP" == true ]]; then
+            node --test tests/approved_native_m2_contract.test.cjs tests/fx_drag_reorder_contract_test.mjs tests/main_v08_native_integration_test.mjs tests/native_svg_browser_parity_contract.test.mjs tests/native_svg_fx_editor_parity_contract.test.mjs
+          fi
+          if [[ "$BUILD_BROWSER" == true ]]; then
+            node --test tests/browser_webview_source_contract.test.cjs tests/browser_media_toggle_contract.test.mjs tests/browser_youtube_standard.test.mjs
+          fi
+      - name: Validate versioned installer contract before RC compilation
+        if: ${{ steps.cutover.outputs.installer == 'true' }}
+        run: |
+          node --test tests/native_svg_installer_preview_contract.test.mjs tests/native_windows_public_profile_contract.test.mjs
+          python3 -m unittest discover -s scripts/tests -p test_windows_spatial_fx_packaging.py
   native-hardware:
     needs: cutover-request
     if: ${{ needs.cutover-request.outputs.requested == 'true' || needs.cutover-request.outputs.menu == 'true' }}
@@ -314,7 +334,7 @@ jobs:
     needs: [cutover-request, native-hardware]
     if: ${{ needs.cutover-request.outputs.requested == 'true' && needs.native-hardware.result == 'success' }}
     runs-on: windows-2022
-    timeout-minutes: 40
+    timeout-minutes: ${{ needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.19' && 90 || needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.18' && 85 || 40 }}
     env:
       EXPECTED_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
       # Enables the opt-in audition only in this exact-branch FIELD job.
@@ -364,7 +384,7 @@ jobs:
         run: |
           $source = Get-Content -LiteralPath third_party/JUCE/modules/juce_events/messages/juce_ApplicationBase.cpp -Raw
           if (!$source.Contains('appLock ("juceAppLock_" + appName)') -or !$source.Contains('if (appLock.enter (0))')) { throw 'NATIVE_MIXER_SHARED_LOCK_CONTRACT_CHANGED' }
-      - name: Configure exact native pilot Release x64 (app only)
+      - name: Configure exact native pilot Release x64 (Beta18/Beta19 targeted tests only)
         shell: pwsh
         run: |
           if ($env:ARMIX_NATIVE_BETA7_RC -ceq 'true') {
@@ -372,13 +392,15 @@ jobs:
             # Each Actions step starts a new PowerShell process. Keep private FIELD
             # disabled for the later independent package/inventory checks as well.
             'FIELD_PREVIEW=' >> $env:GITHUB_ENV
-            cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/NativeWindowsPublicCache.cmake -DARMIX_NATIVE_WINDOWS_RC=ON -DBUILD_TESTING=OFF "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+            $testFlag = if ($env:ARMIX_NATIVE_RC_VERSION -cin @('0.5.0-beta.18','0.5.0-beta.19')) { 'ON' } else { 'OFF' }
+            cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/NativeWindowsPublicCache.cmake -DARMIX_NATIVE_WINDOWS_RC=ON "-DBUILD_TESTING=$testFlag" "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
           } else {
             cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" -DARMIX_NATIVE_WEBVIEW_FREE=ON -DARMIX_BROWSER_WORKSPACE=ON -DBUILD_TESTING=OFF -DARMIX_NATIVE_MIXER_PILOT=ON -DARMIX_NATIVE_MIXER_PRIMARY=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_IMMERSIB_NATURAL_BALANCE_FIELD=OFF -DARMIX_SONKU_APPROVED_P99_MAIN=ON -DARMIX_SONKU_NATIVE_GUI_PILOT=ON -DARMIX_NATIVE_ANTIVALS_CANDIDATE=ON "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $cache = @(Get-Content -LiteralPath build/CMakeCache.txt -Encoding UTF8)
-          foreach ($flag in @('BUILD_TESTING:BOOL=OFF','ARMIX_NATIVE_MIXER_PILOT:BOOL=ON','ARMIX_NATIVE_MIXER_PRIMARY:BOOL=ON','ARMIX_NATIVE_WEBVIEW_FREE:BOOL=ON','ARMIX_BROWSER_WORKSPACE:BOOL=ON','ARMIX_IMMERSIB_RELEASE_CANDIDATE:BOOL=ON','ARMIX_SONKU_APPROVED_P99_MAIN:BOOL=ON','ARMIX_IMMERSIB_STAGE_MONITOR_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_MUSICAL_EQ_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD:BOOL=OFF')) {
+          $expectedTesting = if ($env:ARMIX_NATIVE_BETA7_RC -ceq 'true' -and $env:ARMIX_NATIVE_RC_VERSION -cin @('0.5.0-beta.18','0.5.0-beta.19')) { 'BUILD_TESTING:BOOL=ON' } else { 'BUILD_TESTING:BOOL=OFF' }
+          foreach ($flag in @($expectedTesting,'ARMIX_NATIVE_MIXER_PILOT:BOOL=ON','ARMIX_NATIVE_MIXER_PRIMARY:BOOL=ON','ARMIX_NATIVE_WEBVIEW_FREE:BOOL=ON','ARMIX_BROWSER_WORKSPACE:BOOL=ON','ARMIX_IMMERSIB_RELEASE_CANDIDATE:BOOL=ON','ARMIX_SONKU_APPROVED_P99_MAIN:BOOL=ON','ARMIX_IMMERSIB_STAGE_MONITOR_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_MUSICAL_EQ_RESEARCH:BOOL=ON','ARMIX_IMMERSIB_NATURAL_BALANCE_FIELD:BOOL=OFF')) {
             if ($flag -notin $cache) { throw "NATIVE_FIELD_CONFIG_MISMATCH: $flag" }
           }
           if (Test-Path -LiteralPath build/approved_gui) { throw 'NATIVE_SVG_FIELD_LEGACY_GUI_STAGED' }
@@ -436,6 +458,133 @@ jobs:
         run: |
           & ./scripts/verify_native_mixer_normal_launch.ps1 -OutputDir dist -EvidenceDir native-startup-evidence -ExpectedSha $env:EXPECTED_SOURCE_SHA -NativeSvgField
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # The no-argument startup fixture requires a genuinely absent machine
+      # AppData tree. Real VST scan/crash tests legitimately create its
+      # quarantine directory; run them only after startup has finished.
+      # No machine or user-data deletion, and the downstream Setup job starts
+      # on a separate hosted runner. Portable upload remains gated on all mandatory selected tests.
+      - name: Qualify the exact Windows Beta18 FX persistence and Beta19 P0 reliability
+        if: ${{ needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.18' || needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.19' }}
+        shell: pwsh
+        run: |
+          $expected = @('NativePluginCatalogScanFolderPersistence','P0DynamicMixerSessionDocumentAndCrashSafeRecovery','P0LivePortableMixerSaveOverwriteAndRecovery','WavesVst3IdentityAndStartupCrashRecovery','Vst3WaveShellHostContextOrderingFixture','ProductVst3RuntimeProcessStateHangCrash')
+          $beta19 = $env:ARMIX_NATIVE_RC_VERSION -ceq '0.5.0-beta.19'
+          $extraTargets = @()
+          if ($beta19) {
+            $expected += @('SessionFxCaptureTransaction','BrowserPcmContinuity','BrowserPcmRcDriftJitterLongSoak','IndependentClockASRCDriftJitterSoak','NonDestructiveAudioSetupRetainsMixerDocument','NativeDeviceApplyPinValidationAndRollbackEvidence')
+            $extraTargets += @('ARMixSessionFxCaptureTransactionTests','ARMixBrowserPcmTests','ARMixVirtualClockSoakTests','ARMixDeviceSessionTransitionTests','ARMixDeviceApplyCoordinatorTests','ARMixApplicationInputCaptureTest')
+          }
+          $selection = '^(' + ($expected -join '|') + ')$'
+          $evidence = Join-Path $PWD $(if ($beta19) { 'beta19-reliability-evidence' } else { 'beta18-fx-evidence' })
+          New-Item -ItemType Directory -Force -Path $evidence | Out-Null
+          # The full package verifier already passed before notices were added.
+          # Fingerprint the complete staged directory, including final license
+          # notices, before building and running any fixture. Never follow links.
+          function Get-Beta18DistFingerprint {
+            $distRoot = Get-Item -LiteralPath dist -Force
+            if (!$distRoot.PSIsContainer -or ($distRoot.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'BETA18_DIST_ROOT_UNSAFE' }
+            $items = @(Get-ChildItem -LiteralPath $distRoot.FullName -Recurse -Force | Sort-Object -Property FullName -CaseSensitive)
+            if ($items.Count -eq 0) { throw 'BETA18_DIST_INVENTORY_EMPTY' }
+            $inventory = @(foreach ($item in $items) {
+              if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "BETA18_DIST_REPARSE_POINT: $($item.FullName)" }
+              $relative = [IO.Path]::GetRelativePath($distRoot.FullName,$item.FullName).Replace('\','/')
+              if ($item.PSIsContainer) {
+                [ordered]@{ path=$relative; kind='directory'; size=0; sha256='' }
+              } else {
+                [ordered]@{ path=$relative; kind='file'; size=$item.Length; sha256=(Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+              }
+            })
+            ConvertTo-Json -InputObject $inventory -Depth 4 -Compress
+          }
+          $distBefore = Get-Beta18DistFingerprint
+          $distBeforePath = Join-Path $evidence 'dist-before.json'
+          $distBefore | Set-Content -LiteralPath $distBeforePath -Encoding utf8NoBOM -NoNewline
+          cmake --build build --config Release --parallel 2 --target ARMixDurableMixerSessionTests ARMixPluginCatalogTests ARMixVst3StartupSafetyTests runtime_vst3_process_test @extraTargets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $listed = ctest --test-dir build -C Release --show-only=json-v1 -R $selection
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $listed | Set-Content -LiteralPath (Join-Path $evidence 'selected-tests.json') -Encoding utf8
+          $names = @(($listed | Out-String | ConvertFrom-Json).tests | ForEach-Object { $_.name })
+          if ($names.Count -ne $expected.Count -or @(Compare-Object -ReferenceObject $expected -DifferenceObject $names -CaseSensitive).Count -ne 0) { throw 'NATIVE_RC_EXACT_SELECTED_TESTS_REQUIRED' }
+          $junit = Join-Path $evidence 'results.xml'
+          ctest --test-dir build -C Release --output-on-failure --output-junit $junit -R $selection
+          $result = $LASTEXITCODE
+          if (Test-Path -LiteralPath build/Testing/Temporary/LastTest.log) {
+            Copy-Item -LiteralPath build/Testing/Temporary/LastTest.log -Destination $evidence
+          }
+          if ($result -ne 0) { exit $result }
+          if (!(Test-Path -LiteralPath $junit -PathType Leaf)) { throw 'BETA18_FX_RESULTS_MISSING' }
+          [xml]$report = Get-Content -LiteralPath $junit -Raw
+          $cases = @($report.SelectNodes('//testcase'))
+          if ($cases.Count -ne $expected.Count -or @($report.SelectNodes('//testcase/failure | //testcase/error | //testcase/skipped')).Count -ne 0) { throw 'NATIVE_RC_SELECTED_RESULTS_INCOMPLETE' }
+          $resultNames = @($cases | ForEach-Object { $_.name })
+          if (@(Compare-Object -ReferenceObject $expected -DifferenceObject $resultNames -CaseSensitive).Count -ne 0) { throw 'BETA18_FX_RESULTS_MISMATCH' }
+          $applicationInput = 'NOT_SELECTED'
+          if ($beta19) {
+            # Always compile the actual MSVC process-loopback backend. Hosted
+            # runners are not guaranteed a physical playback endpoint; its
+            # documented CTest SKIP_RETURN_CODE 77 is not accepted as a pass.
+            # A real replay failure, an absent JUnit case or any other skip
+            # reason is a qualification failure.
+            $appJUnit = Join-Path $evidence 'application-process-results.xml'
+            ctest --test-dir build -C Release --output-on-failure --output-junit $appJUnit -R '^ApplicationInputProcessIsolation$'
+            $appResult = $LASTEXITCODE
+            if (Test-Path -LiteralPath build/Testing/Temporary/LastTest.log) {
+              Copy-Item -LiteralPath build/Testing/Temporary/LastTest.log -Destination (Join-Path $evidence 'ApplicationProcessLastTest.log')
+            }
+            if ($appResult -ne 0) { exit $appResult }
+            if (!(Test-Path -LiteralPath $appJUnit -PathType Leaf)) { throw 'BETA19_APPLICATION_RESULTS_MISSING' }
+            [xml]$appReport = Get-Content -LiteralPath $appJUnit -Raw
+            $appCases = @($appReport.SelectNodes('//testcase'))
+            if ($appCases.Count -ne 1 -or $appCases[0].name -cne 'ApplicationInputProcessIsolation' -or @($appReport.SelectNodes('//testcase/failure | //testcase/error')).Count -ne 0) { throw 'BETA19_APPLICATION_RESULTS_INVALID' }
+            $appSkipped = @($appReport.SelectNodes('//testcase/skipped'))
+            if ($appSkipped.Count -eq 1) {
+              $appOutput = [string]$appCases[0].InnerText
+              $appLog = Join-Path $evidence 'ApplicationProcessLastTest.log'
+              if (Test-Path -LiteralPath $appLog -PathType Leaf) { $appOutput += (Get-Content -LiteralPath $appLog -Raw) }
+              if ($appOutput -notmatch 'No Windows playback endpoint; process-isolation replay not run\.|This test requires Windows build 20348\+ and WASAPI process loopback\.') { throw 'BETA19_APPLICATION_UNEXPECTED_SKIP' }
+              $applicationInput = 'NOT_RUN_NO_SUPPORTED_HOST_ENDPOINT'
+            } elseif ($appSkipped.Count -eq 0 -and [string]$appCases[0].InnerText -match 'PASS process-only capture, channel separation, PID reuse, and async Stop') {
+              $applicationInput = 'PASS_PROCESS_ISOLATION'
+            } else {
+              throw 'BETA19_APPLICATION_RESULT_UNPROVEN'
+            }
+          }
+          # Tests use the native machine-local scan quarantine and the build
+          # application, not the staged package. Prove the shipped application
+          # remains byte-identical to the actual app exercised by the worker.
+          $manifest = Get-Content -LiteralPath dist/BUILD_PROVENANCE.json -Raw -Encoding UTF8 | ConvertFrom-Json
+          $stagedExe = Join-Path 'dist' $manifest.executable
+          $buildExe = 'build/ARMixConsole_artefacts/Release/AR MIX Studio.exe'
+          foreach ($exe in @($stagedExe,$buildExe)) {
+            if (!(Test-Path -LiteralPath $exe -PathType Leaf) -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $manifest.exeSha256) { throw 'BETA18_FX_QUALIFIED_APP_PAYLOAD_CHANGED' }
+          }
+          $distAfter = Get-Beta18DistFingerprint
+          $distAfter | Set-Content -LiteralPath (Join-Path $evidence 'dist-after.json') -Encoding utf8NoBOM -NoNewline
+          if ($distAfter -cne $distBefore) { throw 'BETA18_FX_QUALIFIED_DIST_INVENTORY_CHANGED' }
+          $inventoryHash = (Get-FileHash -LiteralPath $distBeforePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $receipt = @{ sourceCommit=$env:EXPECTED_SOURCE_SHA; exeSha256=$manifest.exeSha256; distInventorySha256=$inventoryHash; tests=$resultNames; pass=$true; scope='TARGETED_SIX_FX_CTESTS_NOT_FULL_CTEST' }
+          if ($beta19) {
+            $receipt.scope = 'TARGETED_TWELVE_P0_CTESTS_NOT_FULL_CTEST'
+            $receipt.applicationInput = $applicationInput
+          }
+          $receipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence 'receipt.json') -Encoding utf8
+      - name: Store exact Beta18 FX CTest evidence
+        if: ${{ always() && needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.18' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Beta18-exact-FX-CTest-${{ github.event.pull_request.head.sha }}
+          path: beta18-fx-evidence/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Store exact Beta19 P0 reliability CTest evidence
+        if: ${{ always() && needs.cutover-request.outputs.native_rc_version == '0.5.0-beta.19' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Beta19-exact-P0-CTest-${{ github.event.pull_request.head.sha }}
+          path: beta19-reliability-evidence/
+          if-no-files-found: error
+          retention-days: 30
       - name: Store actual Windows native startup receipt and raster
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -527,14 +676,14 @@ jobs:
           name: native-cef-sdk-transport
           path: ${{ runner.temp }}/native-cef-sdk
       - name: Acquire and preserve authenticated upstream Brave profile
-        if: ${{ github.head_ref != 'qualification/native-standard-cef-field' && github.head_ref != 'qualification/native-windows-beta12' && github.head_ref != 'qualification/native-windows-beta13' }}
+        if: ${{ github.head_ref != 'qualification/native-standard-cef-field' && github.head_ref != 'qualification/native-windows-beta12' && github.head_ref != 'qualification/native-windows-beta13' && github.head_ref != 'qualification/native-windows-beta14' && github.head_ref != 'qualification/native-windows-beta15' && github.head_ref != 'qualification/native-windows-beta16' && github.head_ref != 'qualification/native-windows-beta18' && github.head_ref != 'qualification/native-windows-beta19' }}
         timeout-minutes: 6
         shell: pwsh
         run: |
           & "$PWD/tools/browser-source-probe/ad_filter/prepare_signed_brave_profile.ps1" -WorkDirectory (Join-Path $env:RUNNER_TEMP 'armix-brave-production')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify SDK and build pinned ad-filter dependency
-        if: ${{ github.head_ref != 'qualification/native-standard-cef-field' && github.head_ref != 'qualification/native-windows-beta12' && github.head_ref != 'qualification/native-windows-beta13' }}
+        if: ${{ github.head_ref != 'qualification/native-standard-cef-field' && github.head_ref != 'qualification/native-windows-beta12' && github.head_ref != 'qualification/native-windows-beta13' && github.head_ref != 'qualification/native-windows-beta14' && github.head_ref != 'qualification/native-windows-beta15' && github.head_ref != 'qualification/native-windows-beta16' && github.head_ref != 'qualification/native-windows-beta18' && github.head_ref != 'qualification/native-windows-beta19' }}
         env:
           ARMIX_BRAVE_EXPECT_STANDARD: '1'
         timeout-minutes: 16
@@ -564,7 +713,7 @@ jobs:
             Add-Content -LiteralPath $notices -Encoding utf8 -Value "Exact filter data: AD-FILTER-SOURCES.zip; manifest SHA256 $env:ARMIX_BRAVE_DOCUMENT_PROFILE_SHA256"
           } finally { Pop-Location }
       - name: Compile BrowserRuntime and run Windows viewport smoke
-        if: ${{ github.head_ref != 'qualification/native-standard-cef-field' && github.head_ref != 'qualification/native-windows-beta12' && github.head_ref != 'qualification/native-windows-beta13' }}
+        if: ${{ github.head_ref != 'qualification/native-standard-cef-field' && github.head_ref != 'qualification/native-windows-beta12' && github.head_ref != 'qualification/native-windows-beta13' && github.head_ref != 'qualification/native-windows-beta14' && github.head_ref != 'qualification/native-windows-beta15' && github.head_ref != 'qualification/native-windows-beta16' && github.head_ref != 'qualification/native-windows-beta18' && github.head_ref != 'qualification/native-windows-beta19' }}
         timeout-minutes: 12
         shell: pwsh
         run: |
@@ -613,7 +762,7 @@ jobs:
           python scripts/stage_browser_workspace.py --sdk $cef --build $dir --dist runtime-stage --source $env:EXPECTED_SOURCE_SHA --sdk-sha $env:CEF_SDK_SHA256 --receipt browser-workspace-receipt.json --ad-filter-notices $notices --brave-source-archive $env:ARMIX_BRAVE_PROFILE_ARCHIVE --brave-profile-sha $env:ARMIX_BRAVE_DOCUMENT_PROFILE_SHA256
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build and qualify standard CEF browser without optional Shields modules
-        if: ${{ github.head_ref == 'qualification/native-standard-cef-field' || github.head_ref == 'qualification/native-windows-beta12' || github.head_ref == 'qualification/native-windows-beta13' }}
+        if: ${{ github.head_ref == 'qualification/native-standard-cef-field' || github.head_ref == 'qualification/native-windows-beta12' || github.head_ref == 'qualification/native-windows-beta13' || github.head_ref == 'qualification/native-windows-beta14' || github.head_ref == 'qualification/native-windows-beta15' || github.head_ref == 'qualification/native-windows-beta16' || github.head_ref == 'qualification/native-windows-beta18' || github.head_ref == 'qualification/native-windows-beta19' }}
         timeout-minutes: 12
         shell: pwsh
         run: |
@@ -692,7 +841,7 @@ jobs:
           $app = Get-Content -LiteralPath dist/BUILD_PROVENANCE.json -Raw | ConvertFrom-Json
           $path = 'runtime-incoming/CEF_RUNTIME_PROVENANCE.json'
           $cef = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
-          $standard = $env:GITHUB_HEAD_REF -cin @('qualification/native-windows-beta12','qualification/native-windows-beta13')
+          $standard = $env:GITHUB_HEAD_REF -cin @('qualification/native-windows-beta12','qualification/native-windows-beta13','qualification/native-windows-beta14','qualification/native-windows-beta15','qualification/native-windows-beta16','qualification/native-windows-beta18','qualification/native-windows-beta19')
           if ($standard) {
             if ($cef.workspaceReceipt.adFilterBraveStandardProfile -ne $false -or
                 $cef.workspaceReceipt.adFilterTogglePreservedPcm -ne $false -or

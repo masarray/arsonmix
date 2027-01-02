@@ -36,7 +36,7 @@ function node() {
 function card(platform) {
   const nodes={};
   for(const id of ['[data-release-link]','[data-release-state]','[data-link-label]',
-                   '[data-release-note]','[data-release-new]'])nodes[id]=node();
+                   '[data-release-note]','[data-release-new]','[data-release-date]'])nodes[id]=node();
   return {dataset:{platform},classList:{add(){},remove(){}},
     querySelector(sel){if(!nodes[sel])throw Error('bad selector '+sel);return nodes[sel];},
     nodes};
@@ -240,15 +240,132 @@ test('security hold prevents static, cached and live Windows download fallback',
 });
 
 
-test('Beta12 security floor rejects stale cached/live older Windows and wrong Beta12 digest', async()=>{
- const minimum='v0.5.0-beta.13';
+test('Beta16 security floor rejects stale cached/live older Windows and wrong Beta16 digest', async()=>{
+ const minimum='v0.5.0-beta.16';
  const old=local(4), result=await render(old,[release(5)],false,false,old,'en',null,false,minimum);
  assert.equal(result.cards[0].nodes['[data-release-link]'].href,undefined);
  const candidate=asset(minimum,'Windows-x64-Setup.exe');
  const asLocal={tag:minimum,name:candidate.name,size:candidate.size,sha256:'a'.repeat(64),url:candidate.browser_download_url,prerelease:true,publishedAt:'2026-12-23T08:20:00Z'};
  const wrong=await render(asLocal,[],true,false,null,'en',null,false,minimum);
  assert.equal(wrong.cards[0].nodes['[data-release-link]'].href,undefined);
- const exact={...asLocal,sha256:'4350b8beaffb38e4101d34723812a5cf0872205505ebe5cdab1b5e4a60bad1e9'};
+ const exact={...asLocal,sha256:'1cb305762221574ac5d38d6b351a3e8d64de97988695251b34423393d364dec5'};
  const correct=await render(exact,[release(5)],false,false,null,'en',null,false,minimum);
  assert.equal(correct.cards[0].nodes['[data-release-link]'].href,candidate.browser_download_url);
+});
+
+
+test('Beta14 native preview cards retain compatibility and notarization notes after live refresh', async()=>{
+  const old=tag(34),beta='v0.5.0-beta.14';
+  const candidate=release(34,['Linux-x86_64.tar.gz','macOS-universal.dmg']);
+  candidate.tag_name=beta;
+  candidate.assets=candidate.assets.map(a=>({...a,name:a.name.replaceAll(old,beta),browser_download_url:a.browser_download_url.replaceAll(old,beta)}));
+  for(const [lang,linux,mac] of [['en','Ubuntu 24.04','Not notarized'],['id','Ubuntu 24.04','Belum dinotarisi Apple']]){
+    const result=await render(null,[candidate],false,true,null,lang);
+    assert.ok(result.cards[1].nodes['[data-release-note]'].textContent.includes(linux));
+    assert.ok(result.cards[2].nodes['[data-release-note]'].textContent.includes(mac));
+  }
+});
+
+test('Beta16 native preview cards retain compatibility and notarization notes after live refresh', async()=>{
+  const old=tag(34),beta='v0.5.0-beta.16';
+  const candidate=release(34,['Linux-x86_64.tar.gz','macOS-universal.dmg']);
+  candidate.tag_name=beta;
+  candidate.assets=candidate.assets.map(a=>({...a,name:a.name.replaceAll(old,beta),browser_download_url:a.browser_download_url.replaceAll(old,beta)}));
+  for(const [lang,linux,mac] of [['en','Ubuntu 24.04','Not notarized'],['id','Ubuntu 24.04','Belum dinotarisi Apple']]){
+    const result=await render(null,[candidate],false,true,null,lang);
+    assert.ok(result.cards[1].nodes['[data-release-note]'].textContent.includes(linux));
+    assert.ok(result.cards[2].nodes['[data-release-note]'].textContent.includes(mac));
+  }
+});
+
+
+test('Beta17 native-only live refresh accepts exact-source OS receipts and keeps Windows separate', async()=>{
+  const old=tag(34),beta='v0.5.0-beta.17';
+  const candidate=release(34,['Linux-x86_64.tar.gz','macOS-universal.dmg']);
+  candidate.tag_name=beta;
+  candidate.target_commitish='4105366b03eb4f3070d473c81cc837e4d79c35d4';
+  candidate.prerelease=true;
+  candidate.assets=candidate.assets.map(a=>({...a,name:a.name.replaceAll(old,beta),browser_download_url:a.browser_download_url.replaceAll(old,beta)}));
+  const sidecar=candidate.assets.find(a=>a.name==='SHA256SUMS.txt');
+  assert.ok(sidecar);
+  candidate.assets=candidate.assets.filter(a=>a!==sidecar);
+  for(const name of ['SHA256SUMS-Linux.txt','SHA256SUMS-macOS.txt','RELEASE_TRUST-linux.json','RELEASE_TRUST-macos.json'])
+    candidate.assets.push({...sidecar,name,browser_download_url:'https://github.com/masarray/arsonmix/releases/download/'+beta+'/'+name});
+  const result=await render(null,[candidate],false,true,null,'en');
+  assert.ok(result.cards[1].nodes['[data-release-note]'].textContent.includes('Ubuntu 24.04'));
+  assert.ok(result.cards[2].nodes['[data-release-note]'].textContent.includes('Not notarized'));
+  assert.equal(result.cards[0].nodes['[data-release-link]'].href,undefined);
+  candidate.assets=candidate.assets.filter(a=>a.name!=='RELEASE_TRUST-macos.json');
+  const partial=await render(null,[candidate],false,true,null,'en');
+  assert.equal(partial.cards[2].nodes['[data-release-link]'].href,undefined);
+});
+
+test('Beta18 synchronized live refresh requires exact Windows and platform receipts', async()=>{
+  const old=tag(34),beta='v0.5.0-beta.18';
+  const candidate=release(34,['Windows-x64-Setup.exe','Linux-x86_64.tar.gz','macOS-universal.dmg']);
+  candidate.tag_name=beta;
+  candidate.target_commitish='e69d917573330e4532c0375e8d79beec0e539538';
+  candidate.prerelease=true;
+  candidate.assets=candidate.assets.map(a=>({...a,name:a.name.replaceAll(old,beta),browser_download_url:a.browser_download_url.replaceAll(old,beta)}));
+  const windows=candidate.assets.find(a=>a.name==='ArSonMix-'+beta+'-Windows-x64-Setup.exe');
+  windows.digest='sha256:f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f';
+  const sidecar=candidate.assets.find(a=>a.name==='SHA256SUMS.txt');
+  for(const name of ['SHA256SUMS-Linux.txt','SHA256SUMS-macOS.txt','RELEASE_TRUST-linux.json','RELEASE_TRUST-macos.json','CORRESPONDING_SOURCE.json','NATIVE_INSTALLER_MIGRATION.json','RELEASE_CUSTODY.json'])
+    candidate.assets.push({...sidecar,name,browser_download_url:'https://github.com/masarray/arsonmix/releases/download/'+beta+'/'+name});
+  const result=await render(null,[candidate],false,true,null,'en');
+  assert.ok(result.cards[0].nodes['[data-release-link]'].href.includes(beta));
+  assert.ok(result.cards[1].nodes['[data-release-note]'].textContent.includes('Ubuntu 24.04'));
+  assert.ok(result.cards[2].nodes['[data-release-note]'].textContent.includes('Not notarized'));
+  candidate.assets=candidate.assets.filter(a=>a.name!=='RELEASE_TRUST-macos.json');
+  const partial=await render(null,[candidate],false,true,null,'en');
+  assert.equal(partial.cards[2].nodes['[data-release-link]'].href,undefined);
+  windows.digest='sha256:'+'f'.repeat(64);
+  const corrupt=await render(null,[candidate],false,true,null,'en');
+  assert.equal(corrupt.cards[0].nodes['[data-release-link]'].href,undefined);
+  assert.equal(corrupt.cards[1].nodes['[data-release-link]'].href,undefined);
+});
+
+test('Beta19 synchronized live refresh requires exact Windows and platform receipts', async()=>{
+  const old=tag(34),beta='v0.5.0-beta.19';
+  const candidate=release(34,['Windows-x64-Setup.exe','Linux-x86_64.tar.gz','macOS-universal.dmg']);
+  candidate.tag_name=beta;
+  candidate.target_commitish='f84d8953051905c51b3686507a317512fe02f84f';
+  candidate.prerelease=true;
+  candidate.assets=candidate.assets.map(a=>({...a,name:a.name.replaceAll(old,beta),browser_download_url:a.browser_download_url.replaceAll(old,beta)}));
+  const windows=candidate.assets.find(a=>a.name==='ArSonMix-'+beta+'-Windows-x64-Setup.exe');
+  windows.digest='sha256:db43f944e24be6a0285aded4bcb2ea5fe15806eb853f484aaf314c96931770bc';
+  const sidecar=candidate.assets.find(a=>a.name==='SHA256SUMS.txt');
+  for(const name of ['SHA256SUMS-Linux.txt','SHA256SUMS-macOS.txt','RELEASE_TRUST-linux.json','RELEASE_TRUST-macos.json','CORRESPONDING_SOURCE.json','NATIVE_INSTALLER_MIGRATION.json','RELEASE_CUSTODY.json'])
+    candidate.assets.push({...sidecar,name,browser_download_url:'https://github.com/masarray/arsonmix/releases/download/'+beta+'/'+name});
+  const result=await render(null,[candidate],false,true,null,'en');
+  assert.ok(result.cards[0].nodes['[data-release-link]'].href.includes(beta));
+  assert.ok(result.cards[1].nodes['[data-release-note]'].textContent.includes('Ubuntu 24.04'));
+  assert.ok(result.cards[2].nodes['[data-release-note]'].textContent.includes('Not notarized'));
+  candidate.assets=candidate.assets.filter(a=>a.name!=='RELEASE_TRUST-macos.json');
+  const partial=await render(null,[candidate],false,true,null,'en');
+  assert.equal(partial.cards[2].nodes['[data-release-link]'].href,undefined);
+  windows.digest='sha256:'+'f'.repeat(64);
+  const corrupt=await render(null,[candidate],false,true,null,'en');
+  assert.equal(corrupt.cards[0].nodes['[data-release-link]'].href,undefined);
+  assert.equal(corrupt.cards[1].nodes['[data-release-link]'].href,undefined);
+});
+
+
+test('appended native package has its own release date, static and localized live times agree', async()=>{
+  const r=release(5,['Windows-x64-Setup.exe','Linux-x86_64.tar.gz','macOS-universal.dmg']);
+  const mac=r.assets.find(a=>a.name.endsWith('.dmg'));
+  Object.assign(mac,{created_at:'2026-11-08T18:00:01Z',updated_at:'2026-11-08T18:02:01Z'});
+  for(const [lang,winDate,macDate] of [
+    ['en','Released 8 Nov 2026 · 02:00 UTC','Released 8 Nov 2026 · 18:02 UTC'],
+    ['id','Rilis 8 Nov 2026 · 09:00 WIB','Rilis 9 Nov 2026 · 01:02 WIB']
+  ]){
+    const {cards}=await render(local(5),[r],false,false,null,lang);
+    assert.equal(cards[0].nodes['[data-release-date]'].textContent,winDate);
+    assert.equal(cards[2].nodes['[data-release-date]'].textContent,macDate);
+    assert.equal(cards[2].nodes['[data-release-date]'].attr.datetime,mac.updated_at);
+    assert.equal(cards[2].nodes['[data-release-date]'].hidden,false);
+  }
+  const {cards}=await render(local(5),[],true,false,null,'id');
+  assert.equal(cards[0].nodes['[data-release-date]'].textContent,'Rilis 8 Nov 2026 · 09:00 WIB');
+  assert.equal(cards[1].nodes['[data-release-date]'].hidden,true);
 });

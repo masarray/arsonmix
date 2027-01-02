@@ -4,7 +4,7 @@
 The repository intentionally pins JUCE 8.0.15 for the verified native host.
 JUCE upstream 3fa28d0 (2026-09-03) fixes WaveShell class-list mutation:
 the factory must receive setHostContext BEFORE resolving a class index.
-Patch only the three pinned-JUCE anchors, idempotently, or fail closed.
+Patch the pinned-JUCE host and discovery ordering anchors idempotently or fail closed.
 Never patch a different/unknown JUCE implementation silently.
 """
 import argparse
@@ -30,20 +30,41 @@ NEW = (
 )
 
 
+# A separate discovery correction: the slow path (no moduleinfo.json)
+# must enumerate the same host-context-specific factory inventory as creation.
+# The existing upstream backport did not touch DescriptionLister.
+DISCOVERY_OLD = "        auto numClasses = factory.countClasses();"
+DISCOVERY_NEW = (
+    "        // WaveShell can change its class inventory when context is set.\n"
+    "        if (VSTComSmartPtr<IPluginFactory3> pf3; pf3.loadFrom (&factory))\n"
+    "            pf3->setHostContext (host.getFUnknown());\n"
+    "        auto numClasses = factory.countClasses();"
+)
+
+
 def apply_patch(source: str) -> tuple[str, bool]:
-    # We deliberately support only the audited JUCE 8.0.15 implementation.
-    if all(source.count(after) == 1 for after in NEW):
-        return source, False
-    if any(source.count(before) != 1 for before in OLD):
-        raise ValueError("JUCE_VST3_WAVESHELL_PATCH_UNSUPPORTED_SOURCE")
-    if any(after in source for after in NEW):
-        raise ValueError("JUCE_VST3_WAVESHELL_PATCH_PARTIAL_SOURCE")
+    # Accept pristine or fully backported pinned JUCE 8.0.15. Upgrade an
+    # existing ArSonMix host-only patch in place; never apply partial sources.
+    host_patched = all(source.count(after) == 1 for after in NEW)
+    if not host_patched:
+        if any(source.count(before) != 1 for before in OLD):
+            raise ValueError("JUCE_VST3_WAVESHELL_PATCH_UNSUPPORTED_SOURCE")
+        if any(after in source for after in NEW):
+            raise ValueError("JUCE_VST3_WAVESHELL_PATCH_PARTIAL_SOURCE")
+
+    discovery_patched = source.count(DISCOVERY_NEW) == 1
+    if not discovery_patched and source.count(DISCOVERY_OLD) != 1:
+        raise ValueError("JUCE_VST3_WAVESHELL_DISCOVERY_UNSUPPORTED_SOURCE")
+
     updated = source
-    for before, after in zip(OLD, NEW):
-        updated = updated.replace(before, after, 1)
-    if not all(updated.count(after) == 1 for after in NEW):
+    if not host_patched:
+        for before, after in zip(OLD, NEW):
+            updated = updated.replace(before, after, 1)
+    if not discovery_patched:
+        updated = updated.replace(DISCOVERY_OLD, DISCOVERY_NEW, 1)
+    if not all(updated.count(after) == 1 for after in (*NEW, DISCOVERY_NEW)):
         raise ValueError("JUCE_VST3_WAVESHELL_PATCH_POSTCONDITION_FAILED")
-    return updated, True
+    return updated, updated != source
 
 
 def patch_root(root: Path) -> bool:

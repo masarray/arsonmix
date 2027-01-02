@@ -50,6 +50,10 @@ public:
   if(!isReady()||(ch!=1&&ch!=2)||!core_.render(pcm.getWritePointer(0),ch==2?pcm.getWritePointer(1):nullptr,n))pcm.clear();
   if(meter){visual_.end(token,pcm.getReadPointer(0),ch==2?pcm.getReadPointer(1):nullptr,n);peaks_.store((std::uint64_t(arsonmix::optic::bits(input))<<32)|arsonmix::optic::bits(peak()),std::memory_order_relaxed);serial_.store(serial_.load(std::memory_order_relaxed)+1,std::memory_order_release);}
  }
+ bool captureSessionIntentState(juce::MemoryBlock& out)override{
+  if(!isReady())return false;
+  const auto state=core_.port.encode();out.replaceAll(state.data(),state.size());return true;
+ }
  void getStateInformation(juce::MemoryBlock& out)override{
   out.setSize(0);if(!stateSnapshotQuiescent())return;
   const auto state=core_.port.encode();out.replaceAll(state.data(),state.size());

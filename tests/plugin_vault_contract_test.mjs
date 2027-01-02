@@ -11,7 +11,7 @@ test('manual VST3 import physically copies whole plugin into the user workspace,
   assert.match(catalog,/scan \(juce::StringArray \{ file\.getFullPathName\(\) \}, copyToVault\)/);
   assert.match(catalog,/PluginVault::importSelected \(/);
   assert.match(catalog,/imported\.plugin/);
-  assert.match(catalog,/worker_\.copyToVault_ = copyToVault/);
+  assert.match(catalog,/job->copyToVault=copyToVault/);
   assert.match(vault,/PortableWorkspace::vaultRoot \(workspace\)/);
   assert.match(vault,/std::filesystem::recursive_directory_iterator/);
   assert.match(vault,/symlink_status/);
@@ -35,7 +35,7 @@ test('manual VST3 import physically copies whole plugin into the user workspace,
 test('no all-PC scan required for three manually selected VSTs; no third-party copy from audio callback',()=>{
   assert.match(catalog,/void scanDefaults\(\)/);
   assert.match(catalog,/void importVst3 \(const juce::File& file, bool copyToVault = true\)/);
-  assert.match(catalog,/struct Scanner final : juce::Thread/);
+  assert.match(catalog,/struct Scanner final/);
   assert.ok(!read('src/LiveAudioEngine.h').includes('PluginVault::'));
   assert.match(catalog,/scan \(juce::StringArray \{ file\.getFullPathName\(\) \}, copyToVault\)/);
 });
@@ -63,4 +63,38 @@ test('VST3 discovery is process-isolated on catalog and cache miss, never an in-
   assert.match(app,/if \(scanWorkerMode_\) return/);
   assert.match(cache,/VST3_DESCRIPTIONS_V2/);
   assert.match(read('tests/vst3_waves_identity_startup_test.cpp'),/Outcome::timeout/);
+});
+
+test('manifestless native bundles keep one catalog identity and initial discovery is local-manager-only',()=>{
+  const scan=read('src/Vst3ScanIsolation.h');
+  const bank=read('src/native_mixer/NativeMixerBank.h');
+  assert.match(scan,/normalizeScannedDescription\(\*item,path\)/);
+  assert.match(scan,/binary\.existsAsFile\(\)/);
+  assert.match(scan,/d\.fileOrIdentifier\.equalsIgnoreCase\(binary\.getFullPathName\(\)\)/);
+  assert.match(scan,/d\.fileOrIdentifier=path;/);
+  assert.match(main,/onFxManagerPresented=\[this\]\{[\s\S]{0,500}catalog_\.scanDefaultsOnFirstUse\(\)/);
+  assert.match(bank,/if\(onFxManagerPresented\)onFxManagerPresented\(\)/);
+  assert.match(catalog,/scanDefaultFolders\(false\)/); // automatic scan cannot retry quarantine
+  assert.match(catalog,/scanDefaultFolders\(true\)/); // explicit scan can
+  assert.match(catalog,/defaultScanAttempted_ = json\.getProperty/);
+});
+
+test('catalog scan coordinator is cancellable and does not stat presentation paths or join during shutdown',()=>{
+  const scan=read('src/Vst3ScanIsolation.h');
+  const manager=read('src/native_mixer/NativeFxManager.h');
+  const picker=read('src/native_mixer/NativeFxCatalogPicker.h');
+  assert.match(catalog,/std::thread\(\[job\]/);
+  assert.doesNotMatch(catalog,/stopThread\(/);
+  assert.doesNotMatch(catalog,/setProperty \("available", juce::File \(path\)\.isDirectory/);
+  assert.match(catalog,/folderBudgetMs=10000/);
+  assert.match(catalog,/FollowSymlinks::no/);
+  assert.match(catalog,/cancel\.store\(true,std::memory_order_release\)/);
+  assert.match(scan,/childWatchdog\(timeoutMs\+5000/);
+  assert.match(scan,/processLease\.enter\(0\)/);
+  assert.match(catalog,/cancel\.request/);
+  assert.match(catalog,/ScanIsolation::inspect\(path,descriptions,explicitRetry,shouldCancel\)/);
+  assert.match(manager,/Cancel scan/);
+  assert.match(picker,/add\(catalog\.getProperty\("items",\{\}\),false\)/);
+  assert.match(main,/PluginCatalog::worker\(args\)/);
+  assert.ok(main.indexOf('PluginCatalog::worker(args)')<main.lastIndexOf('CreateMutexW'));
 });

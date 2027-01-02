@@ -36,6 +36,11 @@ $nativeBeta10=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/na
 $nativeBeta11=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta11'
 $nativeBeta12=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta12'
 $nativeBeta13=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta13'
+$nativeBeta14=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta14'
+$nativeBeta15=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta15'
+$nativeBeta16=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta16'
+$nativeBeta18=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta18'
+$nativeBeta19=$NativeSvgPreview -and $env:GITHUB_HEAD_REF -ceq 'qualification/native-windows-beta19'
 if($WebViewBeta){
     if($M9Beta -or $QualificationOnly -or $env:ARMIX_RELEASE_TAG -cnotin @('v0.5.0-beta.2','v0.5.0-beta.3')){
         throw 'WebView Beta migration requires the exact official profile'
@@ -56,7 +61,7 @@ if($NativeSvgPreview) {
        $env:GITHUB_EVENT_NAME -cne 'pull_request' -or
        ($env:GITHUB_HEAD_REF -cne 'feature/native-svg-mixer-visual-parity' -and
         -not ($env:ARMIX_NATIVE_BETA7_RC -ceq 'true' -and $env:GITHUB_BASE_REF -ceq 'main' -and
-              $env:GITHUB_HEAD_REF -cmatch '^qualification/native-windows-beta([789]|10|11|12|13)$' -and
+              $env:GITHUB_HEAD_REF -cmatch '^qualification/native-windows-beta([789]|10|11|12|13|14|15|16|18|19)$' -and
               $env:ARMIX_NATIVE_RC_VERSION -ceq ('0.5.0-beta.' + ($env:GITHUB_HEAD_REF -creplace '^qualification/native-windows-beta','')))) -or
        [string]::IsNullOrWhiteSpace($NativeEvidenceDir)) {
         throw 'Native migration requires private, exact-source PR qualification'
@@ -85,6 +90,101 @@ if($bridge -or $CandidateSource -or $M9Beta -or $WebViewBeta -or $NativeSvgPrevi
        $candidateReceipt.guiStartup -cne 'NATIVE_JUCE_PRIMARY_READY_NO_AUDIO' -or
        $candidateReceipt.browserRuntimeInstall -cne 'VERIFIED_EXACT_CEF_HASHES_FRESH_AND_UPGRADE')){
         throw 'Candidate is not a verified Native SVG offline preview'
+    }
+}
+if($nativeBeta19){
+    # Only the exact published standard-CEF Beta.18 is the migration input.
+    # Its independent runtime/app/Setup audits preceded the actual publication.
+    $audits=@(
+        @{run=52273891337;head='e4644bc0cc645467f9feb83131a1d47e9c820dea';branch='qualification/beta18-runtime-e69d917-av';path='.github/workflows/beta18-runtime-av.yml';job=161657274789;name='Verify and scan standard CEF candidate runtime (windows-11-arm)'},
+        @{run=52276728349;head='c7c2337d78d1f60bfdb0eb1964f7259ee14e40ef';branch='qualification/beta18-app-e69d917-av';path='.github/workflows/beta18-app-av.yml';job=161666708916;name='Verify immutable input beta18-app (windows-11-arm)'},
+        @{run=52277623564;head='bf1950ae2d37bc8dd8518029511fa99f1e52ee08';branch='qualification/beta18-setup-e69d917-av';path='.github/workflows/beta18-setup-av.yml';job=161669694813;name='Verify immutable input beta18-setup (windows-11-arm)'}
+    )
+    foreach($expected in $audits){
+        $audit=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/actions/runs/$($expected.run)" -Headers $releaseHeaders -TimeoutSec 45
+        $jobs=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/actions/runs/$($expected.run)/jobs" -Headers $releaseHeaders -TimeoutSec 45
+        if($audit.repository.full_name -cne $repo -or $audit.head_sha -cne $expected.head -or
+           $audit.head_branch -cne $expected.branch -or $audit.path -cne $expected.path -or
+           $audit.event -cne 'push' -or $audit.conclusion -cne 'success' -or
+           $jobs.total_count -ne 1 -or @($jobs.jobs | Where-Object {
+               $_.id -eq $expected.job -and $_.name -ceq $expected.name -and $_.conclusion -ceq 'success'
+           }).Count -ne 1){throw 'BETA19_BASELINE_SECURITY_QUALIFICATION_REQUIRED'}
+    }
+}
+if($nativeBeta18){
+    # Only the exact published standard-CEF Beta.16 is the migration input.
+    # Its independent runtime/app/Setup audits preceded the actual publication.
+    $audits=@(
+        @{run=52212344031;head='d26f930357388b69edf99273fb278b3d297ef0ac';branch='qualification/beta16-runtime-9f619e1-av';path='.github/workflows/beta16-runtime-av.yml';job=161458941814;name='Verify and scan standard CEF candidate runtime (windows-11-arm)'},
+        @{run=52213338068;head='70922a76b0b1dc5346fbc927db12188f63cdebb0';branch='qualification/beta16-app-9f619e1-av';path='.github/workflows/beta16-app-av.yml';job=161462125599;name='Verify immutable input beta16-app (windows-11-arm)'},
+        @{run=52214291609;head='9a82e85e5d35ec6ee552248d086c27bf9c4f121a';branch='qualification/beta16-setup-9f619e1-av';path='.github/workflows/beta16-setup-av.yml';job=161465154490;name='Verify immutable input beta16-setup (windows-11-arm)'}
+    )
+    foreach($expected in $audits){
+        $audit=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/actions/runs/$($expected.run)" -Headers $releaseHeaders -TimeoutSec 45
+        $jobs=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/actions/runs/$($expected.run)/jobs" -Headers $releaseHeaders -TimeoutSec 45
+        if($audit.repository.full_name -cne $repo -or $audit.head_sha -cne $expected.head -or
+           $audit.head_branch -cne $expected.branch -or $audit.path -cne $expected.path -or
+           $audit.event -cne 'push' -or $audit.conclusion -cne 'success' -or
+           $jobs.total_count -ne 1 -or @($jobs.jobs | Where-Object {
+               $_.id -eq $expected.job -and $_.name -ceq $expected.name -and $_.conclusion -ceq 'success'
+           }).Count -ne 1){throw 'BETA18_BASELINE_SECURITY_QUALIFICATION_REQUIRED'}
+    }
+}
+if($nativeBeta16){
+    # Only the exact published standard-CEF Beta.15 is the migration input.
+    # Its independent runtime/app/Setup audits preceded the actual publication.
+    $audits=@(
+        @{run=52014341307;head='95567ba42e712d0c08f76497e30b2395b1081db1';branch='qualification/beta15-runtime-c7d70b4-av';path='.github/workflows/beta15-runtime-av.yml';job=160823783884;name='Verify and scan standard CEF candidate runtime (windows-11-arm)'},
+        @{run=52016181227;head='da47b6511ff5da72ebe302e2920e5cb3bd05f3b9';branch='qualification/beta15-app-c7d70b4-av';path='.github/workflows/beta15-app-av.yml';job=160829642763;name='Verify immutable input beta15-app (windows-11-arm)'},
+        @{run=52016178062;head='7e565c1c23f6749ed79b11634c01264647c133e7';branch='qualification/beta15-setup-c7d70b4-av';path='.github/workflows/beta15-setup-av.yml';job=160829633291;name='Verify immutable input beta15-setup (windows-11-arm)'}
+    )
+    foreach($expected in $audits){
+        $audit=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/actions/runs/$($expected.run)" -Headers $releaseHeaders -TimeoutSec 45
+        $jobs=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/actions/runs/$($expected.run)/jobs" -Headers $releaseHeaders -TimeoutSec 45
+        if($audit.repository.full_name -cne $repo -or $audit.head_sha -cne $expected.head -or
+           $audit.head_branch -cne $expected.branch -or $audit.path -cne $expected.path -or
+           $audit.event -cne 'push' -or $audit.conclusion -cne 'success' -or
+           $jobs.total_count -ne 1 -or @($jobs.jobs | Where-Object {
+               $_.id -eq $expected.job -and $_.name -ceq $expected.name -and $_.conclusion -ceq 'success'
+           }).Count -ne 1){throw 'BETA16_BASELINE_SECURITY_QUALIFICATION_REQUIRED'}
+    }
+}
+if($nativeBeta15){
+    # Only the exact published standard-CEF Beta.14 is the migration input.
+    # Its independent runtime/app/Setup audits preceded the actual publication.
+    $audits=@(
+        @{run=51791202295;head='976dac1bf91c434f6d69756b78adc875a55fabf9';branch='qualification/beta14-runtime-143f15f-av';path='.github/workflows/beta14-runtime-av.yml';job=160112741554;name='Verify and scan standard CEF candidate runtime (windows-11-arm)'},
+        @{run=51793428255;head='b15c0aec9dcb9831a42f903928c87fca8b91c8b4';branch='qualification/beta14-app-143f15f-av';path='.github/workflows/beta14-app-av.yml';job=160119848929;name='Verify immutable input beta14-app (windows-11-arm)'},
+        @{run=51793768802;head='feed3962d843f54dd6d373fe3d3914436a97ab97';branch='qualification/beta14-setup-143f15f-av';path='.github/workflows/beta14-setup-av.yml';job=160120949411;name='Verify immutable input beta14-setup (windows-11-arm)'}
+    )
+    foreach($expected in $audits){
+        $audit=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/actions/runs/$($expected.run)" -Headers $releaseHeaders -TimeoutSec 45
+        $jobs=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/actions/runs/$($expected.run)/jobs" -Headers $releaseHeaders -TimeoutSec 45
+        if($audit.repository.full_name -cne $repo -or $audit.head_sha -cne $expected.head -or
+           $audit.head_branch -cne $expected.branch -or $audit.path -cne $expected.path -or
+           $audit.event -cne 'push' -or $audit.conclusion -cne 'success' -or
+           $jobs.total_count -ne 1 -or @($jobs.jobs | Where-Object {
+               $_.id -eq $expected.job -and $_.name -ceq $expected.name -and $_.conclusion -ceq 'success'
+           }).Count -ne 1){throw 'BETA15_BASELINE_SECURITY_QUALIFICATION_REQUIRED'}
+    }
+}
+if($nativeBeta14){
+    # Only the exact published standard-CEF Beta.13 is the migration input.
+    # Its independent runtime/app/Setup audits preceded the actual publication.
+    $audits=@(
+        @{run=51613947167;head='e3b99c0972d2a3be2730c7784b593536cf758ca1';branch='qualification/beta13-runtime-2e0d62c-av';path='.github/workflows/beta13-runtime-av.yml';job=159532859758;name='Verify and scan standard CEF candidate runtime (windows-11-arm)'},
+        @{run=51615113665;head='61ccb45b5076ea72d5f58554f0e047d5e6d367d7';branch='qualification/beta13-app-av';path='.github/workflows/beta13-app-av.yml';job=159536807206;name='Verify immutable input beta13-app (windows-11-arm)'},
+        @{run=51616024078;head='ef6477b15eb3930bd86a122b883dda0e9fac5e1d';branch='qualification/beta13-setup-av';path='.github/workflows/beta13-setup-av.yml';job=159539816451;name='Verify immutable input beta13-setup (windows-11-arm)'}
+    )
+    foreach($expected in $audits){
+        $audit=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/actions/runs/$($expected.run)" -Headers $releaseHeaders -TimeoutSec 45
+        $jobs=Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/actions/runs/$($expected.run)/jobs" -Headers $releaseHeaders -TimeoutSec 45
+        if($audit.repository.full_name -cne $repo -or $audit.head_sha -cne $expected.head -or
+           $audit.head_branch -cne $expected.branch -or $audit.path -cne $expected.path -or
+           $audit.event -cne 'push' -or $audit.conclusion -cne 'success' -or
+           $jobs.total_count -ne 1 -or @($jobs.jobs | Where-Object {
+               $_.id -eq $expected.job -and $_.name -ceq $expected.name -and $_.conclusion -ceq 'success'
+           }).Count -ne 1){throw 'BETA14_BASELINE_SECURITY_QUALIFICATION_REQUIRED'}
     }
 }
 if($nativeBeta13){
@@ -134,6 +234,36 @@ if($NativeSvgPreview){
             tag='v0.5.0-beta.10'
             sha='a09af5e4a34ecaecb6b2c5d4e83d942b65e48799'
             installerSha='3db147883a0fdfb53720fe4a73ded6af84d93cd5d229016ba10957c00a5f36b6'
+        })
+    }elseif($nativeBeta19){
+        $matrix=@(@{
+            tag='v0.5.0-beta.18'
+            sha='e69d917573330e4532c0375e8d79beec0e539538'
+            installerSha='f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f'
+        })
+    }elseif($nativeBeta18){
+        $matrix=@(@{
+            tag='v0.5.0-beta.16'
+            sha='9f619e1419e548d98a4c67534086774663fbe596'
+            installerSha='1cb305762221574ac5d38d6b351a3e8d64de97988695251b34423393d364dec5'
+        })
+    }elseif($nativeBeta16){
+        $matrix=@(@{
+            tag='v0.5.0-beta.15'
+            sha='c7d70b4048f4ffa1593d8ea7e1d25306e463248d'
+            installerSha='e849eb69701c45be1ef50ca0db60e0270e3ca4e63fe286fe49628b6a82f24807'
+        })
+    }elseif($nativeBeta15){
+        $matrix=@(@{
+            tag='v0.5.0-beta.14'
+            sha='143f15feff70b3a5f2502fc5002f3ea939635e61'
+            installerSha='24542d6c660c3eee1098cc074ef4706a1bac02f0f8f38c5631631f2409c7bf01'
+        })
+    }elseif($nativeBeta14){
+        $matrix=@(@{
+            tag='v0.5.0-beta.13'
+            sha='2e0d62ca45c9504869dda0e2594fceca7ba07d61'
+            installerSha='4350b8beaffb38e4101d34723812a5cf0872205505ebe5cdab1b5e4a60bad1e9'
         })
     }elseif($nativeBeta13){
         $matrix=@(@{
@@ -273,6 +403,16 @@ try {
         if($bridge){
             if($nativeBeta11 -and $tag -ceq 'v0.5.0-beta.10'){
                 & gh attestation verify $installer --repo $repo --signer-workflow 'masarray/arsonmix/.github/workflows/native-beta10-promotion-preflight.yml' --source-ref 'refs/heads/main' --predicate-type 'https://github.com/masarray/arsonmix/vocab/native-release-custody/v1' --deny-self-hosted-runners
+            }elseif($nativeBeta19 -and $tag -ceq 'v0.5.0-beta.18'){
+                & gh attestation verify $installer --repo $repo --signer-workflow 'masarray/arsonmix/.github/workflows/native-beta18-promotion-preflight.yml' --source-ref 'refs/heads/main' --predicate-type 'https://github.com/masarray/arsonmix/vocab/native-release-custody/v1' --deny-self-hosted-runners
+            }elseif($nativeBeta18 -and $tag -ceq 'v0.5.0-beta.16'){
+                & gh attestation verify $installer --repo $repo --signer-workflow 'masarray/arsonmix/.github/workflows/native-beta16-promotion-preflight.yml' --source-ref 'refs/heads/main' --predicate-type 'https://github.com/masarray/arsonmix/vocab/native-release-custody/v1' --deny-self-hosted-runners
+            }elseif($nativeBeta16 -and $tag -ceq 'v0.5.0-beta.15'){
+                & gh attestation verify $installer --repo $repo --signer-workflow 'masarray/arsonmix/.github/workflows/native-beta15-promotion-preflight.yml' --source-ref 'refs/heads/main' --predicate-type 'https://github.com/masarray/arsonmix/vocab/native-release-custody/v1' --deny-self-hosted-runners
+            }elseif($nativeBeta15 -and $tag -ceq 'v0.5.0-beta.14'){
+                & gh attestation verify $installer --repo $repo --signer-workflow 'masarray/arsonmix/.github/workflows/native-beta14-promotion-preflight.yml' --source-ref 'refs/heads/main' --predicate-type 'https://github.com/masarray/arsonmix/vocab/native-release-custody/v1' --deny-self-hosted-runners
+            }elseif($nativeBeta14 -and $tag -ceq 'v0.5.0-beta.13'){
+                & gh attestation verify $installer --repo $repo --signer-workflow 'masarray/arsonmix/.github/workflows/native-beta13-promotion-preflight.yml' --source-ref 'refs/heads/main' --predicate-type 'https://github.com/masarray/arsonmix/vocab/native-release-custody/v1' --deny-self-hosted-runners
             }elseif($nativeBeta13 -and $tag -ceq 'v0.5.0-beta.12'){
                 & gh attestation verify $installer --repo $repo --signer-workflow 'masarray/arsonmix/.github/workflows/native-beta12-promotion-preflight.yml' --source-ref 'refs/heads/main' --predicate-type 'https://github.com/masarray/arsonmix/vocab/native-release-custody/v1' --deny-self-hosted-runners
             }elseif($nativeBeta12 -and $tag -ceq 'v0.5.0-beta.9'){
@@ -292,10 +432,10 @@ try {
     }
     if($NativeSvgPreview){
         $baseline=$downloaded[0]
-        $previous=if($nativeBeta11){'Beta.10'}elseif($nativeBeta13){'Beta.12'}elseif($nativeBeta12){'Beta.9'}elseif($nativeBeta10){'Beta.9'}elseif($nativeBeta9){'Beta.8'}elseif($nativeBeta8){'Beta.7'}else{'Beta.6'}
+        $previous=if($nativeBeta11){'Beta.10'}elseif($nativeBeta19){'Beta.18'}elseif($nativeBeta18){'Beta.16'}elseif($nativeBeta16){'Beta.15'}elseif($nativeBeta15){'Beta.14'}elseif($nativeBeta14){'Beta.13'}elseif($nativeBeta13){'Beta.12'}elseif($nativeBeta12){'Beta.9'}elseif($nativeBeta10){'Beta.9'}elseif($nativeBeta9){'Beta.8'}elseif($nativeBeta8){'Beta.7'}else{'Beta.6'}
         Run-Silent $baseline.installer "$previous baseline"
         Verify-Installed $baseline.sha "$previous baseline"
-        Verify-InstalledBrowserRuntime $baseline.sha "$previous baseline" -CurrentNativeSdk:$nativeBeta13
+        Verify-InstalledBrowserRuntime $baseline.sha "$previous baseline" -CurrentNativeSdk:($nativeBeta13 -or $nativeBeta14 -or $nativeBeta15 -or $nativeBeta16 -or $nativeBeta18 -or $nativeBeta19)
         Run-Silent $CandidateInstaller 'Native in-place upgrade'
         Verify-Installed $CandidateSource 'Native in-place upgrade'
         Verify-InstalledBrowserRuntime $CandidateSource 'Native in-place upgrade' -CurrentNativeSdk
@@ -313,7 +453,7 @@ try {
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $install 'ArSonMix.exe'))) 'Native executable remains after uninstall'
         Run-Silent $baseline.installer "$previous manual rollback"
         Verify-Installed $baseline.sha "$previous manual rollback"
-        Verify-InstalledBrowserRuntime $baseline.sha "$previous manual rollback" -CurrentNativeSdk:$nativeBeta13
+        Verify-InstalledBrowserRuntime $baseline.sha "$previous manual rollback" -CurrentNativeSdk:($nativeBeta13 -or $nativeBeta14 -or $nativeBeta15 -or $nativeBeta16 -or $nativeBeta18 -or $nativeBeta19)
         New-Item -ItemType Directory -Force -Path $NativeEvidenceDir | Out-Null
         [ordered]@{
             schema='arsonmix.native-installer-migration.v1'
@@ -325,7 +465,7 @@ try {
             installedNativeGui='READY_NO_AUDIO'
             preservedUserFiles=$true
             manualRollback=$true
-            manualRollbackMethod=if($nativeBeta11){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA10'}elseif($nativeBeta13){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA12'}elseif($nativeBeta12){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA9'}elseif($nativeBeta10){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA9'}elseif($nativeBeta9){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA8'}elseif($nativeBeta8){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA7'}else{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA6'}
+            manualRollbackMethod=if($nativeBeta11){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA10'}elseif($nativeBeta19){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA18'}elseif($nativeBeta18){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA16'}elseif($nativeBeta16){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA15'}elseif($nativeBeta15){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA14'}elseif($nativeBeta14){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA13'}elseif($nativeBeta13){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA12'}elseif($nativeBeta12){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA9'}elseif($nativeBeta10){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA9'}elseif($nativeBeta9){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA8'}elseif($nativeBeta8){'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA7'}else{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA6'}
             automaticRollback='NOT_TESTED'
             hardwareFat='PENDING'
             publicRelease=$false

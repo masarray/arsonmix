@@ -2043,10 +2043,13 @@ test("P0 first Add FX discovers real local VST3 lazily without an audio-thread s
  const catalog=read("src/PluginCatalog.h");
  assert.match(bridge,/function discoverFxOnFirstPickerOpen\(\)/);
  assert.match(bridge,/nativeFxDiscoveryRequested=true;/);
- assert.match(bridge,/backend\.emitEvent\("arMixAction",\{action:"scanVst3"\}\)/);
+ assert.match(bridge,/backend\.emitEvent\("arMixAction",\{action:"scanVst3",automatic:true\}\)/);
  assert.match(bridge,/discoverFxOnFirstPickerOpen\(\);[\s\S]*?scope\?\.openFastPicker/);
- assert.match(native,/action == "scanVst3"[\s\S]*?catalog_\.scanDefaults\(\)/);
- assert.match(catalog,/struct Scanner final : juce::Thread/);
+ assert.match(native,/action == "scanVst3"[\s\S]*?automatic[\s\S]*?catalog_\.scanDefaultsOnFirstUse\(\)[\s\S]*?catalog_\.scanDefaults\(\)/);
+ assert.match(catalog,/struct Scanner final/);
+ assert.match(catalog,/std::thread\(\[job\]/);
+ assert.match(catalog,/child\.start\(juce::StringArray\{exe,scanFlag,nonce\},0\)/);
+ assert.doesNotMatch(catalog,/stopThread\(/);
  // The approved picker publishes real compiled-in FX independently of
  // external scanner state; the verified VST3 library follows those entries.
  assert.match(bridge,/const presentFxCatalog=\(\)=>scope\?\.setNativeCatalog\?\.\(/);
@@ -3272,8 +3275,8 @@ test("P0 built-in EQ/Compressor/Harmony load independent of slow external VST3 c
  const gate=cpp.slice(cpp.indexOf('const auto* builtIn=armix::builtin_fx::findNativeBuiltInFx(catalogId)'),
    cpp.indexOf('const auto result=builtIn?'));
  assert.ok(gate.includes('const bool externalCatalog=builtIn==nullptr'));
- assert.ok(gate.includes('externalCatalog&&(!plugin||catalog_.busy())'));
- assert.ok(!gate.includes('||catalog_.busy()||nativeShowBusy_'),
+ assert.ok(gate.includes('externalCatalog&&(!plugin||catalog_.mutating())'));
+ assert.ok(!gate.includes('||catalog_.busy()||nativeShowBusy_')&&!gate.includes('||catalog_.mutating()||nativeShowBusy_'),
   'third-party metadata discovery must not disable compiled-in FX');
  assert.ok(gate.includes('nativeShowBusy_')&&gate.includes('studioBackupBusy_'),
   'native structural session/backup safety interlocks remain active');

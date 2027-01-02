@@ -129,6 +129,9 @@ public:
         return write_.load(std::memory_order_acquire);
     }
 
+    // Consumer-only state; no other thread may query this flag.
+    bool consumerPrimed() const noexcept { return primed_; }
+
     // Consumer only, opt-in by Browser recovery; never reprime a healthy
     // stream or change another device bridge's established latency.
     bool increaseUnprimedTarget(std::uint64_t target) noexcept
@@ -182,11 +185,17 @@ public:
 
     // CONSUMER ONLY: drop queued PCM at a source generation boundary.
     // The producer may continue; never reset its cursor or counters.
-    void discardConsumer() noexcept
+    void discardConsumer() noexcept { discardConsumerBefore(publishedWriteFrames()); }
+
+    // Browser captures the producer's write position at the epoch boundary.
+    // A worker may already have published fresh PCM before render observes it.
+    void discardConsumerBefore(std::uint64_t boundary) noexcept
     {
         const auto w=write_.load(std::memory_order_acquire);
-        cursor_=static_cast<double>(w);
-        read_.store(w,std::memory_order_release);
+        const auto r=read_.load(std::memory_order_relaxed);
+        const auto through=std::clamp(boundary,r,w);
+        cursor_=static_cast<double>(through);
+        read_.store(through,std::memory_order_release);
         primed_=false; gain_=0.; integratorPpm_=0.; correctionPpm_=0.;
         correctionSnapshot_.store(0.,std::memory_order_relaxed);
         previous_.fill(0.f);
@@ -200,7 +209,8 @@ public:
 
     // Browser-specific receipt uses the same render implementation.
     bool pullWithReceipt (float* const* render, int outputChannels, int frames,
-                          std::uint64_t* observedSourceWrite) noexcept
+                          std::uint64_t* observedSourceWrite,
+                          std::uint64_t writeCeiling=~std::uint64_t{0}) noexcept
     {
         if (frames <= 0 || render == nullptr || outputChannels < 1) return false;
         if (capacity_ == 0)
@@ -209,7 +219,7 @@ public:
                 if (render[c]) std::fill_n (render[c], frames, 0.f);
             return false;
         }
-        const auto w = write_.load (std::memory_order_acquire);
+        const auto w = std::min(write_.load(std::memory_order_acquire),writeCeiling);
         if (observedSourceWrite) *observedSourceWrite = w;
         auto r = read_.load (std::memory_order_relaxed);
         const auto fill = w - r;
@@ -337,3 +347,4 @@ private:
     std::atomic<double> correctionSnapshot_ {0.};
 };
 } // namespace armix::device
+

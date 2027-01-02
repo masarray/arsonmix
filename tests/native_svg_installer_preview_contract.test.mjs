@@ -42,7 +42,7 @@ test('private Native Setup boots after a signed public Beta.6 upgrade and verifi
 test('Native Beta.7 qualifier clears FIELD_PREVIEW for every later step, not just CMake', () => {
   const w = read('.github/workflows/native-mixer-hardware.yml');
   const job = w.slice(w.indexOf('  windows-pilot-field:'), w.indexOf('  windows-native-installer-preview:'));
-  assert.match(job, /if \(\$env:ARMIX_NATIVE_BETA7_RC -ceq 'true'\) \{\s+Remove-Item Env:FIELD_PREVIEW[^\n]*\n(?:\s*#[^\n]*\n)*\s*'FIELD_PREVIEW=' >> \$env:GITHUB_ENV\s+cmake[^\n]*ARMIX_NATIVE_WINDOWS_RC=ON/);
+  assert.match(job, /if \(\$env:ARMIX_NATIVE_BETA7_RC -ceq 'true'\) \{\s+Remove-Item Env:FIELD_PREVIEW[^\n]*\n(?:\s*#[^\n]*\n)*\s*'FIELD_PREVIEW=' >> \$env:GITHUB_ENV\s+\$testFlag = if[^\n]+\n\s*cmake[^\n]*ARMIX_NATIVE_WINDOWS_RC=ON/);
   assert.match(job, /--native-beta7-rc/);
 });
 
@@ -113,11 +113,11 @@ test('Beta.13 keeps standard CEF and verifies only exact scanned Beta.12 migrati
  assert.match(s,/elseif\(\$nativeBeta13\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.12'\s+sha='a934dbc0c5021a3c2cef1bb799b4a9cf3ec6d5b6'\s+installerSha='06ca42a0eca4db8eb4f49f424984e705fcab0f000297414a94b7ee5d53f8b50e'/);
  assert.match(s,/elseif\(\$nativeBeta13 -and \$tag -ceq 'v0\.5\.0-beta\.12'\)[\s\S]*native-beta12-promotion-preflight/);
  assert.match(s,/elseif\(\$nativeBeta13\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA12'\}/);
- assert.match(s,/Verify-InstalledBrowserRuntime \$baseline\.sha "\$previous baseline" -CurrentNativeSdk:\$nativeBeta13/);
- assert.match(s,/Verify-InstalledBrowserRuntime \$baseline\.sha "\$previous manual rollback" -CurrentNativeSdk:\$nativeBeta13/);
+ assert.match(s,/Verify-InstalledBrowserRuntime \$baseline\.sha "\$previous baseline" -CurrentNativeSdk:\(\$nativeBeta13 -or \$nativeBeta14 -or \$nativeBeta15 -or \$nativeBeta16 -or \$nativeBeta18 -or \$nativeBeta19\)/);
+ assert.match(s,/Verify-InstalledBrowserRuntime \$baseline\.sha "\$previous manual rollback" -CurrentNativeSdk:\(\$nativeBeta13 -or \$nativeBeta14 -or \$nativeBeta15 -or \$nativeBeta16 -or \$nativeBeta18 -or \$nativeBeta19\)/);
 });
 
-test('All versioned native RC gate consumers agree on Beta7–13, exact manifest and installer versions', () => {
+test('All versioned native RC gate consumers agree on Beta7–16, Beta18 and Beta19, exact manifest and installer versions', () => {
  const paths=[
    'cmake/NativeWindowsPublicProfile.cmake',
    'scripts/verify_native_mixer_primary_startup.ps1',
@@ -129,8 +129,8 @@ test('All versioned native RC gate consumers agree on Beta7–13, exact manifest
    const regex=code.match(/\^qualification\/native-windows-beta[^"'\r\n]+\$/);
    assert.ok(regex, path+' must contain a finite native RC branch fence');
    const admit=new RegExp(regex[0]);
-   for(let v=7;v<=13;v++) assert.ok(admit.test('qualification/native-windows-beta'+v),path+' missing Beta'+v);
-   for(const v of ['6','14','130','13x','013','13/extra','']) assert.ok(!admit.test('qualification/native-windows-beta'+v),path+' accepts invalid '+v);
+   for(const v of [7,8,9,10,11,12,13,14,15,16,18,19]) assert.ok(admit.test('qualification/native-windows-beta'+v),path+' missing Beta'+v);
+   for(const v of ['6','17','20','180','18x','019','19/extra','']) assert.ok(!admit.test('qualification/native-windows-beta'+v),path+' accepts invalid '+v);
    assert.match(code,/ARMIX_NATIVE_RC_VERSION/,path+' must verify the exact expected version');
  }
  const cmake=read('CMakeLists.txt'),w=read('.github/workflows/native-mixer-hardware.yml');
@@ -144,9 +144,98 @@ test('All versioned native RC gate consumers agree on Beta7–13, exact manifest
  assert.match(startup,/\$manifest\.nativeRcAppVersion -cne \$env:ARMIX_NATIVE_RC_VERSION/);
  assert.match(installer,/\$manifest\.PSObject\.Properties\['nativeRcAppVersion'\]\.Value -cne \$env:ARMIX_NATIVE_RC_VERSION/);
  assert.match(migration,/\$candidateReceipt\.appVersion -cne \$env:ARMIX_NATIVE_RC_VERSION/);
- assert.match(packageScript,/"0\.5\.0-beta\.13"/);
+ assert.match(packageScript,/"0\.5\.0-beta\.18", "0\.5\.0-beta\.19"/);
  assert.match(packageScript,/require_native_rc_version\(cache, os\.environ\.get\("ARMIX_NATIVE_RC_VERSION", ""\)\)/);
  assert.match(installer,/\$appVersion=\$env:ARMIX_NATIVE_RC_VERSION/);
  assert.match(installer,/\/DSourceAppVersion=\$appVersion/);
  assert.match(iss,/AppVersion=\{#SourceAppVersion\}/);
+});
+
+test('Beta.14 is standard CEF only, migration uses previously scanned Beta.13', () => {
+ const w=read('.github/workflows/native-mixer-hardware.yml');
+ const s=read('scripts/test_two_genuine_inno_releases_windows.ps1');
+ const p=read('scripts/build_verify_windows_installer.ps1');
+ assert.match(w,/github\.head_ref == 'qualification\/native-windows-beta14'/);
+ assert.match(w,/\$standard = .*'qualification\/native-windows-beta14'/);
+ assert.match(p,/\$standardCef=.*'qualification\/native-windows-beta14'/);
+ assert.match(s,/if\(\$nativeBeta14\)\{[\s\S]*51613947167[\s\S]*51615113665[\s\S]*51616024078[\s\S]*BETA14_BASELINE_SECURITY_QUALIFICATION_REQUIRED/);
+ assert.match(s,/elseif\(\$nativeBeta14\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.13'\s+sha='2e0d62ca45c9504869dda0e2594fceca7ba07d61'\s+installerSha='4350b8beaffb38e4101d34723812a5cf0872205505ebe5cdab1b5e4a60bad1e9'/);
+ assert.match(s,/elseif\(\$nativeBeta14 -and \$tag -ceq 'v0\.5\.0-beta\.13'\)[\s\S]*native-beta13-promotion-preflight/);
+ assert.match(s,/elseif\(\$nativeBeta14\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA13'\}/);
+});
+
+test('Beta.15 is standard CEF only, migration uses previously scanned Beta.14', () => {
+ const w=read('.github/workflows/native-mixer-hardware.yml');
+ const s=read('scripts/test_two_genuine_inno_releases_windows.ps1');
+ const p=read('scripts/build_verify_windows_installer.ps1');
+ assert.match(w,/github\.head_ref == 'qualification\/native-windows-beta15'/);
+ assert.match(w,/\$standard = .*'qualification\/native-windows-beta15'/);
+ assert.match(p,/\$standardCef=.*'qualification\/native-windows-beta15'/);
+ assert.match(s,/if\(\$nativeBeta15\)\{[\s\S]*51791202295[\s\S]*51793428255[\s\S]*51793768802[\s\S]*BETA15_BASELINE_SECURITY_QUALIFICATION_REQUIRED/);
+ assert.match(s,/elseif\(\$nativeBeta15\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.14'\s+sha='143f15feff70b3a5f2502fc5002f3ea939635e61'\s+installerSha='24542d6c660c3eee1098cc074ef4706a1bac02f0f8f38c5631631f2409c7bf01'/);
+ assert.match(s,/elseif\(\$nativeBeta15 -and \$tag -ceq 'v0\.5\.0-beta\.14'\)[\s\S]*native-beta14-promotion-preflight/);
+ assert.match(s,/elseif\(\$nativeBeta15\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA14'\}/);
+});
+
+test('Beta.16 is standard CEF only, migration uses previously scanned Beta.15', () => {
+ const w=read('.github/workflows/native-mixer-hardware.yml');
+ const s=read('scripts/test_two_genuine_inno_releases_windows.ps1');
+ const p=read('scripts/build_verify_windows_installer.ps1');
+ assert.match(w,/github\.head_ref == 'qualification\/native-windows-beta16'/);
+ assert.match(w,/\$standard = .*'qualification\/native-windows-beta16'/);
+ assert.match(p,/\$standardCef=.*'qualification\/native-windows-beta16'/);
+ assert.match(s,/if\(\$nativeBeta16\)\{[\s\S]*52014341307[\s\S]*52016181227[\s\S]*52016178062[\s\S]*BETA16_BASELINE_SECURITY_QUALIFICATION_REQUIRED/);
+ assert.match(s,/elseif\(\$nativeBeta16\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.15'\s+sha='c7d70b4048f4ffa1593d8ea7e1d25306e463248d'\s+installerSha='e849eb69701c45be1ef50ca0db60e0270e3ca4e63fe286fe49628b6a82f24807'/);
+ assert.match(s,/elseif\(\$nativeBeta16 -and \$tag -ceq 'v0\.5\.0-beta\.15'\)[\s\S]*native-beta15-promotion-preflight/);
+ assert.match(s,/elseif\(\$nativeBeta16\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA15'\}/);
+});
+
+test('Beta.18 is standard CEF only, migration uses previously scanned Beta.16', () => {
+ const w=read('.github/workflows/native-mixer-hardware.yml');
+ const s=read('scripts/test_two_genuine_inno_releases_windows.ps1');
+ const p=read('scripts/build_verify_windows_installer.ps1');
+ assert.match(w,/github\.head_ref == 'qualification\/native-windows-beta18'/);
+ assert.match(w,/\$standard = .*'qualification\/native-windows-beta18'/);
+ assert.match(p,/\$standardCef=.*'qualification\/native-windows-beta18'/);
+ assert.match(s,/if\(\$nativeBeta18\)\{[\s\S]*52212344031[\s\S]*52213338068[\s\S]*52214291609[\s\S]*BETA18_BASELINE_SECURITY_QUALIFICATION_REQUIRED/);
+ assert.match(s,/elseif\(\$nativeBeta18\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.16'\s+sha='9f619e1419e548d98a4c67534086774663fbe596'\s+installerSha='1cb305762221574ac5d38d6b351a3e8d64de97988695251b34423393d364dec5'/);
+ assert.match(s,/elseif\(\$nativeBeta18 -and \$tag -ceq 'v0\.5\.0-beta\.16'\)[\s\S]*native-beta16-promotion-preflight/);
+ assert.match(s,/elseif\(\$nativeBeta18\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA16'\}/);
+});
+
+test('Beta.18 qualifies exactly six FX CTests with the same release application build after clean startup and before portable upload', () => {
+ const w=read('.github/workflows/native-mixer-hardware.yml');
+ assert.match(w,/\$testFlag = if \(\$env:ARMIX_NATIVE_RC_VERSION -cin @\('0\.5\.0-beta\.18','0\.5\.0-beta\.19'\)\) \{ 'ON' \} else \{ 'OFF' \}/);
+ assert.match(w,/\$expectedTesting = if \(\$env:ARMIX_NATIVE_BETA7_RC -ceq 'true' -and \$env:ARMIX_NATIVE_RC_VERSION -cin @\('0\.5\.0-beta\.18','0\.5\.0-beta\.19'\)\) \{ 'BUILD_TESTING:BOOL=ON' \} else \{ 'BUILD_TESTING:BOOL=OFF' \}/);
+ assert.match(w,/--target ARMixConsole[\s\S]*--target ARMixDurableMixerSessionTests ARMixPluginCatalogTests ARMixVst3StartupSafetyTests runtime_vst3_process_test[\s\S]*--show-only=json-v1[\s\S]*NATIVE_RC_EXACT_SELECTED_TESTS_REQUIRED[\s\S]*--output-junit[\s\S]*NATIVE_RC_SELECTED_RESULTS_INCOMPLETE[\s\S]*BETA18_FX_QUALIFIED_APP_PAYLOAD_CHANGED[\s\S]*BETA18_FX_QUALIFIED_DIST_INVENTORY_CHANGED[\s\S]*TARGETED_SIX_FX_CTESTS_NOT_FULL_CTEST[\s\S]*Beta18-exact-FX-CTest-[\s\S]*Upload private-to-repository pilot FIELD evidence/);
+ assert.match(w,/Canonical portable package[\s\S]*verify_native_mixer_primary_startup\.ps1[\s\S]*verify_native_mixer_normal_launch\.ps1[\s\S]*Qualify the exact Windows Beta18 FX persistence[\s\S]*Upload private-to-repository pilot FIELD evidence/);
+ assert.match(w,/Get-Beta18DistFingerprint[\s\S]*ReparsePoint[\s\S]*dist-before\.json[\s\S]*--target ARMixDurableMixerSessionTests[\s\S]*dist-after\.json[\s\S]*\$distAfter -cne \$distBefore[\s\S]*distInventorySha256/);
+ assert.match(w,/FIELD_PREVIEW_FULL_CTEST_NOT_RUN/);
+});
+
+test('Beta.19 is standard CEF only and upgrades/rolls back using the genuine scanned and attested Beta.18', () => {
+  const w=read('.github/workflows/native-mixer-hardware.yml');
+  const s=read('scripts/test_two_genuine_inno_releases_windows.ps1');
+  const p=read('scripts/build_verify_windows_installer.ps1');
+  assert.match(w,/github\.head_ref == 'qualification\/native-windows-beta19'/);
+  assert.match(w,/\$standard = .*'qualification\/native-windows-beta18','qualification\/native-windows-beta19'/);
+  assert.match(p,/\$standardCef=.*'qualification\/native-windows-beta18','qualification\/native-windows-beta19'/);
+  const beta19Negatives=w.match(/github\.head_ref != 'qualification\/native-windows-beta19'/g);
+  assert.equal(beta19Negatives?.length,3);
+  assert.match(s,/if\(\$nativeBeta19\)\{[\s\S]*52273891337[\s\S]*161657274789[\s\S]*52276728349[\s\S]*161666708916[\s\S]*52277623564[\s\S]*161669694813[\s\S]*BETA19_BASELINE_SECURITY_QUALIFICATION_REQUIRED/);
+  assert.match(s,/elseif\(\$nativeBeta19\)\{\s*\$matrix=@\(@\{\s*tag='v0\.5\.0-beta\.18'\s+sha='e69d917573330e4532c0375e8d79beec0e539538'\s+installerSha='f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f'/);
+  assert.match(s,/elseif\(\$nativeBeta19 -and \$tag -ceq 'v0\.5\.0-beta\.18'\)[\s\S]*native-beta18-promotion-preflight/);
+  assert.match(s,/elseif\(\$nativeBeta19\)\{'UNINSTALL_NATIVE_REINSTALL_OFFICIAL_BETA18'\}/);
+});
+test('Beta.19 keeps the exact six FX tests plus six P0 tests and distinguishes unavailable physical application input', () => {
+  const w=read('.github/workflows/native-mixer-hardware.yml');
+  const cmake=read('CMakeLists.txt');
+  const block=w.slice(w.indexOf('      - name: Qualify the exact Windows Beta18 FX persistence'),w.indexOf('      - name: Store exact Beta18 FX CTest evidence'));
+  assert.match(block,/\$expected = @\('NativePluginCatalogScanFolderPersistence','P0DynamicMixerSessionDocumentAndCrashSafeRecovery','P0LivePortableMixerSaveOverwriteAndRecovery','WavesVst3IdentityAndStartupCrashRecovery','Vst3WaveShellHostContextOrderingFixture','ProductVst3RuntimeProcessStateHangCrash'\)/);
+  assert.match(block,/if \(\$beta19\) \{\s*\$expected \+= @\('SessionFxCaptureTransaction','BrowserPcmContinuity','BrowserPcmRcDriftJitterLongSoak','IndependentClockASRCDriftJitterSoak','NonDestructiveAudioSetupRetainsMixerDocument','NativeDeviceApplyPinValidationAndRollbackEvidence'\)/);
+  assert.match(block,/\$extraTargets \+= @\('ARMixSessionFxCaptureTransactionTests','ARMixBrowserPcmTests','ARMixVirtualClockSoakTests','ARMixDeviceSessionTransitionTests','ARMixDeviceApplyCoordinatorTests','ARMixApplicationInputCaptureTest'\)/);
+  assert.match(block,/Get-Beta18DistFingerprint[\s\S]*--target ARMixDurableMixerSessionTests ARMixPluginCatalogTests ARMixVst3StartupSafetyTests runtime_vst3_process_test @extraTargets[\s\S]*\$names.Count -ne \$expected.Count[\s\S]*\$cases.Count -ne \$expected.Count[\s\S]*\/\/testcase\/skipped[\s\S]*ApplicationInputProcessIsolation[\s\S]*BETA19_APPLICATION_UNEXPECTED_SKIP[\s\S]*NOT_RUN_NO_SUPPORTED_HOST_ENDPOINT[\s\S]*PASS_PROCESS_ISOLATION[\s\S]*BETA19_APPLICATION_RESULT_UNPROVEN[\s\S]*\$distAfter -cne \$distBefore[\s\S]*TARGETED_TWELVE_P0_CTESTS_NOT_FULL_CTEST[\s\S]*\$receipt.applicationInput = \$applicationInput/);
+  assert.match(cmake,/add_test\(NAME BrowserPcmRcDriftJitterLongSoak COMMAND ARMixBrowserPcmTests --long-soak\)/);
+  assert.match(cmake,/target_compile_options\(ARMixSessionFxCaptureTransactionTests PRIVATE \/UNDEBUG\)[\s\S]*add_test\(NAME SessionFxCaptureTransaction COMMAND ARMixSessionFxCaptureTransactionTests\)/);
+  assert.match(w,/Beta19-exact-P0-CTest-[\s\S]*Upload private-to-repository pilot FIELD evidence/);
 });

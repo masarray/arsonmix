@@ -88,6 +88,18 @@ public:
         }
         invalidateFreshState();
     }
+    // Used by both automatic live checkpoints and explicit Save. This
+    // consumes only the current, generation/revision-bound worker receipt.
+    bool captureQualifiedSessionState(juce::MemoryBlock& out) noexcept {
+        out.reset();
+        if(!stateSnapshotQuiescent())return false;
+        try {
+            getStateInformation(out);
+            if(!out.isEmpty()&&out.getSize()<=8U*1024U*1024U)return true;
+        }catch(...){}
+        out.reset();
+        return false;
+    }
     void setStateInformation(const void*,int) override {
         throw std::runtime_error("Isolated state restore requires a prepared worker");
     }
@@ -104,6 +116,19 @@ public:
             active_->shared()->parameterRevision.load(std::memory_order_acquire)==freshStateRevision_&&
             Clock::now()<freshStateExpires_;
     }
+    // CONTROL-only dirty hint. Worker listeners increment parameterRevision
+    // for both vendor editor changes and non-parameter state notifications.
+    // Keep generation too, as a replaced process starts a new revision epoch.
+    bool consumeSessionCheckpointChange() noexcept {
+        const auto* shared=active_?active_->shared():nullptr;
+        if(!shared)return false;
+        const auto generation=workerGeneration_.load(std::memory_order_acquire);
+        const auto revision=shared->parameterRevision.load(std::memory_order_acquire);
+        if(generation==checkpointObservedGeneration_&&revision==checkpointObservedRevision_)
+            return false;
+        checkpointObservedGeneration_=generation;checkpointObservedRevision_=revision;
+        return true;
+    }
     enum class FreshState {pending,ready,rejected};
     FreshState requestFreshState() {
         if(needsReprepare()||fault()!=Host::Fault::none||pending_||!active_->ready()||
@@ -119,6 +144,44 @@ public:
         if(!active_->beginFreshStateCapture())return FreshState::rejected;
         editorCommand_=4;
         return FreshState::pending;
+    }
+    // Project snapshots have a different lifetime from a strict rack/Show
+    // receipt. The worker already checks that the complete plugin state was
+    // stable DURING getStateInformation. An edit after that snapshot is a
+    // new revision, not a reason to discard this exact project's bytes.
+    // No stale recovery checkpoint, no vendor call or IPC wait on CONTROL.
+    FreshState captureProjectSnapshot(std::uint64_t ticket,juce::MemoryBlock& out) {
+        out.reset();
+        if(!ticket||needsReprepare()||fault()!=Host::Fault::none||pending_||
+           !active_||!active_->ready()||
+           active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire))
+            return FreshState::rejected;
+        const auto generation=workerGeneration_.load(std::memory_order_acquire);
+        if(projectTicket_!=ticket||projectGeneration_!=generation){
+            projectState_.reset();projectTicket_=ticket;projectGeneration_=generation;
+        }
+        if(!projectState_.isEmpty()&&Clock::now()<projectStateExpires_){
+            out=std::move(projectState_);return FreshState::ready;
+        }
+        if(editorCommand_||editorResult_==EditorResult::pending||closeRequested_||parameterWorkPending())
+            return FreshState::pending;
+        invalidateFreshState();
+        if(!active_->beginFreshStateCapture())return FreshState::rejected;
+        projectInFlightTicket_=ticket;projectInFlightGeneration_=generation;
+        editorCommand_=9;
+        return FreshState::pending;
+    }
+    // Graceful shutdown never starts a replacement process or retries a
+    // failed plugin. Only service exact healthy owner's editor-close/state
+    // mailbox before its lifetime ends; a terminal failure preserves HEAD.
+    FreshState serviceShutdownStateCapture() {
+        if(!active_||!active_->shared()||pending_||offeredToAudio_||
+           runtimeUnavailableForControl()||!active_->serviceMessageHealth(true)||
+           active_->controllerStalled()||
+           active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire))
+            return FreshState::rejected;
+        serviceEditorControl();
+        return requestFreshState();
     }
     // CONTROL-only stable-ID surface. Do not expose fake JUCE hosted
     // parameters: vendor text conversion and sustained Orbit gestures are
@@ -688,6 +751,7 @@ private:
         if(orbitResult_==OrbitResult::pending)orbitResult_=OrbitResult::rejected;
         orbitStopRequested_=false;queuedOrbit_.reset();orbitState_=juce::var();
         invalidateFreshState();
+        projectState_.reset();projectTicket_=projectInFlightTicket_=0;
         if(editorCommand_==5)++rejectedParameterWrites_;
         inflightMidiTicket_=0;
         for(auto& p:parameters_){
@@ -847,6 +911,7 @@ private:
         if(freshStateReady_&&(Clock::now()>=freshStateExpires_||
            active_->shared()->parameterRevision.load(std::memory_order_acquire)!=freshStateRevision_))
             invalidateFreshState();
+        if(!projectState_.isEmpty()&&Clock::now()>=projectStateExpires_)projectState_.reset();
         if(editorCommand_){
             auto receipt=active_->pollControl(true);
             if(receipt.result==Result::pending){
@@ -902,6 +967,24 @@ private:
             }
             if(command==2&&receipt.result==Result::accepted){
                 editorFaulted_=false;captureAfterClose_=true;
+            }
+            if(command==9){
+                // The accepted worker receipt is a coherent point-in-time
+                // state from THIS exact generation/ticket, even if the GUI
+                // subsequently moved. Release the Orbit state hold now.
+                active_->releaseOrbitCaptureHold();
+                if(projectInFlightTicket_==projectTicket_&&
+                   projectInFlightGeneration_==projectGeneration_&&
+                   projectGeneration_==workerGeneration_.load(std::memory_order_acquire)&&
+                   receipt.result==Result::accepted&&!receipt.state.isEmpty()){
+                    // This exact worker snapshot is also the latest verified
+                    // recovery state, even if the editor stays open. Keep
+                    // future revision-driven checkpoint scheduling intact.
+                    checkpoint_=receipt.state;
+                    projectState_=std::move(receipt.state);
+                    projectStateExpires_=Clock::now()+std::chrono::seconds(10);
+                }
+                projectInFlightTicket_=0;
             }
             const bool stateCommand=command==3||command==4;
             const bool validState=stateCommand&&receipt.result==Result::accepted&&!receipt.state.isEmpty()&&
@@ -1040,8 +1123,12 @@ private:
     bool orbitStopRequested_=false;
     bool closeRequested_=false,captureAfterClose_=false,editorWasOpen_=false;
     bool freshStateReady_=false;
+    juce::MemoryBlock projectState_;
+    std::uint64_t projectTicket_=0,projectGeneration_=0,projectInFlightTicket_=0,projectInFlightGeneration_=0;
+    Clock::time_point projectStateExpires_{};
     Clock::time_point freshStateExpires_{},checkpointNotBefore_{},latencyStateExpires_{};
     std::uint64_t freshStateRevision_=0,observedStateRevision_=0;
+    std::uint64_t checkpointObservedGeneration_=0,checkpointObservedRevision_=0;
     std::vector<ParameterEdit> parameters_;
     std::size_t parameterCursor_=0,inflightParameter_=0;
     std::uint64_t acceptedParameterWrites_=0,rejectedParameterWrites_=0,midiSerial_=0,inflightMidiTicket_=0;

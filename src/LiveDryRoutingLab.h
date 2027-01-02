@@ -32,6 +32,7 @@
 #include "../engine/core/MonitorTimingEdit.h"
 #include "NativeTopologyEditSafety.h"
 #include "NativeMixerSessionDocument.h"
+#include "SessionFxCaptureBatch.h"
 #include "../engine/midi/MidiMixerScalar.h"
 #include "NativeFxRackArchive.h"
 #include "NativeIoDefaults.h"
@@ -67,6 +68,7 @@ public:
     using Block=armix::mixer::PreparedMixerBlock;
     using FxGraph=armix::mixer::LiveChannelFxGraph;
     using Publisher=armix::rt::RealtimeRoutePublisher<FxGraph>;
+    using LiveSessionFxBatch=armix::session::SessionFxCaptureBatch<armix::shows::BinaryState>;
     struct FxSelection final {
         juce::String id,path,name;
         int uid=0;
@@ -2293,6 +2295,8 @@ public:
                     dormantAddition?"SILENT_BUS_CONTINUITY_NOT_VERIFIED":"NATIVE_PCM_COMMIT_REJECTED";return reply;
             }
             nativeAccepted_.graph.roster=std::move(next);
+            if(remove.value)
+                nativeAccepted_.graph.ids.forgetRetiredStrips(nativeAccepted_.graph.roster);
             nativeAccepted_.fxOwners=std::move(owner);
             nativeAccepted_.pcmRevision=published.revision;
             reapplyExternalOutputsSameEpoch();
@@ -2479,7 +2483,11 @@ public:
         if(!valid||!valid()||!channelIdPhysicalPcmActive()||!nativeAccepted_.fxOwners)return reply;
         const auto decision=planSmartMediaChannel(nativeAccepted_.graph.roster,nativeAccepted_.graph.request.sources,deck,
             [&](ChannelId id){
-                return logicalInputs_.assignedPort(id.value)||logicalOutputs_.assignedPort(id.value)||
+                // A visually empty strip can still own a running key or
+                // secondary dependency. Prefer a truly dormant source lane
+                // rather than repeatedly trying an inadmissible live join.
+                return (!outputsDisarmed&&!nativeStripDormant(ep,rev,id))||
+                    logicalInputs_.assignedPort(id.value)||logicalOutputs_.assignedPort(id.value)||
                     nativeAccepted_.fxOwners->insertCount(id)>0||nativeAccepted_.fxOwners->externalChannel()==id||
                     std::any_of(waitingAsioInputs_.begin(),waitingAsioInputs_.end(),[id](const auto& x){return x.id==id;})||
                     std::any_of(externalOutputAssignments_.begin(),externalOutputAssignments_.end(),[id](const auto& x){return x.channel==id;})||
@@ -2499,8 +2507,21 @@ public:
             return reply;
         }
         if(decision.action!=Action::create)return reply;
-        return createNativeInputChannel(ep,rev,rosterRev,deck==1?"MUSIC":deck==2?"Sound FX":"Browser",
-            ProcessingFormat::stereo,outputsDisarmed,{},deck,true,false,valid);
+        const char* name=deck==1?"MUSIC":deck==2?"Sound FX":"Browser";
+        if(outputsDisarmed)
+            return createNativeInputChannel(ep,rev,rosterRev,name,
+                ProcessingFormat::stereo,true,{},deck,true,false,valid);
+        // All usable inputs are occupied. Publish one dormant strip first,
+        // then let the same source intent attach after callback adoption.
+        // This is the existing continuity-preserving native add path: do
+        // not reset the microphone or MAIN FX history just to add media.
+        const auto staged=createNativeInputChannel(ep,rev,rosterRev,name,
+            ProcessingFormat::stereo,false,{},0,false,true,valid);
+        if(staged.accepted){
+            reply.pcmRevision=staged.pcmRevision;reply.rosterRevision=staged.rosterRevision;
+            return reply; // MEDIA_ROUTE_NOT_READY; next tick sees the free strip
+        }
+        return staged;
     }
 
     // CONTROL only: existing trusted MAIN + one owned PLAYER A channel.
@@ -2770,6 +2791,7 @@ public:
             nativeAccepted_.graph.request=std::move(request);
             nativeAccepted_.fxOwners=std::move(owner);
             nativeAccepted_.pcmRevision=published.revision;
+            nativeAccepted_.graph.ids.forgetRetiredStrips(nativeAccepted_.graph.roster);
             reapplyExternalOutputsSameEpoch();
             std::erase_if(waitingAsioInputs_,[&](const auto& pin){return wasRemoved(pin.id);});
             bool logicalChanged=false;
@@ -4114,6 +4136,7 @@ public:
             doc.roster=nativeAccepted_.graph.roster;
             doc.acceptedRevision=doc.roster.revision();
             doc.legacyIds=nativeAccepted_.graph.ids;
+            doc.legacyIds.forgetRetiredStrips(doc.roster);
             doc.outputs=nativeAccepted_.hardware;
             doc.request=nativeAccepted_.graph.request;
             std::erase_if(doc.request.sources,[](const auto& source){
@@ -4407,6 +4430,7 @@ public:
         draft.roster=nativeAccepted_.graph.roster;
         draft.acceptedRevision=draft.roster.revision();
         draft.legacyIds=nativeAccepted_.graph.ids;
+        draft.legacyIds.forgetRetiredStrips(draft.roster);
         draft.outputs=nativeAccepted_.hardware;
         draft.request=nativeAccepted_.graph.request;
         std::erase_if(draft.request.sources,[](const auto& source){
@@ -4438,45 +4462,95 @@ public:
         return {};
     }
 
-    // Only explicit portable Save can consume an isolated worker's fresh
-    // immutable receipt. This does not make general vendor state live-safe.
+    // Automatic and explicit Save may consume the same isolated worker's
+    // fresh immutable receipt. Legacy/in-process vendor capture is NOT live-safe.
     static bool supportsSessionLiveCapture(
             const armix::mixer::LiveChannelFxGraph::FxInstance& fx,
-            bool explicitPortable) noexcept {
+            bool /*explicitPortable*/) noexcept {
         if(fx.processFaulted())return false;
         if(fx.supportsLiveStateSnapshot())return true;
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-        return explicitPortable&&
-            dynamic_cast<const armix::vst::RuntimeVst3GraphProcessor*>(fx.processor.get())!=nullptr;
+        return dynamic_cast<const armix::vst::RuntimeVst3GraphProcessor*>(fx.processor.get())!=nullptr;
 #else
-        juce::ignoreUnused(explicitPortable);
         return false;
 #endif
     }
 
     static bool captureAcceptedLiveFxState(armix::mixer::LiveChannelFxGraph::FxInstance& fx,
-                                          juce::MemoryBlock& bytes,bool explicitPortable) {
+                                          juce::MemoryBlock& bytes,bool /*explicitPortable*/) {
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-        if(explicitPortable)
-            if(auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(fx.processor.get())){
-                if(!proxy->stateSnapshotQuiescent())return false;
-                try{
-                    // Copies a fresh verified single-use receipt. No vendor
-                    // call, IPC wait, render permit or FxInstance process lock.
-                    proxy->getStateInformation(bytes);
-                    return !bytes.isEmpty()&&bytes.getSize()<=8U*1024U*1024U&&!fx.processFaulted();
-                }catch(...){bytes.reset();return false;}
-            }
-#else
-        juce::ignoreUnused(explicitPortable);
+        if(auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(fx.processor.get()))
+            // No vendor call, IPC wait, render permit or FxInstance process lock.
+            return proxy->captureQualifiedSessionState(bytes)&&!fx.processFaulted();
 #endif
         return fx.captureLiveState(bytes);
+    }
+
+    // Project Save uses an independent per-lease collection, not an
+    // all-rack simultaneous idle gate. Each state is captured at or after
+    // the request; edits after that slot's snapshot belong to the next Save.
+    // No vendor call, render permit, audio mute or stale recovery checkpoint.
+    juce::String captureLiveSessionBatch(armix::session::MixerSessionDocument& document,
+            std::vector<armix::shows::BinaryState>& blobs,LiveSessionFxBatch& batch,
+            bool explicitPortable) {
+        armix::session::MixerSessionDocument draft;
+        auto error=captureLiveMixerControls(draft);
+        if(error.isNotEmpty())return error;
+        const auto ep=epoch(),rev=nativeAccepted_.pcmRevision;
+        const auto owners=nativeAccepted_.fxOwners;
+        batch.bind(ep,rev,owners.get());
+        bool pending=false;
+        for(auto& slot:draft.inserts){
+            const auto* owner=owners->ownerForControl(slot.channel,slot.slot);
+            if(!owner||!*owner||(*owner)->instanceId!=slot.instanceId||
+               (*owner)->catalogId!=slot.catalogId||!supportsSessionLiveCapture(**owner,explicitPortable))
+                return "FX owner changed during session capture: "+slot.catalogId;
+            const auto* key=owner->get();
+            if(const auto* saved=batch.find(key)){slot.sha256=saved->sha256;continue;}
+            juce::MemoryBlock bytes;
+            bool captured=false;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+            if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>((*owner)->processor.get())){
+                using Fresh=armix::vst::RuntimeVst3GraphProcessor::FreshState;
+                const auto result=isolated->captureProjectSnapshot(batch.ticket(),bytes);
+                if(result==Fresh::rejected)
+                    return "Isolated VST3 state unavailable: "+slot.catalogId;
+                captured=result==Fresh::ready;
+            }else
+#endif
+                captured=(*owner)->captureLiveSessionState(bytes);
+            if(!captured){pending=true;continue;}
+            const auto size=bytes.getSize();
+            armix::shows::BinaryState state;
+            state.sha256=juce::SHA256(bytes).toHexString();
+            slot.sha256=state.sha256;state.bytes=std::move(bytes);
+            if(!batch.put(key,std::move(state),size))
+                return "Native mixer vendor-state budget exceeded";
+        }
+        if(epoch()!=ep||nativeAccepted_.fxOwners!=owners||
+           !nativeAccepted_.matches(nativePublisher_,ep,rev))
+            return "Native graph changed during FX snapshot";
+        if(pending)return "RUNTIME_VST3_STATE_PENDING"; // also native mailbox; CONTROL retries
+        std::vector<armix::shows::BinaryState> staged;
+        std::set<juce::String> hashes;
+        for(auto& [key,state]:batch.take()){
+            (void)key;
+            if(hashes.insert(state.sha256).second)staged.push_back(std::move(state));
+        }
+        document=std::move(draft);
+        blobs=std::move(staged);
+        return {};
     }
 
     juce::String captureNativeMixerSession(
             armix::session::MixerSessionDocument& document,
             std::vector<armix::shows::BinaryState>& blobs,
-            bool retained=false,bool live=false,bool explicitPortable=false) noexcept {
+            bool retained=false,bool live=false,bool explicitPortable=false,
+            LiveSessionFxBatch* batch=nullptr) noexcept {
+        if(live&&batch&&!retained){
+            try{return captureLiveSessionBatch(document,blobs,*batch,explicitPortable);}
+            catch(...){return "Native graph/VST3 state capture failed";}
+        }
         using namespace armix::mixer;
         const auto observedEpoch=epoch();
         const auto documentEpoch=retained?nativeAccepted_.deviceEpoch:observedEpoch;
@@ -4517,6 +4591,7 @@ public:
             draft.roster=nativeAccepted_.graph.roster;
             draft.acceptedRevision=draft.roster.revision();
             draft.legacyIds=nativeAccepted_.graph.ids;
+            draft.legacyIds.forgetRetiredStrips(draft.roster);
             draft.outputs=nativeAccepted_.hardware;
             draft.request=nativeAccepted_.graph.request;
             std::erase_if(draft.request.sources,[](const auto& source){
@@ -4958,6 +5033,7 @@ public:
         document.roster=nativeAccepted_.graph.roster;
         document.request=nativeAccepted_.graph.request;
         document.legacyIds=nativeAccepted_.graph.ids;
+        document.legacyIds.forgetRetiredStrips(document.roster);
         document.outputs=nativeAccepted_.hardware;
         document.waitingAsioInputs=waitingAsioInputs_;
         document.logicalInputs=logicalInputs_;

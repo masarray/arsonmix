@@ -29,7 +29,7 @@
   <script src="./downloads.js" defer></script>
   <script src="./showcase.js" defer></script>
 </head>
-<body data-windows-min-release="v0.5.0-beta.13">
+<body data-windows-min-release="v0.5.0-beta.16">
   <a class="skip-link" href="#content">Skip to content</a>
   <header class="site-header">
     <div class="wrap header-inner">
@@ -135,7 +135,7 @@
       <div class="feature-grid">
         <article class="feature"><span class="feature-number">01</span><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="10" y="7" width="8" height="34" rx="4"/><rect x="30" y="7" width="8" height="34" rx="4"/><path d="M7 21h14M27 31h14"/></svg><h3>Mix your audio</h3><p>Balance your microphone, music and instruments. Connect channels visually with WIRE routing.</p></article>
         <article class="feature"><span class="feature-number">02</span><svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="10" cy="14" r="4"/><circle cx="38" cy="34" r="4"/><circle cx="38" cy="14" r="4"/><path d="M14 14h20M10 18v16h24"/></svg><h3>Built-in sound effects</h3><p>Add vocal harmonies, echoes, spacious sound and guitar tones. Shape your mix with EQ and compression, or add compatible VST3 audio plug-ins.</p></article>
-        <article class="feature"><span class="feature-number">03</span><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="7" y="8" width="34" height="32" rx="5"/><path d="M13 18h22M13 27h22M21 14v8M30 23v8"/></svg><h3>Karaoke with YouTube</h3><p>Play music from YouTube, mix it with your voice and add effects using the built-in browser.</p></article>
+        <article class="feature"><span class="feature-number">03</span><svg viewBox="0 0 48 48" aria-hidden="true"><rect x="7" y="8" width="34" height="32" rx="5"/><path d="M13 18h22M13 27h22M21 14v8M30 23v8"/></svg><h3>Karaoke with YouTube (Windows)</h3><p>Play music from YouTube, mix it with your voice and add effects using the built-in browser.</p></article>
       </div>
     </section>
 
@@ -199,9 +199,10 @@
       <div class="download-intro">
         <div class="section-kicker">05 / DOWNLOAD</div>
         <h2 id="downloads-title">Download ArSonMix.</h2>
-        <p>Windows Beta.13 uses the standard BrowserRuntime and passed independent antivirus scans.</p>
-        <p>ArSonMix for Windows is the latest desktop edition. macOS and Linux have earlier alpha previews; features and system requirements vary.</p>
-        <p>Windows Beta.13: improved vocal pitch correction with AntiVals, separate Enhancer V1 and V2, and your choice of Dark Graphite or Silver Chrome mixer skins.</p>
+        <p>Windows Beta.19 uses the standard BrowserRuntime. Release scans with Microsoft Defender active reported no detections. The 30-minute synthetic playback check also passed with the microphone path active.</p>
+        <p>Linux and macOS are native mixer previews. The built-in Browser and some Windows features are not available in these previews.</p>
+        <p>Beta.19 is available for Windows, Linux and macOS from the same source. On Linux, extract and open ArSonMix. On macOS 13.3+, drag the app from the DMG into Applications. Apple notarization is pending; macOS may prevent opening the preview.</p>
+        <p>Beta.19: more reliable saving and restoring mixer settings, easier audio device setup, and smoother Browser playback on Windows.</p>
         <p class="download-stat" id="download-stat" hidden><strong data-download-count></strong> <span>downloaded</span></p>
         <div id="release-summary" class="release-summary" role="status" aria-live="polite">Checking downloads…</div>
       </div>
@@ -216,6 +217,7 @@
           <p>Windows 10/11 · 64-bit · Main release platform</p>
           <a class="os-download" data-release-link href="#download" aria-disabled="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v3h16v-3"/></svg><span data-link-label>Checking package…</span><span class="down-arrow" aria-hidden="true">↗</span></a>
           <div class="os-note" data-release-note>Checking download…</div>
+          <time class="os-release-date" data-release-date hidden></time>
         </article>
         <article class="os-card" data-platform="linux">
           <div class="os-top">
@@ -226,6 +228,7 @@
           <p>Linux x86-64 · Preview</p>
           <a class="os-download" data-release-link href="#download" aria-disabled="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v3h16v-3"/></svg><span data-link-label>Checking package…</span><span class="down-arrow" aria-hidden="true">↗</span></a>
           <div class="os-note" data-release-note>Checking download…</div>
+          <time class="os-release-date" data-release-date hidden></time>
         </article>
         <article class="os-card" data-platform="macos">
           <div class="os-top">
@@ -236,12 +239,9 @@
           <p>Apple Silicon and Intel · Preview</p>
           <a class="os-download" data-release-link href="#download" aria-disabled="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v3h16v-3"/></svg><span data-link-label>Checking package…</span><span class="down-arrow" aria-hidden="true">↗</span></a>
           <div class="os-note" data-release-note>Checking download…</div>
+          <time class="os-release-date" data-release-date hidden></time>
         </article>
       </div>
-      <aside aria-label="Notice for users of Beta.10 or Beta.11">
-        <p><strong>Notice for users of Beta.10 or Beta.11:</strong> If you installed Beta.10 or Beta.11, stop using that version. Use the latest version and run a Windows Security scan.</p>
-        <p>Beta.10 and Beta.11 are no longer available. Close the older app, allow quarantine, and do not add antivirus exclusions. <a href="https://support.microsoft.com/en-us/windows/security/threat-malware-protection/virus-and-threat-protection-in-the-windows-security-app">Microsoft’s Windows Security scan guide</a>.</p>
-      </aside>
       <article class="mobile-preview" id="android-mixer" aria-labelledby="android-mixer-title">
         <div class="mobile-preview-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M8 7h8M8 11h8M8 15h8m-5 4h2"/></svg></div>
         <div>
@@ -272,7 +272,7 @@
         <p class="requirements-use">Minimum: basic mixing and karaoke. More channels, effects and streaming may need more CPU and RAM.</p>
         <p class="requirements-note">Sample rate and buffer size are configurable in Audio Setup according to the audio device and driver. WASAPI works with compatible Windows sound devices; ASIO is commonly used with audio interfaces.</p>
       </section>
-      <div class="download-footer"><span>Official downloads from ArSonMix</span><details class="download-details"><summary>Compatibility and advanced downloads</summary><p>Use a compatible audio device and driver. Native Windows Beta.13 uses the bundled BrowserRuntime, not Microsoft Edge WebView2. Older WebView releases have separate requirements. Windows Setup includes the official <a href="https://www.vb-cable.com/" target="_blank" rel="noopener noreferrer">VB-CABLE</a> Standard package as an optional driver. To install it, open Start Menu → ArSonMix Support → Install optional VB-CABLE. Administrator approval and a restart may be needed. Portable does not include or install the driver. VB-CABLE has <a href="https://vb-audio.com/Services/licensing.htm" target="_blank" rel="noopener noreferrer">separate licensing terms</a>. For updates, keep a backup of saved mixes. See the <a href="https://github.com/masarray/arsonmix/releases">official release notes, portable packages and checksums</a> for release status, supported features, bundled plug-ins and previous versions.</p></details></div>
+      <div class="download-footer"><span>Official downloads from ArSonMix</span><details class="download-details"><summary>Compatibility and advanced downloads</summary><p>Use a compatible audio device and driver. Native Windows Beta.19 uses the bundled BrowserRuntime, not Microsoft Edge WebView2. Older WebView releases have separate requirements. Windows Setup includes the official <a href="https://www.vb-cable.com/" target="_blank" rel="noopener noreferrer">VB-CABLE</a> Standard package as an optional driver. To install it, open Start Menu → ArSonMix Support → Install optional VB-CABLE. Administrator approval and a restart may be needed. Portable does not include or install the driver. VB-CABLE has <a href="https://vb-audio.com/Services/licensing.htm" target="_blank" rel="noopener noreferrer">separate licensing terms</a>. For updates, keep a backup of saved mixes. See the <a href="https://github.com/masarray/arsonmix/releases">official release notes, portable packages and checksums</a> for release status, supported features, bundled plug-ins and previous versions.</p></details></div>
     </section>
 
 

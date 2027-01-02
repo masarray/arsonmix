@@ -115,7 +115,7 @@ public:
         const auto elapsed=[this](ULONGLONG at){return at?
             juce::String(juce::int64(at-startupBeginAt_))+" ms":juce::String("not observed");};
         return "BrowserRuntime ready (observed): "+elapsed(runtimeReadyAt_)+
-            "\nFirst HTTP viewport paint received: "+elapsed(firstWebsiteAt_);
+            "\nFirst HTTP viewport paint received: "+elapsed(firstWebsiteAt_)+lastFailureReport_;
 #else
         return {};
 #endif
@@ -691,7 +691,7 @@ private:
         const auto now=GetTickCount64();
         pollMediaFeedback(juce::Time::getMillisecondCounter());
         if(WaitForSingleObject(process_,0)==WAIT_OBJECT_0){
-            if(!stopping_)recoverOrStop(now,"Browser closed - reopen to retry");
+            if(!stopping_)recoverOrStop(now,rendererFailureReason("Browser closed - reopen to retry"));
             detachAudio();
             if(!job_.empty()){
                 if(!terminationRequested_)terminationRequested_=job_.terminate();
@@ -713,7 +713,9 @@ private:
             const auto heartbeat=static_cast<ULONGLONG>(Mail::load(m->heartbeat));
             const auto ready=Mail::load(m->ready);
             if(!runtimeReadyAt_&&ready&&heartbeat)runtimeReadyAt_=now;
-            if(now-startedAt_>=25000&&(!ready||!heartbeat))
+            if(Mail::rendererFailed(Mail::load(m->startupStage)))
+                recoverOrStop(now,rendererFailureReason("Browser stopped - reopen to retry"));
+            else if(now-startedAt_>=25000&&(!ready||!heartbeat))
                 recoverOrStop(now,"Browser engine did not respond - reopen to retry");
             else if(now-startedAt_>=25000&&desiredVisible_&&!firstWebsiteAt_)
                 recoverOrStop(now,"Browser engine ready but no frame - reopen to retry");
@@ -787,13 +789,33 @@ private:
     int desiredWidth_=800,desiredHeight_=600;
     float desiredScale_=1.f;
     ULONGLONG startedAt_{},stopAt_{},startupBeginAt_{},runtimeReadyAt_{},firstWebsiteAt_{};
-    juce::String pendingUrl_,lastConfirmedUrl_;
+    juce::String pendingUrl_,lastConfirmedUrl_,lastFailureReport_;
     juce::File resolvedRuntimeRoot()const{
         return runtimeRoot_==juce::File{}
             ?juce::File::getSpecialLocation(juce::File::currentExecutableFile).getSiblingFile("BrowserRuntime")
             :runtimeRoot_;
     }
+    const char* rendererFailureReason(const char* fallback)const noexcept{
+        if(auto* m=ui_.get()){
+            const auto stage=Mail::load(m->startupStage);
+            if(stage==Mail::rendererUnresponsiveStage)return "Website stopped responding - reopen to retry";
+            if(stage==Mail::rendererTerminatedStage)return "Website renderer closed - reopen to retry";
+        }
+        return fallback;
+    }
     void recoverOrStop(ULONGLONG now,const char* reason,bool workerStuck=false){
+        // Fault-time receipts only; no extra polling or blocking audio queries.
+        lastFailureReport_="\nLast Browser failure: "+juce::String(reason)+
+            "\nSession uptime: "+juce::String(juce::int64(now-startedAt_))+" ms; visible: "+(desiredVisible_?"yes":"no");
+        std::uint64_t peak=0,limit=0;
+        if(job_.memoryReceipt(peak,limit))lastFailureReport_+="\nBrowser commit peak / budget: "+
+            juce::String(juce::int64(peak/(1024*1024)))+" / "+juce::String(juce::int64(limit/(1024*1024)))+" MiB";
+        if(auto* pcm=pcm_.get()){
+            using Pcm=armix::browser::BrowserPcmMailbox;
+            lastFailureReport_+="\nBrowser PCM packets written / read: "+juce::String(juce::int64(Pcm::load(pcm->write)))+
+                " / "+juce::String(juce::int64(Pcm::load(pcm->read)))+"; dropped frames: "+
+                juce::String(juce::int64(Pcm::load(pcm->dropped)));
+        }
         // Recheck only on a recovery transition, never on the PCM callback.
         const bool complete=browserRuntimeFilesPresent(resolvedRuntimeRoot());
         const bool reopen=complete&&recovery_.claim(now,desiredVisible_);

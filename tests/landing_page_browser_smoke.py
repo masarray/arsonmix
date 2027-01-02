@@ -127,8 +127,11 @@ def browser_check(page):
         "Component", "Minimum (estimated)", "Recommended"]
     assert "HDD or SSD" in requirements.inner_text()
     editions = page.locator(".download-intro").inner_text()
-    assert "for Windows is the latest desktop edition" in editions
-    assert "macOS and Linux have earlier alpha previews" in editions
+    assert "Linux and macOS are native mixer previews" in editions
+    assert "The built-in Browser and some Windows features are not available" in editions
+    assert "Release scans with Microsoft Defender active reported no detections" in editions
+    assert "Notice for users of Beta.10 or Beta.11" not in page.locator("body").inner_text()
+    assert page.get_by_role("heading", name="Karaoke with YouTube (Windows)", exact=True).is_visible()
     assert "Sample rate and buffer size are configurable in Audio Setup" in requirements.inner_text()
     assert "Audio setup" not in requirements.locator("tbody").inner_text()
     assert "kHz" not in requirements.locator("tbody").inner_text()
@@ -665,6 +668,8 @@ def main():
             page.wait_for_function(
                 "document.querySelectorAll('.os-card.is-available').length === " + ("2" if held else "3"))
             browser_check(page)
+            dates = page.locator(".os-card.is-available [data-release-date]")
+            assert dates.all_inner_texts() == ["Released 8 Nov 2026 · 00:00 UTC"] * (2 if held else 3)
             counter = page.locator("#download-stat")
             counter.scroll_into_view_if_needed()
             page.wait_for_function("document.querySelectorAll('#download-stat .download-reel').length === 5")
@@ -722,10 +727,19 @@ def main():
                 localized.goto(site)
                 localized.wait_for_url("**/id/")
                 assert localized.locator("html").get_attribute("lang") == "id"
+                editions_id = localized.locator(".download-intro").inner_text()
+                assert "Linux dan macOS tersedia sebagai versi uji mixer native" in editions_id
+                assert "Browser bawaan dan beberapa fitur Windows belum tersedia" in editions_id
+                assert "Dipindai dengan Microsoft Defender aktif; tidak ada deteksi dalam pengujian rilis" in editions_id
+                assert "Pemberitahuan untuk pengguna Beta.10 atau Beta.11" not in localized.locator("body").inner_text()
+                assert localized.get_by_role("heading", name="Karaoke dengan YouTube (Windows)", exact=True).is_visible()
                 localized.wait_for_function("document.querySelectorAll('.os-card.is-available').length === " + ("2" if held else "3"))
                 if held:
                     assert localized.locator("[data-platform=windows] [data-release-link]").get_attribute("href") is None
                 assert localized.locator("#release-summary").inner_text().startswith("Siap diunduh")
+                dates = localized.locator(".os-card.is-available [data-release-date]")
+                assert dates.all_inner_texts() == ["Rilis 8 Nov 2026 · 07:00 WIB"] * (2 if held else 3)
+                assert dates.evaluate_all("els => els.every(e => e.scrollWidth <= e.clientWidth + 1 && e.dateTime === '2026-11-08T00:00:00Z')")
                 counter = localized.locator("#download-stat")
                 assert counter.is_visible()
                 assert counter.locator("strong").evaluate("el => el.firstElementChild?.textContent ?? el.textContent") == "17.137"

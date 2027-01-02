@@ -1642,6 +1642,13 @@ public:
             else if(wasDlms)resized();
         };
         nativeMixerHost_->nativeSurface().setFxCatalogReader([this](bool includeScanFolders){return canonicalFxCatalog(includeScanFolders);});
+        nativeMixerHost_->nativeSurface().routingBank().onFxManagerPresented=[this]{
+            // User opened the local plugin library. Never launch an installed
+            // vendor scan as part of mixer startup or automatic session restore.
+            if(!updaterProbeMode_&&!sessionLifecycleShuttingDown_&&
+               !mixerSessionWorker_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!deviceApply_.busy())
+                catalog_.scanDefaultsOnFirstUse();
+        };
 #if defined(_WIN32)
         nativeMixerHost_->nativeSurface().setFxShortcutEditor(
             [this](auto channel,int slot,const auto& instance,const auto& name,const auto& operation) {
@@ -2236,9 +2243,10 @@ public:
 #endif
         engine_.cancelDeferredRetirement();pendingRetirementControl_.reset();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-        pendingRuntimeInsert_.reset();pendingRuntimeEditors_.clear();pendingRuntimeSave_.reset();
+        pendingRuntimeInsert_.reset();pendingRuntimeEditors_.clear();
         pendingRuntimeRackCapture_.reset();
 #endif
+        pendingRuntimeSave_.reset();
         midiPollTimer_.stopTimer();
         midi_.shutdown();
         hotkeyPollTimer_.stopTimer();
@@ -2298,11 +2306,11 @@ public:
         engine_.disconnectSecondaryOutput();
         mixerSessionWorker_.finishForShutdown(logicalVendorEditor_.has_value() ||
             (pendingRetainedFxCapture_ && pendingRetainedFxCapture_->committing));
-        saveClosedLogicalVendorEditor(true);
+        if(!closeCheckpointHandled_)saveClosedLogicalVendorEditor(true);
         mixerSessionWorker_.finishForShutdown(logicalVendorEditor_.has_value());
         logicalVendorEditor_.reset();
         const auto lab=engine_.status().getProperty("dryRoutingLab",{});
-        if (!updaterProbeMode_ &&
+        if (!updaterProbeMode_ && !closeCheckpointHandled_ &&
             (static_cast<bool>(lab.getProperty("nativeChannelIdPcmActive",false)) ||
              logicalMixer_.loaded())) {
             const auto error=saveMixerSession(resumeMain,{},true); // shutdown checkpoint, not timer autosave
@@ -2333,11 +2341,19 @@ public:
         setLookAndFeel (nullptr); // before the owned LookAndFeel is destroyed
     }
 
-    void closeButtonPressed() override {
-        // Keep CONTROL running until the exact selected file is committed.
-        // A failed Save leaves the mixer open with the terminal file error.
+    void closeButtonPressed() override { requestGracefulMixerClose(); }
+
+    // OS/application quit and the mixer caption use the same cooperative
+    // close. Keep the ordinary CONTROL timer and IO completion alive.
+    void requestGracefulMixerClose() {
         if(portableMixerSaveTarget_){portableQuitAfterSave_=true;return;}
-        juce::JUCEApplication::getInstance()->systemRequestedQuit();
+        if(gracefulClose_||closeCheckpointHandled_||closeFailureNoticeOpen_)return;
+        if(updaterProbeMode_||!isTimerRunning()){
+            juce::JUCEApplication::quit();return;
+        }
+        logicalEditorSaveFailure_.clear();
+        automaticFxSnapshot_.clear();
+        gracefulClose_.emplace(monotonicMilliseconds());
     }
 
 private:
@@ -2377,9 +2393,16 @@ private:
     int applicationActive_=-1,applicationStaged_=-1;
     std::optional<ApplicationInputRequest> applicationRequest_;
     std::vector<armix::ui::ApplicationInputChoice> applicationChoices_;
-    juce::String applicationChoiceLease_,applicationInputLabel_;
+    juce::String applicationChoiceLease_,applicationChoiceSession_,applicationInputLabel_;
     std::uint64_t applicationChoiceSerial_{},applicationChoiceExpiry_{};
     armix::mixer::ChannelId applicationChoiceChannel_{};
+    struct ApplicationListRequest {
+        juce::String requestId,session;
+        armix::mixer::ChannelId channel{};
+        std::uint64_t epoch{},revision{},roster{};
+    };
+    // One enumeration worker; the latest open picker owns its result.
+    std::optional<ApplicationListRequest> applicationListRequest_;
     bool applicationListPending_{};
 #endif
     armix::soundpad::NativeSoundPadController soundPad_{engine_,settingsDirectory().getChildFile("soundpad-bank-v1.json")};
@@ -2684,6 +2707,7 @@ private:
     }
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
     unsigned nativeMainToneSerial_=0;
+    bool nativeAudioIoInventoryPending_=false; // one read after the active CONTROL transaction
 #endif
     void dispatchNativeMixerIntent(juce::var request){
         if(!nativeMixerTarget()||sessionLifecycleShuttingDown_||updaterProbeMode_)return;
@@ -2699,8 +2723,13 @@ private:
             }
             if(request.getProperty("action",{}).toString()=="nativeAudioIoInventory"){
                 if(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()){
-                    nativeMixerHost_->deviceInventoryRejected("Finish the active device or session operation first.");return;
+                    // The panel's brief retries may all fall inside a valid
+                    // multi-second FX checkpoint. Coalesce a fresh inventory
+                    // receipt after ownership clears, even if it stops polling.
+                    nativeAudioIoInventoryPending_=true;
+                    nativeMixerHost_->deviceInventoryRejected("Audio settings are finishing. Device choices will refresh automatically.");return;
                 }
+                nativeAudioIoInventoryPending_=false;
                 emitDeviceInventory(false);return;
             }
 #endif
@@ -2954,7 +2983,7 @@ private:
     int playerOutputPendingIndex_=-1; // only after explicit Choose output gesture
     struct PendingPlayerFirstSound {
         juce::File file;
-        std::uint64_t deviceEpoch,expiresAt;
+        std::uint64_t deviceEpoch,workspace,nextTry;
     };
     std::optional<PendingPlayerFirstSound> playerFirstSound_;
 
@@ -3160,12 +3189,6 @@ private:
         armix::mixer::LiveChannelFxGraph::InstanceLease owner;
     };
     std::vector<PendingRuntimeEditor> pendingRuntimeEditors_; // CONTROL, one request per exact owner
-    struct PendingRuntimeSave {
-        juce::File file;
-        std::uint64_t epoch=0,graphRevision=0,workspaceGeneration=0;
-        std::chrono::steady_clock::time_point deadline;
-    };
-    std::optional<PendingRuntimeSave> pendingRuntimeSave_;
     struct PendingRuntimeRackCapture {
         std::function<juce::String()> prepare;
         std::function<void(const juce::String&)> complete;
@@ -3173,8 +3196,24 @@ private:
     };
     std::optional<PendingRuntimeRackCapture> pendingRuntimeRackCapture_;
 #endif
+    struct PendingRuntimeSave {
+        juce::File file;
+        armix::session::ProjectSaveBinding binding;
+        std::chrono::steady_clock::time_point deadline;
+    };
+    std::optional<PendingRuntimeSave> pendingRuntimeSave_;
+    LiveDryRoutingLab::LiveSessionFxBatch manualFxSnapshot_,automaticFxSnapshot_;
+    std::uint64_t automaticFxSnapshotWorkspace_=0;
     std::optional<juce::File> portableMixerSaveTarget_;
     bool portableQuitAfterSave_=false;
+    struct GracefulMixerClose {
+        explicit GracefulMixerClose(std::uint64_t now):lifecycle(now){}
+        armix::session::GracefulCheckpointLifecycle lifecycle;
+        juce::String error,lastPendingError;
+    };
+    std::optional<GracefulMixerClose> gracefulClose_;
+    bool closeCheckpointHandled_=false,closeFailureNoticeOpen_=false;
+    juce::String logicalEditorSaveFailure_;
     juce::StringArray acceptedAppearanceRequests_; // identity request replay fence
     bool webViewPeerWarmed_ = false;
     bool webViewStartupNoticeSent_ = false;
@@ -4775,7 +4814,7 @@ private:
                     const auto* registered=safe->catalog_.find(job->insert.catalogId);
                     if(failure.isEmpty()&&(!*discovered||!registered||
                        registered->path!=job->insert.path||registered->uid!=job->insert.uid||
-                       registered->name!=job->insert.name||safe->catalog_.busy()||
+                       registered->name!=job->insert.name||safe->catalog_.mutating()||
                        safe->deviceApply_.busy()||safe->nativeShowBusy_||safe->studioBackupBusy_||
                        safe->logicalVendorEditor_||safe->logicalMixer_.readOnly()||
                        job->workspaceToken!=safe->logicalMixer_.workspace().workspaceToken()||
@@ -4803,6 +4842,7 @@ private:
         auto& fx=*logicalVendorEditor_;
         auto& worker=*fx.runtime;
         const auto reject=[this,&fx](const juce::String& error){
+            if(gracefulClose_||portableMixerSaveTarget_)logicalEditorSaveFailure_=error;
             const auto request=fx.editorRequest;
             logicalVendorEditor_.reset();
             emitLogicalEditorResult(request,false,"Offline VST3: "+error+"; previous saved state retained.");
@@ -4850,6 +4890,8 @@ private:
                 if(!logicalMixer_.saveFx(fx.insert,std::move(receipt.state),[safe,shutdown](juce::String error){
                     if(!safe||!safe->logicalVendorEditor_)return;
                     if(error.isEmpty()){safe->logicalVendorEditor_.reset();return;}
+                    if(safe->gracefulClose_||safe->portableMixerSaveTarget_)
+                        safe->logicalEditorSaveFailure_=error;
                     safe->emitNotice("FX settings could not be saved: "+error,true);
                     auto& current=*safe->logicalVendorEditor_;
                     if(!shutdown&&current.runtime&&current.runtime->beginControl(Shared::openEditor))
@@ -5607,16 +5649,9 @@ private:
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         if(logicalVendorEditor_&&logicalVendorEditor_->runtime){
             if(!shutdown){serviceIsolatedLogicalEditor(false);return;}
-            // Only explicit application shutdown may wait, bounded by the
-            // existing process supervisor. Never wait on a live GUI tick.
-            const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(6);
-            while(logicalVendorEditor_&&logicalVendorEditor_->runtime&&
-                  logicalVendorEditor_->phase!=LogicalVendorEditor::RuntimePhase::saving&&
-                  std::chrono::steady_clock::now()<deadline){
-                serviceIsolatedLogicalEditor(true);
-                if(logicalVendorEditor_&&logicalVendorEditor_->phase!=LogicalVendorEditor::RuntimePhase::saving)
-                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
+            // Emergency teardown has no running message loop. Never spin
+            // here: ordinary close already drained the editor asynchronously.
+            serviceIsolatedLogicalEditor(true);
             return;
         }
 #endif
@@ -5631,6 +5666,8 @@ private:
         // persisting vendor state. Unrelated fader edits are harmless, but
         // replacing an FX or rewriting its saved blob must reject stale writes.
         if(!logicalVendorSourceCurrent(fx)) {
+            if(gracefulClose_||portableMixerSaveTarget_)
+                logicalEditorSaveFailure_="FX slot or stored state changed";
             emitNotice("FX slot or stored state changed: close/reopen its editor before saving",true);
             if(!shutdown)fx.window->setVisible(true);
             return;
@@ -5642,6 +5679,7 @@ private:
                 // Logical-only processor is not a PCM owner. Never persist
                 // an empty Reverb-Sis blob; restore requires a valid packet.
                 if(!reverb->captureDetachedState(bytes)) {
+                    if(gracefulClose_||portableMixerSaveTarget_)logicalEditorSaveFailure_="Reverb-Sis settings not captured";
                     emitNotice("Reverb-Sis settings not captured; previous saved state retained",true);
                     if(!shutdown)fx.window->setVisible(true);
                     return;
@@ -5649,12 +5687,14 @@ private:
             } else if(auto* delay=dynamic_cast<armix::builtin_fx::vocal_delay::JuceVocalDelayProcessor*>(fx.processor.get())) {
                 delay->getStateInformation(bytes);
                 if(!delay->isDetached()||bytes.getSize()!=48) {
+                    if(gracefulClose_||portableMixerSaveTarget_)logicalEditorSaveFailure_="Vocal Delay settings not captured";
                     emitNotice("Vocal Delay settings not captured; previous saved state retained",true);
                     if(!shutdown)fx.window->setVisible(true);
                     return;
                 }
             } else fx.processor->getStateInformation(bytes);
         } catch(...) {
+            if(gracefulClose_||portableMixerSaveTarget_)logicalEditorSaveFailure_="Vendor FX could not provide its settings";
             emitNotice("Vendor FX could not provide its settings",true);
             if(!shutdown)fx.window->setVisible(true);
             return;
@@ -5662,6 +5702,7 @@ private:
         if(fx.builtInOpenState){
             if(bytes==*fx.builtInOpenState){logicalVendorEditor_.reset();return;}
             if(bytes.isEmpty()){
+                if(gracefulClose_||portableMixerSaveTarget_)logicalEditorSaveFailure_="FX settings unavailable";
                 emitNotice("FX settings unavailable; previous mixer state retained",true);
                 if(!shutdown)fx.window->setVisible(true);
                 return;
@@ -5670,6 +5711,7 @@ private:
         if(!logicalMixer_.saveFx(fx.insert,std::move(bytes),[this](juce::String error){
                 if(error.isEmpty())logicalVendorEditor_.reset();
                 else {
+                    if(gracefulClose_||portableMixerSaveTarget_)logicalEditorSaveFailure_=error;
                     emitNotice("FX settings could not be saved: "+error,true);
                     if(logicalVendorEditor_)logicalVendorEditor_->window->setVisible(true);
                 }
@@ -6137,8 +6179,7 @@ private:
 
     void fireNativeHotkey(const armix::hotkey::Mapping& mapping) {
         if(mapping.operation=="TRIGGER_SOUND_PAD") {
-            if(operatorOutputMuted_||deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||
-               engine_.isGraphSwitchPending())return;
+            if(operatorOutputMuted_)return;
             const auto request=soundPad_.hotkeyTriggerRequest(mapping.pad,++firedHotkeySerial_);
             if(request.isObject())handleSoundPad("soundPadTrigger",request);
             return;
@@ -6584,7 +6625,7 @@ private:
             vendorEditorAffected
         },[this](const juce::String& key) {
             return armix::builtin_fx::findNativeBuiltInFx(key) ||
-                (!catalog_.busy() && catalog_.find(key));
+                (!catalog_.mutating() && catalog_.find(key));
         },[this](const auto& workspace,auto channel,auto slot,auto& insert,auto& processor) {
             return prepareLogicalFx(workspace,channel,slot,insert,processor);
         },[safe=juce::Component::SafePointer<ConsoleWindow>(this)
@@ -6647,7 +6688,7 @@ private:
             !pendingRetainedFxCapture_ && !retainedOfflineFxActive_ &&
             !logicalVendorEditor_ && !logicalMixer_.readOnly() &&
             !mixerSessionWorker_.busy() && !deviceApply_.busy() && !nativeShowBusy_ &&
-            !studioBackupBusy_ && !catalog_.busy() && !mixerFileDialogOpen_ && !namedIoFileChooser_;
+            !studioBackupBusy_ && !catalog_.mutating() && !mixerFileDialogOpen_ && !namedIoFileChooser_;
     }
 
     // New Project with the currently admitted device still open. The exact
@@ -6666,7 +6707,7 @@ private:
             !logicalVendorEditor_ && !logicalMixer_.readOnly() &&
             !mixerSessionWorker_.busy() && !deviceApply_.busy() && !nativeShowBusy_ &&
             !liveNewSessionPreparing_ && !portableMixerSaveTarget_ && engine_.canKeepNewProjectSecondary() &&
-            !studioBackupBusy_ && !catalog_.busy() && !mixerFileDialogOpen_ && !namedIoFileChooser_ && !fxRackFileChooser_;
+            !studioBackupBusy_ && !catalog_.mutating() && !mixerFileDialogOpen_ && !namedIoFileChooser_ && !fxRackFileChooser_;
     }
     bool matchesProjectDefaults(const juce::var& args) const {
         std::uint64_t revision=0;
@@ -6699,7 +6740,7 @@ private:
         std::uint64_t secondaryTicket,std::uint64_t deadline,std::function<void()> ready) {
         if(sessionLifecycleShuttingDown_)return;
         if(!liveNewSessionPreparing_||workspaceGeneration_!=workspace||automaticDriverLifecycleBlocked()||
-           nativeShowBusy_||studioBackupBusy_||catalog_.busy()||portableMixerSaveTarget_||
+           nativeShowBusy_||studioBackupBusy_||catalog_.mutating()||portableMixerSaveTarget_||
            deviceApply_.busy()||mixerSessionWorker_.busy()||engine_.isGraphSwitchPending()||
            !engine_.canKeepNewProjectSecondary()||engine_.secondaryPlaybackTicket()!=secondaryTicket||
            !liveNewSessionLeaseMatches(args))
@@ -6877,6 +6918,11 @@ private:
         // Keep even disconnected G0 snapshots monotonic to invalidate UI.
         (void) armix::console::synchronizeApprovedRouteDeviceEpoch (
             accepted, live);
+        // Device START generation is the Audio I/O Apply token. The
+        // projected device.epoch counts START and STOP and owns graph edits.
+        // Publish separately so UI never compares different clocks.
+        if(auto* root=accepted.getDynamicObject())
+            root->setProperty("audioDeviceGeneration",live.getProperty("deviceGeneration",{}));
         ensureLogicalWorkspace();
         // A silent starter may exist internally to verify the callback. Keep
         // the authored mixer visible until its FX and graph are admitted.
@@ -7222,7 +7268,7 @@ private:
                 onAction(juce::var(args.release()));break;
             }
             if(a.target.param==P::soundPadTrigger){
-                if(a.target.actionId&&a.target.actionId<=decltype(soundPad_)::padCount&&engine_.soundPadCanTrigger()){
+                if(a.target.actionId&&a.target.actionId<=decltype(soundPad_)::padCount){
                     armix::hotkey::Mapping mapping;mapping.operation="TRIGGER_SOUND_PAD";
                     mapping.pad=static_cast<int>(a.target.actionId-1);fireNativeHotkey(mapping);
                 }
@@ -7412,7 +7458,7 @@ private:
                 const bool externalCatalog=builtIn==nullptr;
                 const auto* plugin=externalCatalog?catalog_.findListed(catalogId):nullptr;
                 std::uint64_t ep=0,rev=0,roster=0,target=0;
-                if((externalCatalog&&(!plugin||catalog_.busy()))||nativeShowBusy_||
+                if((externalCatalog&&(!plugin||catalog_.mutating()))||nativeShowBusy_||
                    studioBackupBusy_||engine_.isGraphSwitchPending()) {
                     nativeError="NATIVE_VST3_CATALOG_OR_HOST_BUSY";
                 } else if(!armix::console::approvedNativeId(
@@ -7438,6 +7484,7 @@ private:
                                 return;
                             }
                             if(nativeError=="RUNTIME_VST3_SCAN_CACHE_REQUIRED"&&!mixerSessionWorker_.busy()){
+                                catalog_.yieldDiscoveryForMixerIntent();
                                 const auto path=plugin->path,name=plugin->name,key=plugin->key();
                                 const auto uid=plugin->uid;
                                 const auto outputRevision=engine_.outputArmRevision(),workspace=workspaceGeneration_;
@@ -7450,7 +7497,7 @@ private:
                                     if(!safe||safe->sessionLifecycleShuttingDown_)return;
                                     const auto* registered=safe->catalog_.find(key);
                                     if(error.isEmpty()&&(!registered||registered->path!=path||registered->uid!=uid||
-                                       registered->name!=name||safe->catalog_.busy()||safe->deviceApply_.busy()||
+                                       registered->name!=name||safe->catalog_.mutating()||safe->deviceApply_.busy()||
                                        safe->nativeShowBusy_||safe->studioBackupBusy_||safe->pendingRuntimeInsert_||
                                        safe->workspaceGeneration_!=workspace||
                                        std::chrono::steady_clock::now()>=deadline||
@@ -7652,7 +7699,7 @@ private:
     }
     void beginLegacyRuntimeFxAdd(LegacyRuntimeFxAdd request,
                                  const LiveDryRoutingLab::FxSelection& selection) {
-        if(pendingRuntimeInsert_||mixerSessionWorker_.busy()||catalog_.busy()||deviceApply_.busy())
+        if(pendingRuntimeInsert_||mixerSessionWorker_.busy()||catalog_.mutating()||deviceApply_.busy())
             return finishLegacyRuntimeFxAdd(request,"RUNTIME_VST3_ADMISSION_PENDING");
         juce::String error;
         auto job=engine_.beginRuntimeLegacyInsert(selection,error);
@@ -7661,6 +7708,7 @@ private:
             return;
         }
         if(error=="RUNTIME_VST3_SCAN_CACHE_REQUIRED"){
+            catalog_.yieldDiscoveryForMixerIntent();
             const auto epoch=engine_.dryRoutingLabEpoch(),revision=engine_.dryRoutingLabRevision();
             const auto graph=engine_.sessionCheckpointStamp().graph,workspace=workspaceGeneration_;
             const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(12);
@@ -7674,7 +7722,7 @@ private:
                 const auto* registered=safe->catalog_.find(selection.id);
                 if(failure.isEmpty()&&(!registered||registered->path!=selection.path||
                    registered->uid!=selection.uid||registered->name!=selection.name||
-                   safe->catalog_.busy()||safe->deviceApply_.busy()||safe->nativeShowBusy_||
+                   safe->catalog_.mutating()||safe->deviceApply_.busy()||safe->nativeShowBusy_||
                    safe->studioBackupBusy_||safe->pendingRuntimeInsert_||
                    safe->workspaceGeneration_!=workspace||safe->engine_.dryRoutingLabEpoch()!=epoch||
                    safe->engine_.dryRoutingLabRevision()!=revision||
@@ -7700,24 +7748,6 @@ private:
                         nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy();
         if(!busy)engine_.serviceQualifiedRuntimeProcessors(!retainedOfflineFxActive_);
         serviceRuntimeOrbit(busy);
-        if(pendingRuntimeSave_){
-            const auto job=*pendingRuntimeSave_;
-            juce::String error;
-            if(job.epoch!=engine_.dryRoutingLabEpoch()||
-               job.workspaceGeneration!=workspaceGeneration_||
-               job.graphRevision!=engine_.sessionCheckpointStamp().graph)
-                error="Mixer changed while preparing Save; prior file preserved";
-            else if(std::chrono::steady_clock::now()>=job.deadline)
-                error=busy?"Save timed out while waiting for another mixer operation":
-                    savePortableLiveSnapshot(job.file);
-            else if(busy||catalog_.busy()||engine_.isGraphSwitchPending())
-                error="RUNTIME_VST3_STATE_PENDING"; // wait for the current IO job, do not cancel Save
-            else error=saveMixerSession(false,job.file);
-            if(error!="RUNTIME_VST3_STATE_PENDING"){
-                pendingRuntimeSave_.reset();
-                if(error.isNotEmpty())finishMixerFileSave(job.file,error);
-            }
-        }
         if(pendingRuntimeRackCapture_){
             auto& job=*pendingRuntimeRackCapture_;
             const auto error=busy||std::chrono::steady_clock::now()>=job.deadline?
@@ -7767,6 +7797,52 @@ private:
         }
     }
 #endif
+    // Normal file Save uses the same cooperative CONTROL timer on every
+    // platform. On Windows the isolated worker has been serviced first.
+    void servicePendingPortableMixerSave() {
+        if(pendingRuntimeSave_){
+            const auto job=*pendingRuntimeSave_;
+            // A queued Apply waiting for a held callback owns no driver
+            // transaction yet. Let Save wait for the same recovery and, if
+            // its deadline expires, use the existing cached recovery path.
+            const bool busy=deviceApply_.busy()||
+                (pendingDeviceApply_&&!automaticDriverLifecycleBlocked())||pendingSecondaryStop_||
+                sessionLifecycleShuttingDown_||nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy();
+            juce::String error;
+            const auto now=std::chrono::steady_clock::now();
+            const bool expired=now>=job.deadline;
+            if(!job.binding.matchesWorkspace(workspaceGeneration_))
+                error="Mixer changed while preparing Save; prior file preserved";
+            else if(logicalEditorSaveFailure_.isNotEmpty())error=logicalEditorSaveFailure_;
+            else if(busy||catalog_.mutating()||engine_.isGraphSwitchPending())
+                error=expired?juce::String("Save timed out while waiting for another mixer operation"):
+                    juce::String("RUNTIME_VST3_STATE_PENDING");
+            else if(logicalVendorEditor_){
+                serviceLogicalEditorForSave();
+                error=expired?juce::String("Offline FX settings not ready; previous mixer preserved"):
+                    juce::String("RUNTIME_VST3_STATE_PENDING");
+            }else{
+                // Same-project device reconnects and routing edits need not
+                // cancel Save. Wait for the existing transition owner above,
+                // then restart only the exact-generation FX collection.
+                if(pendingRuntimeSave_->binding.observe(engine_.dryRoutingLabEpoch(),
+                    engine_.sessionCheckpointStamp().graph,workspaceGeneration_)==
+                    armix::session::ProjectSaveBinding::Change::rebind)
+                    manualFxSnapshot_.clear();
+                const auto before=manualFxSnapshot_.size();
+                error=saveMixerSession(false,job.file);
+                if(error=="RUNTIME_VST3_STATE_PENDING"&&manualFxSnapshot_.size()>before)
+                    pendingRuntimeSave_->deadline=now+std::chrono::seconds(12);
+                else if(error=="RUNTIME_VST3_STATE_PENDING"&&expired)
+                    error=savePortableLiveSnapshot(job.file); // one final full attempt before recovery
+            }
+            if(error!="RUNTIME_VST3_STATE_PENDING"){
+                pendingRuntimeSave_.reset();
+                manualFxSnapshot_.clear();
+                if(error.isNotEmpty())finishMixerFileSave(job.file,error);
+            }
+        }
+    }
     void serviceDeferredRetirementControl(){
         if(!pendingRetirementControl_)return;
         using Fault=armix::mixer::DynamicNativeSessionPublisher::Fault;
@@ -9634,7 +9710,7 @@ private:
 
     bool browserMediaPending_=false,browserMediaPlaybackRequested_=false;
     unsigned browserMediaAttempts_=0;
-    std::uint64_t browserMediaNextTick_=0;
+    std::uint64_t browserMediaNextTick_=0,browserMediaObservedFrames_=0,browserMediaObserveAt_=0;
     // A deliberate detach wins over auto-allocation for this mixer workspace.
     std::optional<std::uint64_t> browserManualDetachWorkspace_;
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
@@ -9763,11 +9839,34 @@ private:
         }
         serviceBrowserAdFilterAssistant();
 #endif
-        if(!browserMediaPending_)return;
         if(!browserHost_||!browserHost_->audioSessionActive()||
-           sessionLifecycleShuttingDown_||updaterProbeMode_){
-            browserMediaPending_=false;browserMediaPlaybackRequested_=false;return;
+           sessionLifecycleShuttingDown_||updaterProbeMode_||
+           !engine_.browserInput().presentationAudioActive()){
+            browserMediaObservedFrames_=engine_.browserInput().transferredFrames();
+            // A pending launch may precede broker attachment; keep the
+            // explicit intent until the host closes or cancels it.
+            if(!browserHost_||!browserHost_->audioSessionActive()||
+               sessionLifecycleShuttingDown_||updaterProbeMode_){
+                browserMediaPending_=false;browserMediaPlaybackRequested_=false;
+            }
+            return;
         }
+        // Route demand is level-triggered by real Browser PCM, not only
+        // by the one-shot navigation/first click. Reconcile on the existing
+        // CONTROL tick after device/session restore, even when the page
+        // auto-plays or the first graph publication was deferred.
+        const auto observedAt=static_cast<std::uint64_t>(monotonicMilliseconds());
+        if(observedAt>=browserMediaObserveAt_){
+            browserMediaObserveAt_=observedAt+250;
+            const auto frames=engine_.browserInput().transferredFrames();
+            if(frames>browserMediaObservedFrames_&&!engine_.browserInputChannel().value&&
+               browserManualDetachWorkspace_!=workspaceGeneration_&&!browserMediaPending_){
+                queueBrowserMedia(true);
+                diagnostics_.record("BROWSER_ROUTE_PCM_DEMAND","Browser PCM active without an assigned mixer input");
+            }
+            browserMediaObservedFrames_=frames;
+        }
+        if(!browserMediaPending_||browserManualDetachWorkspace_==workspaceGeneration_)return;
         // Explicit STOP cancels auto-arm, not input assignment. Do not carry
         // a Play gesture through a later device Apply or manual unmute.
         if(operatorOutputMuted_)browserMediaPlaybackRequested_=false;
@@ -9793,17 +9892,20 @@ private:
                     result.pcmRevision,workspaceGeneration_,now+10'000};
 #endif
             browserMediaPending_=false;
+            diagnostics_.record("BROWSER_ROUTE_ACCEPTED",juce::String(std::to_string(result.created.value)));
             if(std::exchange(browserMediaPlaybackRequested_,false)||startupBrowserFallbackCurrent()||vendorSafePlaybackCurrent())
                 requestAutomaticMain(false);
             emitApprovedNativeSnapshot();
             return;
         }
-        // Readiness is cheap and may change after a device reconnect.
-        // Limit failed graph publications; do not repeatedly rebuild PCM.
-        if(juce::String(result.error?result.error:"")!="MEDIA_ROUTE_NOT_READY"&&++browserMediaAttempts_>=3){
-            browserMediaPending_=false;browserMediaPlaybackRequested_=false;
-            emitNotice("Browser Audio could not attach to an empty channel. Select Browser Audio under IN to retry.",true);
-        }
+        // Never consume the only playback intent on a transient restore,
+        // graph or FX-owner failure. Bound expensive retries; keep the
+        // reason in diagnostics rather than telling novices to patch IN.
+        if(browserMediaAttempts_==0)
+            diagnostics_.record("BROWSER_ROUTE_DEFERRED",result.error?result.error:"Unknown route preparation failure");
+        browserMediaAttempts_=std::min(browserMediaAttempts_+1,4u);
+        if(juce::String(result.error?result.error:"")!="MEDIA_ROUTE_NOT_READY")
+            browserMediaNextTick_=now+(500u<<browserMediaAttempts_);
 #endif
     }
     void requestAutomaticMain(bool requireInput=true) {
@@ -9875,7 +9977,8 @@ private:
         if(monotonicMilliseconds()-pendingDeviceApply_->queuedAt>=24'000) {
             auto request=pendingDeviceApply_->args.getProperty("requestId",{}).toString();
             pendingDeviceApply_.reset();
-            sendDeviceApplyStatus(request,"RECOVERY_REQUIRED",
+            sendDeviceApplyStatus(request,"RECOVERY_REQUIRED",automaticDriverLifecycleBlocked()?
+                "The audio driver is not responding. Your mixer settings are retained; reconnect the interface or restart ArSonMix.":
                 "Previous audio operation did not finish. Your device selection is unchanged.");
             return;
         }
@@ -9959,8 +10062,12 @@ private:
             clearTemporaryAsioReturn(); // a different explicit device selection supersedes the offer
 #endif
         const bool preserveOutputIntent=args.getProperty("action",{}).toString()=="nativeAudioPinsApply";
+        // A held render owner is a temporary wait for an explicit Apply,
+        // not a reason to discard the user's selection. The same bounded
+        // CONTROL queue also covers session/FX handoffs. Short-circuit before
+        // querying device status while the driver callback is held.
         if(!resumed&&(deviceApply_.busy()||pendingDeviceApply_||
-            (!automaticDriverLifecycleBlocked()&&explicitApplyTransitionPending()))) {
+            automaticDriverLifecycleBlocked()||explicitApplyTransitionPending())) {
             const auto config=args.getProperty("config",{});
             const auto parsed=armix::device::NativeDeviceApplyCoordinator::parse(config);
             if(id.isEmpty()||!parsed) {
@@ -11047,7 +11154,7 @@ private:
         // Isolated FX restore must finish. Once the accepted MAIN callback
         // is producing PCM, the remaining crash-journal observation period
         // is not a new routing veto; the journal stays armed independently.
-        if(mixerSessionRecoveryPending_||startupIsolatedRestorePending_||deviceApply_.busy()||catalog_.busy()||
+        if(mixerSessionRecoveryPending_||startupIsolatedRestorePending_||deviceApply_.busy()||catalog_.mutating()||
            nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()||logicalVendorEditor_||
            pendingRetainedFxCapture_||retainedOfflineFxActive_||directCallbackStalled_||
            automaticDriverLifecycleBlocked()||pendingSecondaryStop_||engine_.hasPendingDirectRestore()||!engine_.secondaryResumeReady()||
@@ -11979,6 +12086,8 @@ private:
             else result << "UNAVAILABLE";
             result << "\n";
         }
+        result << "Driver peak readback >1.0 blocks (engine lifetime; not hardware clipping proof): "
+               << static_cast<juce::int64>(double(status.getProperty("driverOverrangeBlocks",0.0))) << "\n";
         result << "No user audio samples, passwords or plugin vendor state are included.\n";
         result << "Check device names and local paths before sharing this report.\n\n";
 #if defined(_WIN32)
@@ -12002,6 +12111,13 @@ private:
         else result << "UNAVAILABLE";
         result << " | MMCSS: " << (browserPcm.mmcss?"YES":"NO")
                << " | High-resolution timer available: " << (browserPcm.precisionTimer?"YES":"NO") << "\n";
+        result << "Browser continuity metadata: " << (browserPcm.continuityMetadata?"YES":"LEGACY/NOT YET AVAILABLE")
+               << " | gap events: " << static_cast<juce::int64>(browserPcm.continuity.gaps)
+               << " | missing frames (PTS estimate + IPC loss): " << static_cast<juce::int64>(browserPcm.continuity.missingFrames)
+               << " | concealed frames: " << static_cast<juce::int64>(browserPcm.continuity.concealedFrames) << "\n";
+        result << "Browser packet notification: " << (browserPcm.notificationActive?"EVENT + WATCHDOG":"TIMER FALLBACK")
+               << " | capture thread priority: " << (browserPcm.capturePriority>0?"ABOVE NORMAL OR HIGHER":
+                   browserPcm.capturePriority<0?"UNAVAILABLE":"LEGACY/NOT STARTED") << "\n";
         result << "IPC/worker totals are per Browser attachment; FIFO totals per render-device preparation. "
                   "Priming includes starts and catch-up, not driver xruns. No page URL or audio is copied here.\n\n";
 #endif
@@ -13568,6 +13684,7 @@ private:
     }
 
     void finishMixerFileSave(const juce::File& file,const juce::String& error) {
+        manualFxSnapshot_.clear();
         if(error.isEmpty())lastMixerFile_=file; // only the verified IO completion adopts a filename
         diagnostics_.record(error.isEmpty()?"MIXER_FILE_SAVED":"MIXER_FILE_SAVE_FAILED",
             file.getFileName()+(error.isEmpty()?juce::String{}:juce::String(" | ")+error));
@@ -14125,7 +14242,7 @@ private:
                     if(explicitDiskApply&&!ownsBinding){
                         liveApplyCompletion("Audio binding changed during isolated Apply",false);return;
                     }
-                    if(failure.isEmpty()&&(!ownsBinding||safe->catalog_.busy()||
+                    if(failure.isEmpty()&&(!ownsBinding||safe->catalog_.mutating()||
                        safe->nativeShowBusy_||safe->studioBackupBusy_||safe->logicalVendorEditor_||
                        safe->pendingRetainedFxCapture_||safe->retainedOfflineFxActive_||
                        live.isGraphSwitchPending()||safe->vendorSafeRecoveryActive()||
@@ -14259,18 +14376,28 @@ private:
     }
 
     juce::String saveMixerSession(bool resumeMain, const juce::File& exportFile={},
-                                    bool shutdownCheckpoint=false) {
+                                    bool shutdownCheckpoint=false,
+                                    std::function<void(juce::String)> closeCompletion={}) {
+        const auto unchanged=[&]{
+            if(closeCompletion)closeCompletion({});
+            return juce::String{};
+        };
+        // Native driver readback can wait on the very callback that is
+        // stalled. Keep Save/Close on the existing bounded pending path;
+        // explicit export can recover from the cached mixer snapshot without
+        // claiming stale FX state as a complete Save.
+        if(automaticDriverLifecycleBlocked())return "RUNTIME_VST3_STATE_PENDING";
         const bool automatic=exportFile==juce::File{};
         const bool fallback=automatic&&startupFallbackCheckpointReady();
         if(automatic&&startupAudioSetupMissingProfile_&&engine_.hasPristineStartupMixer())
-            return {}; // unconfirmed, untouched bootstrap
+            return unchanged(); // unconfirmed, untouched bootstrap
         if(automatic && vendorSafeRecoveryActive())return "Safe recovery: saved mixer checkpoint preserved";
         if(automatic && engine_.hasRuntimeFxFault())return "Faulted VST3: saved mixer checkpoint preserved";
         // The committed logical FX save is newer than the restored live
         // processor. Auto/shutdown capture MUST NOT replace its binary
         // VST state until an explicit verified session Open adopts it.
         if(pendingRetainedFxCapture_)return "Offline mixer workspace is preparing";
-        if(retainedOfflineFxActive_ && automatic)return {};
+        if(retainedOfflineFxActive_ && automatic)return unchanged();
         ensureLogicalWorkspace();
         using Recovery=armix::session::NativeMixerSessionRecovery;
         const auto liveState=engine_.status();
@@ -14284,7 +14411,7 @@ private:
         save.workerBusy=mixerSessionWorker_.busy();
         save.showBusy=nativeShowBusy_;
         save.backupBusy=studioBackupBusy_;
-        save.catalogBusy=catalog_.busy();
+        save.catalogBusy=catalog_.mutating(); // metadata scan has separate CONTROL-owned results
         save.graphPending=engine_.isGraphSwitchPending();
         save.deviceBusy=deviceApply_.busy();
         save.vendorEditorOpen=logicalVendorEditor_.has_value();
@@ -14310,13 +14437,19 @@ private:
         save.physicalOpen=audio!=nullptr && audio->isOpen();
         save.directAuthorized=engine_.directRouteAuthorized();
         save.mainInterrupted=engine_.mainInterruptedByDevice();
-        save.liveCapture=!shutdownCheckpoint&&(!automatic||!engine_.allOutputsDisarmed())&&
+        save.liveCapture=(!shutdownCheckpoint||closeCompletion)&&
             engine_.canCaptureLiveMixerSession(!automatic);
+        // Workspace belongs to the request, not a stale checkpoint.
+        if(automaticFxSnapshotWorkspace_!=workspaceGeneration_){
+            automaticFxSnapshot_.clear();automaticFxSnapshotWorkspace_=workspaceGeneration_;
+        }
+        auto& fxSnapshot=automatic?automaticFxSnapshot_:manualFxSnapshot_;
+        if(!save.liveCapture)fxSnapshot.clear();
         const auto decision=Recovery::planSave(save);
         if(decision.action==Recovery::SaveAction::reject)
             return juce::String(decision.error);
         if(decision.action==Recovery::SaveAction::unchanged)
-            return {}; // Offline autosave: prior logical transaction already committed HEAD.
+            return unchanged(); // Offline autosave: prior logical transaction already committed HEAD.
         if(decision.action==Recovery::SaveAction::exportLogical) {
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
             if(!logicalMixer_.exportTo(exportFile,[safe,exportFile](juce::String error){
@@ -14336,9 +14469,13 @@ private:
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         // The worker captures off the mixer render gate. No transient mute
         // while waiting for vendor state, and no stale recovery checkpoint.
-        if(LiveAudioEngine::runtimeVst3IsolationRequired()){
+        if(LiveAudioEngine::runtimeVst3IsolationRequired()&&!save.liveCapture){
             if(automatic&&(pendingRuntimeSave_||fxRackFileChooser_))return "Explicit FX or mixer file operation pending";
-            const auto preparation=engine_.prepareQualifiedRuntimeStateCapture();
+            // Ordinary Close is polled with CONTROL alive. Forced teardown
+            // makes only one healthy-owner step, never a sleep/retry loop.
+            const auto preparation=shutdownCheckpoint&&!closeCompletion?
+                engine_.prepareQualifiedRuntimeStateCapture(true):
+                engine_.prepareQualifiedRuntimeStateCapture();
             if(preparation.isNotEmpty()){
                 if(!automatic&&save.channelIdInstalled&&preparation!="RUNTIME_VST3_STATE_PENDING")
                     return savePortableLiveSnapshot(exportFile);
@@ -14361,7 +14498,7 @@ private:
             if(save.liveCapture){
                 // Never downgrade a failed live snapshot into a muted retry.
                 // Pending native edits can settle naturally for the next Save.
-                error=engine_.captureNativeMixerSession(doc,states,false,true,!automatic);
+                error=engine_.captureNativeMixerSession(doc,states,false,true,!automatic,&fxSnapshot);
             }else{
                 const bool monitoring=engine_.isMonitorEnabled();
                 const auto epoch=engine_.dryRoutingLabEpoch();
@@ -14380,14 +14517,12 @@ private:
             }
         }
         if(error.isNotEmpty()){
-#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-            if(!automatic&&save.liveCapture&&pendingRuntimeSave_&&
-               error.startsWith("FX state not quiescent:"))
-                return "RUNTIME_VST3_STATE_PENDING"; // lease/deadline owned by the explicit Save
-#endif
+            if(error=="RUNTIME_VST3_STATE_PENDING")return error; // retain collected slots
+            fxSnapshot.clear();
             if(!automatic&&save.liveCapture&&save.channelIdInstalled&&
                (error.startsWith("FX state not quiescent:")||
-                error.startsWith("FX state snapshot unavailable:")))
+                error.startsWith("FX state snapshot unavailable:")||
+                error.startsWith("Isolated VST3 state unavailable:")))
                 return savePortableLiveSnapshot(exportFile);
             return error;
         }
@@ -14415,7 +14550,7 @@ private:
         const auto staged=Recovery::stageSave(doc,automatic,
             lastMixerSessionFingerprint_,juce::Time::currentTimeMillis());
         if(staged.error.isNotEmpty())return staged.error;
-        if(staged.unchanged)return {};
+        if(staged.unchanged)return unchanged();
         const auto fingerprint=staged.fingerprint;
         const auto pendingId=doc.id;
         const auto saveWorkspace=workspaceGeneration_;
@@ -14425,14 +14560,17 @@ private:
         if(!mixerSessionWorker_.save(settingsDirectory(),std::move(doc),
                   std::move(states),
                   [safe,pendingId,fingerprint,automatic,exportFile,liveCapture=save.liveCapture,
-                   fallback,saveWorkspace,saveEpoch](juce::String failure){
+                   fallback,saveWorkspace,saveEpoch,closeCompletion=std::move(closeCompletion)](juce::String failure){
             if(safe==nullptr)return;
             if(!automatic) {
                 safe->finishMixerFileSave(exportFile,failure);
                 return;
             }
             if(fallback&&(saveWorkspace!=safe->workspaceGeneration_||
-               saveEpoch!=safe->engine_.dryRoutingLabEpoch()))return;
+               saveEpoch!=safe->engine_.dryRoutingLabEpoch())){
+                if(closeCompletion)closeCompletion("Mixer changed during checkpoint");
+                return;
+            }
             if(failure.isEmpty()) {
                 if(fallback){
                     safe->startupBrowserFallback_.reset();
@@ -14454,9 +14592,84 @@ private:
                 safe->mixerSessionError_=failure;
                 safe->diagnostics_.record("DYNAMIC_MIXER_SAVE_REJECTED",failure);
             }
+            if(closeCompletion)closeCompletion(failure);
         },exportFile,fallback?Archive::verifiedFallback:Archive::none))return "Mixer session IO worker unavailable";
         if(automatic&&!fallback)mixerSessionStatus_="SAVING";
         return {};
+    }
+
+    // One non-modal close transaction; never pump a nested message loop.
+    // A successful IO receipt is required, not merely an enqueued save.
+    void finishGracefulMixerClose() {
+        closeCheckpointHandled_=true;
+        gracefulClose_.reset();
+        setVisible(false);
+        juce::JUCEApplication::quit();
+    }
+    void failGracefulMixerClose(const juce::String& error) {
+        gracefulClose_.reset();
+        automaticFxSnapshot_.clear();
+        diagnostics_.record("DYNAMIC_MIXER_CLOSE_SAVE_REJECTED",error);
+        closeFailureNoticeOpen_=true;
+        auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+        showRecoveryNotice("Pengaturan belum tersimpan lengkap",
+            "Simpanan terakhir tetap aman. Kembali ke mixer untuk mencoba lagi, atau tutup tanpa menyimpan perubahan terbaru.\n\n"+error,
+            "Tutup tanpa simpan","Kembali",[safe](bool discard){
+                if(!safe)return;
+                safe->closeFailureNoticeOpen_=false;
+                if(discard)safe->finishGracefulMixerClose();
+            });
+    }
+    void serviceLogicalEditorForSave() {
+        if(!logicalVendorEditor_)return;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(logicalVendorEditor_->runtime){serviceIsolatedLogicalEditor(true);return;}
+#endif
+        if(mixerSessionWorker_.busy())return;
+        if(logicalVendorEditor_->window)logicalVendorEditor_->window->setVisible(false);
+        saveClosedLogicalVendorEditor();
+    }
+    void serviceGracefulMixerClose() {
+        if(!gracefulClose_||closeCheckpointHandled_)return;
+        auto& close=*gracefulClose_;
+        if(logicalEditorSaveFailure_.isNotEmpty()){failGracefulMixerClose(logicalEditorSaveFailure_);return;}
+        const bool otherPending=portableMixerSaveTarget_||mixerFileDialogOpen_||fxRackFileChooser_||
+            queuedMixerOpen_||pendingDeviceApply_||pendingSecondaryStop_||
+            liveNewSessionPreparing_||pendingRetainedFxCapture_;
+        const bool blocked=otherPending||mixerSessionWorker_.busy()||deviceApply_.busy()||
+            nativeShowBusy_||studioBackupBusy_||catalog_.mutating()||engine_.isGraphSwitchPending();
+        const auto now=monotonicMilliseconds();
+        const auto stamp=engine_.automaticSessionCheckpointStamp();
+        using Action=armix::session::GracefulCheckpointLifecycle::Action;
+        const auto action=close.lifecycle.observe(now,blocked,stamp,workspaceGeneration_);
+        if(action==Action::finish){finishGracefulMixerClose();return;}
+        if(action==Action::fail){
+            failGracefulMixerClose(close.error.isNotEmpty()?close.error:
+                close.lastPendingError.isNotEmpty()?close.lastPendingError:
+                juce::String("Mixer belum selesai menyiapkan pengaturan. Simpanan terakhir dipertahankan."));
+            return;
+        }
+        if(close.lifecycle.noticeDue(now))emitNotice("Menyimpan pengaturan mixer...",false);
+        if(action!=Action::capture)return;
+        if(logicalVendorEditor_){serviceLogicalEditorForSave();return;}
+        close.lifecycle.beginCapture(stamp,workspaceGeneration_);
+        const auto before=automaticFxSnapshot_.size();
+        auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+        const auto error=saveMixerSession(engine_.wantsMainContinuation()&&!operatorOutputMuted_,{},true,
+            [safe](juce::String failure){
+                if(!safe||!safe->gracefulClose_)return;
+                safe->gracefulClose_->lifecycle.complete(failure.isEmpty());
+                safe->gracefulClose_->error=std::move(failure);
+            });
+        if(error.isEmpty())return;
+        close.lastPendingError=error;
+        close.lifecycle.pending();
+        if(automaticFxSnapshot_.size()>before)close.lifecycle.progress(now);
+        // A live worker can finish its current state receipt or recover
+        // independently. Never treat a pending/rejected state as saved.
+        if(error=="RUNTIME_VST3_STATE_PENDING"||error.startsWith("FX state not quiescent:")||
+           error.startsWith("FX state snapshot unavailable:")||engine_.hasRuntimeFxFault())return;
+        failGracefulMixerClose(error);
     }
 
     struct QueuedMixerOpen {
@@ -14466,7 +14679,7 @@ private:
     std::optional<QueuedMixerOpen> queuedMixerOpen_;
     bool mixerOpenCommitBusy() {
         return mixerSessionWorker_.busy()||pendingRetainedFxCapture_||nativeShowBusy_||
-            studioBackupBusy_||catalog_.busy()||deviceApply_.busy()||engine_.isGraphSwitchPending();
+            studioBackupBusy_||catalog_.discoveryActive()||catalog_.mutating()||deviceApply_.busy()||engine_.isGraphSwitchPending();
     }
     void serviceQueuedMixerOpen() {
         if(!queuedMixerOpen_)return;
@@ -14487,6 +14700,7 @@ private:
             logicalMixer_.workspace().workspaceToken()!=archiveToken ||
             logicalMixer_.workspace().revision()!=archiveRevision))
             return emitMixerSessionAck("ARCHIVE","Offline session changed; select the archive again");
+        if(!archived)catalog_.yieldDiscoveryForMixerIntent();
         if(!archived&&mixerOpenCommitBusy()){
             // One newest operator selection wins. Do not make the user click
             // again merely because an automatic snapshot owns this tick.
@@ -14513,7 +14727,7 @@ private:
                 .getProperty("mixerSession",{});
             Recovery::OpenContext opening;
             opening.operationBusy=safe->nativeShowBusy_ || safe->studioBackupBusy_ ||
-                safe->catalog_.busy() || safe->deviceApply_.busy() ||
+                safe->catalog_.mutating() || safe->deviceApply_.busy() ||
                 engine.isGraphSwitchPending();
             opening.vendorEditorOpen=safe->logicalVendorEditor_.has_value();
             opening.epochChanged=chosenEpoch!=engine.dryRoutingLabEpoch();
@@ -14625,7 +14839,7 @@ private:
                             LiveAudioEngine::MixerBindingInspection current;
                             if(failure.isEmpty()&&(stamp!=live.sessionCheckpointStamp()||
                                chosenEpoch!=live.dryRoutingLabEpoch()||safe->deviceApply_.busy()||
-                               safe->nativeShowBusy_||safe->studioBackupBusy_||safe->catalog_.busy()||
+                               safe->nativeShowBusy_||safe->studioBackupBusy_||safe->catalog_.mutating()||
                                safe->logicalVendorEditor_.has_value()||live.isGraphSwitchPending()))
                                 failure="Mixer changed during isolated Open; previous graph retained";
                             if(failure.isEmpty())
@@ -15137,12 +15351,10 @@ private:
         publishFxRackFileReceipt(juce::var(receipt.release()));
     }
     bool rackFileOperationBusy() const {
-#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         if(pendingRuntimeSave_)return true;
-#endif
         return sessionLifecycleShuttingDown_||namedIoFileChooser_||mixerFileDialogOpen_||
             playerFileChooser_||deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||
-            mixerSessionWorker_.busy()||catalog_.busy()||logicalVendorEditor_||
+            mixerSessionWorker_.busy()||catalog_.mutating()||logicalVendorEditor_||
             pendingSecondaryStop_||pendingRetainedFxCapture_||retainedOfflineFxActive_;
     }
     using RackFileCompletion=std::function<void(const juce::String&)>;
@@ -16266,8 +16478,8 @@ private:
             return emitMixerSessionAck("ARCHIVE","No offline session archive available");
         const auto archiveToken=logicalMixer_.workspace().workspaceToken();
         const auto archiveRevision=logicalMixer_.workspace().revision();
-        if(logicalVendorEditor_)return emitMixerSessionAck(save?"SAVE":"OPEN",
-            "Close the vendor FX editor to save its settings first");
+        if(logicalVendorEditor_&&!save)return emitMixerSessionAck("OPEN",
+            "Close the vendor FX editor to save its settings first"); // Save cooperatively commits the editor below
         const auto operation=archived?"ARCHIVE":save?"SAVE":"OPEN";
         if(mixerFileDialogOpen_||fxRackFileChooser_)
             return emitMixerSessionAck(operation,"Finish the open file dialog first");
@@ -16318,17 +16530,12 @@ private:
     void startPortableMixerSave(const juce::File& file) {
         if(portableMixerSaveTarget_||sessionLifecycleShuttingDown_)return;
         portableMixerSaveTarget_=file;
+        manualFxSnapshot_.clear();automaticFxSnapshot_.clear();
+        if(!gracefulClose_)logicalEditorSaveFailure_.clear();
         emitMixerSessionAck("SAVE",{},file,true);
-#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-        if(LiveAudioEngine::runtimeVst3IsolationRequired()){
-            pendingRuntimeSave_.emplace(PendingRuntimeSave{file,
-                engine_.dryRoutingLabEpoch(),engine_.sessionCheckpointStamp().graph,
-                workspaceGeneration_,std::chrono::steady_clock::now()+std::chrono::seconds(12)});
-            return;
-        }
-#endif
-        const auto error=saveMixerSession(false,file);
-        if(error.isNotEmpty())finishMixerFileSave(file,error);
+        pendingRuntimeSave_.emplace(PendingRuntimeSave{file,
+            {engine_.dryRoutingLabEpoch(),engine_.sessionCheckpointStamp().graph,workspaceGeneration_},
+            std::chrono::steady_clock::now()+std::chrono::seconds(12)});
     }
 
     // Versioned setlist v3. Song paths remain external and are NEVER moved,
@@ -17070,17 +17277,23 @@ private:
         const auto& pending=*playerFirstSound_;
         if(sessionLifecycleShuttingDown_||updaterProbeMode_||operatorOutputMuted_||
            pending.deviceEpoch!=engine_.dryRoutingLabEpoch()||
-           pending.expiresAt<=monotonicMilliseconds()||playerSelected_<0||
+           pending.workspace!=workspaceGeneration_||playerSelected_<0||
            playerSelected_>=static_cast<int>(playerLibrary_.size())||
            playerLibrary_[static_cast<std::size_t>(playerSelected_)]!=pending.file){
             playerFirstSound_.reset();
             return;
         }
-        if(!engine_.smartMediaRouteReadbackReady())return;
-        // Consume once. An explicit newer Play/Pause/Stop wins, and a new
-        // soundcard or song never inherits this pending Play.
+        const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
+        if(now<pending.nextTry||!engine_.smartMediaRouteReadbackReady())return;
+        // The same accepted song can still encounter a graph transition.
+        // Requeue on transient route failure without replaying a newer song.
+        const auto retry=pending;
         playerFirstSound_.reset();
         playSelectedMusic(false);
+        if(!playerError_.isEmpty()&&armix::mixer::smartMediaRouteRetryable(playerError_.toStdString())){
+            playerFirstSound_=retry;
+            playerFirstSound_->nextTry=now+1000;
+        }
     }
     void playSelectedMusic(bool deferFirstSound=true) {
         playerFirstSound_.reset();
@@ -17132,10 +17345,11 @@ private:
                 controls.cueIn,controls.cueOut);
             playerError_=error;
             if(deferFirstSound&&!hasCurrent&&!operatorOutputMuted_&&
-               error=="MEDIA_ROUTE_NOT_READY"&&engine_.directRouteAuthorized()){
+               armix::mixer::smartMediaRouteRetryable(error.toStdString())&&engine_.directRouteAuthorized()){
                 playerFirstSound_.emplace(PendingPlayerFirstSound{
                     playerLibrary_[static_cast<std::size_t>(playerSelected_)],
-                    engine_.dryRoutingLabEpoch(),monotonicMilliseconds()+3000});
+                    engine_.dryRoutingLabEpoch(),workspaceGeneration_,
+                    static_cast<std::uint64_t>(monotonicMilliseconds())+250});
             }
             if(error.isEmpty()) {
                 playerLoopCurrent_=false;
@@ -17652,17 +17866,78 @@ private:
         }
 #endif
     }
+    struct PendingSoundPadHit {juce::var args;std::uint64_t workspace,expires;};
+    std::array<std::optional<PendingSoundPadHit>,armix::soundpad::NativeSoundPadController::padCount> soundPadHits_{};
+    bool soundPadRouteDemand_=false;
+    std::uint64_t soundPadRouteNext_=0,soundPadRouteWorkspace_=0;
+    void queueSoundPadRoute(){
+        soundPadRouteDemand_=true;soundPadRouteWorkspace_=workspaceGeneration_;soundPadRouteNext_=0;
+    }
+    void acknowledgeSoundPadHit(const juce::String& id,bool ok,const juce::String& error){
+        auto ack=std::make_unique<juce::DynamicObject>();
+        ack->setProperty("requestId",id);ack->setProperty("ok",ok);
+        ack->setProperty("sequence",juce::String(std::to_string(ok?soundPad_.lastAdmittedSequence():0)));
+        if(!ok)ack->setProperty("error",error);
+        const juce::var receipt(ack.release());
+        if(soundPadSubscribed_&&browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSoundPadAck",receipt);
+#if JUCE_WEB_BROWSER
+        if(soundPadWindow_)soundPadWindow_->emit("arMixSoundPadAck",receipt);
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready())nativeSoundPadDetached_->panel.strip.ack(receipt);
+        if(nativeMixerHost_&&nativeMixerHost_->soundPadShowing())nativeMixerHost_->soundPadStrip()->ack(receipt);
+#endif
+    }
+    void cancelSoundPadHit(std::size_t pad,const juce::String& reason){
+        if(pad>=soundPadHits_.size()||!soundPadHits_[pad])return;
+        const auto id=soundPadHits_[pad]->args.getProperty("requestId","").toString();
+        soundPadHits_[pad].reset();
+        acknowledgeSoundPadHit(id,false,reason);
+    }
+    void serviceSoundPadHits(){
+        const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
+        for(std::size_t i=0;i<soundPadHits_.size();++i){
+            auto& hit=soundPadHits_[i];
+            if(!hit)continue;
+            if(operatorOutputMuted_||sessionLifecycleShuttingDown_||hit->workspace!=workspaceGeneration_||
+               now>=hit->expires||!soundPad_.validTriggerRequest(hit->args)){
+                cancelSoundPadHit(i,"SoundPad request expired or was cancelled");continue;
+            }
+            if(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||mixerSessionRecoveryPending_||
+               automaticDriverLifecycleBlocked()||engine_.isGraphSwitchPending())continue;
+            if(!engine_.soundPadCanTrigger()){
+                if(engine_.soundPadFaderState().channel&&!engine_.isMonitorEnabled()&&
+                   autoMainEpoch_!=engine_.dryRoutingLabEpoch())requestAutomaticMain(false);
+                continue;
+            }
+            const auto args=hit->args;hit.reset();
+            const auto ok=soundPad_.command("soundPadTrigger",args,true);
+            acknowledgeSoundPadHit(args.getProperty("requestId","").toString(),ok,soundPad_.lastError());
+        }
+    }
+    void serviceSoundPadRoute(){
+        if(!soundPadRouteDemand_)return;
+        if(sessionLifecycleShuttingDown_||updaterProbeMode_||operatorOutputMuted_||
+           soundPadRouteWorkspace_!=workspaceGeneration_){soundPadRouteDemand_=false;return;}
+        if(engine_.soundPadFaderState().channel){soundPadRouteDemand_=false;return;}
+        const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
+        if(now<soundPadRouteNext_||deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||
+           mixerSessionRecoveryPending_||automaticDriverLifecycleBlocked())return;
+        soundPadRouteNext_=now+1000;
+        if(engine_.prepareSoundPadRoute().isEmpty()){
+            soundPadRouteDemand_=false;emitApprovedNativeSnapshot();
+        }
+    }
     void handleSoundPad(const juce::String& action,const juce::var& args){
         if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
         if(action=="soundPadQuery"){
             soundPadSubscribed_=true;
             // Opening the performance strip is an explicit first-use request.
-            // Prepare its native channel before the first hit, only on the
-            // already authorized MAIN. Never arm/start a device or replay a pad.
-            if(!engine_.soundPadFaderState().channel&&!operatorOutputMuted_&&
-               !deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&
-               engine_.prepareSoundPadRoute().isEmpty())
-                emitApprovedNativeSnapshot();
+            // Prepare its native channel before the first hit. Opening the
+            // panel never arms/starts hardware or replays a pad.
+            if(!engine_.soundPadFaderState().channel&&!operatorOutputMuted_){
+                queueSoundPadRoute();serviceSoundPadRoute();
+            }
             publishSoundPad(true);return;
         }
         if(action=="soundPadUnsubscribe"){soundPadSubscribed_=false;return;}
@@ -17727,8 +18002,7 @@ private:
                        !safe->nativeShowBusy_&&!safe->studioBackupBusy_&&
                        !safe->engine_.soundPadCanTrigger()){
                         // Explicit sample load, never auto-play or arm outputs.
-                        if(safe->engine_.prepareSoundPadRoute().isEmpty())
-                            safe->emitApprovedNativeSnapshot();
+                        safe->queueSoundPadRoute();safe->serviceSoundPadRoute();
                     }
                     safe->publishSoundPad(true);
                     juce::MessageManager::callAsync([safe]{if(safe)safe->soundPadChooser_.reset();});
@@ -17746,28 +18020,34 @@ private:
             (void)soundPad_.command(action,args,allow);
             publishSoundPad(true);return;
         }
+        if(action=="soundPadStopAll")
+            for(std::size_t i=0;i<soundPadHits_.size();++i)cancelSoundPadHit(i,"SoundPad stopped");
+        if(action=="soundPadClear"||action=="soundPadStop"||action=="soundPadPlaybackStyle"||action=="soundPadLoop"){
+            const auto pad=args.getProperty("pad",-1);
+            if(pad.isInt()&&int(pad)>=0)cancelSoundPadHit(static_cast<std::size_t>(int(pad)),"SoundPad changed");
+        }
         if(action=="soundPadTrigger"){
             const auto id=args.getProperty("requestId","").toString();
             bool ok=false;
             if(id.startsWith("soundpad-trigger-")&&id.length()<=64&&!acceptedControlRequests_.contains(id)){
                 acceptedControlRequests_.add(id);
                 if(acceptedControlRequests_.size()>512)acceptedControlRequests_.remove(0);
-                const bool hadRoute=engine_.soundPadCanTrigger();
+                if(!operatorOutputMuted_&&soundPad_.validTriggerRequest(args)&&
+                   (!allow||!engine_.soundPadCanTrigger()||engine_.isGraphSwitchPending())){
+                    const auto pad=static_cast<std::size_t>(int(args.getProperty("pad",0)));
+                    cancelSoundPadHit(pad,"Replaced by a newer SoundPad hit");
+                    soundPadHits_[pad]=PendingSoundPadHit{args,workspaceGeneration_,
+                        static_cast<std::uint64_t>(monotonicMilliseconds())+3000};
+                    queueSoundPadRoute();serviceSoundPadRoute();
+                    // Only the explicit hit, not opening the panel or loading
+                    // a sample, may request playback on the verified MAIN.
+                    if(allow)requestAutomaticMain(false);
+                    serviceSoundPadHits();
+                    publishSoundPad();return;
+                }
                 ok=soundPad_.command(action,args,allow);
-                if(!hadRoute&&engine_.soundPadCanTrigger())emitApprovedNativeSnapshot();
             }
-            auto ack=std::make_unique<juce::DynamicObject>();ack->setProperty("requestId",id);
-            ack->setProperty("ok",ok);ack->setProperty("sequence",juce::String(std::to_string(ok?soundPad_.lastAdmittedSequence():0)));
-            if(!ok)ack->setProperty("error",soundPad_.lastError());
-            const juce::var receipt(ack.release());
-            if(soundPadSubscribed_&&browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSoundPadAck",receipt);
-#if JUCE_WEB_BROWSER
-            if(soundPadWindow_)soundPadWindow_->emit("arMixSoundPadAck",receipt);
-#endif
-#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-            if(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready())nativeSoundPadDetached_->panel.strip.ack(receipt);
-            if(nativeMixerHost_&&nativeMixerHost_->soundPadShowing())nativeMixerHost_->soundPadStrip()->ack(receipt);
-#endif
+            acknowledgeSoundPadHit(id,ok,soundPad_.lastError());
         }else (void)soundPad_.command(action,args,allow);
         publishSoundPad();
     }
@@ -18027,6 +18307,8 @@ private:
                (!rememberedApplication_||rememberedApplication_->channel!=target)){
                 applicationInputResult(request,"This channel no longer owns the application input.");return;
             }
+            applicationListRequest_.reset();
+            applicationChoiceLease_.clear();
             clearApplicationPreferenceFor(target);
             stopApplicationCapture();
             applicationInputLabel_="Application Audio (stopped)";
@@ -18035,26 +18317,34 @@ private:
             return;
         }
         if(action=="applicationInputList"){
-            if(applicationListPending_){applicationInputResult(request,"Refreshing available applications.");return;}
             ++applicationIntentRevision_;
             if(applicationRequest_&&applicationRequest_->automatic){
                 applicationCapture_[applicationStaged_].requestStop();
                 applicationStaged_=-1;applicationRequest_.reset();
             }
             applicationChoices_.clear();applicationChoiceLease_.clear();
+            applicationListRequest_=ApplicationListRequest{request,mixerSessionId_,target,epoch,revision,roster};
+            // A second IN click must not discard the first enumeration's
+            // result merely because the GUI now owns a newer request ID.
+            if(applicationListPending_)return;
             applicationListPending_=true;
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
-            if(!juce::Thread::launch([safe,request,target,epoch,revision]{
+            if(!juce::Thread::launch([safe]{
                 std::vector<armix::ui::ApplicationInputChoice> choices;
                 try { choices=armix::ui::listApplicationInputChoices(); } catch(...) {}
-                juce::MessageManager::callAsync([safe,request,target,epoch,revision,choices=std::move(choices)]() mutable {
+                juce::MessageManager::callAsync([safe,choices=std::move(choices)]() mutable {
                     if(!safe)return;
                     safe->applicationListPending_=false;
-                    if(!safe->engine_.nativeTopologyMatches(epoch,revision)){
+                    auto listing=std::exchange(safe->applicationListRequest_,std::nullopt);
+                    if(!listing)return;
+                    const auto& request=listing->requestId;
+                    if(listing->session!=safe->mixerSessionId_||
+                       !safe->engine_.nativeTopologyMatches(listing->epoch,listing->revision,listing->roster)){
                         safe->applicationInputResult(request,"Routing changed. Open the application list again.");return;
                     }
                     safe->applicationChoices_=std::move(choices);
-                    safe->applicationChoiceChannel_=target;
+                    safe->applicationChoiceChannel_=listing->channel;
+                    safe->applicationChoiceSession_=listing->session;
                     safe->applicationChoiceExpiry_=static_cast<std::uint64_t>(safe->monotonicMilliseconds())+60'000;
                     safe->applicationChoiceLease_=juce::String(std::to_string(++safe->applicationChoiceSerial_));
                     auto reply=std::make_unique<juce::DynamicObject>();
@@ -18065,17 +18355,21 @@ private:
                     safe->publishApplicationInput("arMixApplicationInputList",std::move(reply));
                 });
             })){
-                applicationListPending_=false;applicationInputResult(request,"Could not list running applications.");
+                applicationListPending_=false;applicationListRequest_.reset();
+                applicationInputResult(request,"Could not list running applications.");
             }
             return;
         }
         if(applicationChoiceLease_.isEmpty()||args.getProperty("lease",{}).toString()!=applicationChoiceLease_||
-           target!=applicationChoiceChannel_||static_cast<std::uint64_t>(monotonicMilliseconds())>=applicationChoiceExpiry_||
+           target!=applicationChoiceChannel_||applicationChoiceSession_!=mixerSessionId_||
+           static_cast<std::uint64_t>(monotonicMilliseconds())>=applicationChoiceExpiry_||
            !args.getProperty("index",{}).isInt()) {
             applicationInputResult(request,"Application list expired. Open IN and choose again.");return;
         }
         const int index=static_cast<int>(args.getProperty("index",{}));
-        if(index<0||static_cast<std::size_t>(index)>=applicationChoices_.size())return;
+        if(index<0||static_cast<std::size_t>(index)>=applicationChoices_.size()){
+            applicationInputResult(request,"Application list changed. Open IN and choose again.");return;
+        }
         auto choice=applicationChoices_[static_cast<std::size_t>(index)];
         applicationChoiceLease_.clear();
         const auto assigned=engine_.applicationInputChannel();
@@ -18091,6 +18385,9 @@ private:
     void onAction (const juce::var& args)
     {
         auto action = args.getProperty ("action", {}).toString();
+        if(action=="scanVst3"&&args.getProperty("cancel",{})==juce::var(true)){
+            catalog_.cancelScan();return;
+        }
 #if defined(_WIN32)
         if(action=="applicationInputList"||action=="applicationInputSelect"||action=="applicationInputStop")
             return handleApplicationInput(action,args);
@@ -19877,7 +20174,7 @@ private:
             if(requestId.startsWith("fx-")&&requestId.length()<=48 &&
                tokens && lane>=0&&lane<LiveDryRoutingLab::count &&
                position>=0&&position<LiveDryRoutingLab::maxFxPerLane &&
-               plugin && !catalog_.busy() && !nativeShowBusy_ &&
+               plugin && !catalog_.mutating() && !nativeShowBusy_ &&
                !studioBackupBusy_ && !engine_.isGraphSwitchPending() &&
                static_cast<bool>(status.getProperty("hasAcceptedRoute",false))) {
                 const LiveDryRoutingLab::FxSelection selection{
@@ -19896,6 +20193,7 @@ private:
                         return;
                     }
                     if(error=="RUNTIME_VST3_SCAN_CACHE_REQUIRED"){
+            catalog_.yieldDiscoveryForMixerIntent();
                         const auto workspace=workspaceGeneration_,outputRevision=engine_.outputArmRevision();
                         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(12);
                         auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
@@ -19908,7 +20206,7 @@ private:
                             const auto* registered=safe->catalog_.find(selection.id);
                             if(failure.isEmpty()&&(!registered||registered->path!=selection.path||
                                registered->name!=selection.name||registered->uid!=selection.uid||
-                               safe->catalog_.busy()||safe->deviceApply_.busy()||safe->nativeShowBusy_||
+                               safe->catalog_.mutating()||safe->deviceApply_.busy()||safe->nativeShowBusy_||
                                safe->studioBackupBusy_||safe->pendingRuntimeInsert_||
                                safe->workspaceGeneration_!=workspace||safe->engine_.outputArmRevision()!=outputRevision||
                                std::chrono::steady_clock::now()>=deadline))
@@ -20334,7 +20632,7 @@ private:
                 auto* device=engine_.devices().getCurrentAudioDevice();
                 if(!device||!device->isOpen()||!engine_.allOutputsDisarmed()||
                    deviceApply_.busy()||mixerSessionWorker_.busy()||pendingRuntimeInsert_||
-                   catalog_.busy()||nativeShowBusy_||studioBackupBusy_||engine_.isGraphSwitchPending())
+                   catalog_.mutating()||nativeShowBusy_||studioBackupBusy_||engine_.isGraphSwitchPending())
                     error="Routing host busy or output not disarmed";
                 else {
                     const auto rate=device->getCurrentSampleRate();
@@ -20354,7 +20652,7 @@ private:
                             if(!safe||safe->sessionLifecycleShuttingDown_)return;
                             auto& live=safe->engine_;
                             if(failure.isEmpty()&&(safe->deviceApply_.busy()||safe->nativeShowBusy_||
-                               safe->studioBackupBusy_||safe->catalog_.busy()||safe->pendingRuntimeInsert_||
+                               safe->studioBackupBusy_||safe->catalog_.mutating()||safe->pendingRuntimeInsert_||
                                safe->workspaceGeneration_!=workspace||live.sessionCheckpointStamp()!=stamp||
                                live.outputArmRevision()!=outputRevision||!live.allOutputsDisarmed()||
                                std::chrono::steady_clock::now()>=deadline))
@@ -23208,6 +23506,9 @@ private:
         }
         else if (action == "scanVst3")
         {
+            if(args.getProperty("automatic",{})==juce::var(true)){
+                catalog_.scanDefaultsOnFirstUse();return;
+            }
             if (catalog_.busy()){
                 (void)rejectPluginCatalogAction(action,args,"Wait for the current VST3 scan to finish.");
                 return;
@@ -23787,7 +24088,7 @@ private:
             !startupDeviceQuarantined_&&!vendorSafeRecoveryActive();
         const bool idle=mixerSessionStartupInspected_&&!pendingDeviceApply_&&!deviceApply_.busy()&&
             !mixerSessionRecoveryPending_&&!mixerSessionWorker_.busy()&&!nativeShowBusy_&&
-            !studioBackupBusy_&&!catalog_.busy()&&!logicalVendorEditor_&&!mixerFileDialogOpen_&&
+            !studioBackupBusy_&&!catalog_.mutating()&&!logicalVendorEditor_&&!mixerFileDialogOpen_&&
             !engine_.isGraphSwitchPending()&&!engine_.independentClockActive()&&
             !automaticDriverLifecycleBlocked()&&!engine_.directCallbackInFlight()&&
             engine_.diagnosticRoute()==armix::diagnostics::Route::normal;
@@ -23980,7 +24281,7 @@ private:
            engine_.retainedNativeEpoch()!=retainedOfflineOwnerEpoch_ ||
            !engine_.allOutputsDisarmed() || deviceApply_.busy() ||
            mixerSessionWorker_.busy() || logicalVendorEditor_ ||
-           nativeShowBusy_ || studioBackupBusy_ || catalog_.busy() ||
+           nativeShowBusy_ || studioBackupBusy_ || catalog_.mutating() ||
            engine_.isGraphSwitchPending() || engine_.independentClockActive() ||
            engine_.hasPendingDirectRestore() ||
            engine_.diagnosticRoute()!=armix::diagnostics::Route::normal)return;
@@ -24151,7 +24452,7 @@ private:
                        stamp!=live.sessionCheckpointStamp()||!live.allOutputsDisarmed()||
                        !freshCallback||safe->directCallbackStalled_||safe->automaticDriverLifecycleBlocked()||
                        safe->pendingRetainedFxCapture_||safe->logicalVendorEditor_||
-                       safe->nativeShowBusy_||safe->studioBackupBusy_||safe->catalog_.busy()||
+                       safe->nativeShowBusy_||safe->studioBackupBusy_||safe->catalog_.mutating()||
                        safe->vendorSafeRecoveryActive()||live.isGraphSwitchPending()||
                        live.hasPendingDirectRestore()))
                         failure="Offline workspace or callback changed during isolated restore";
@@ -24211,7 +24512,7 @@ private:
             !directCallbackStalled_ && !engine_.mainInterruptedByDevice()) ||
            (!retained && !silent) ||
            deviceApply_.busy() ||
-           nativeShowBusy_ || studioBackupBusy_ || mixerSessionWorker_.busy() || catalog_.busy() ||
+           nativeShowBusy_ || studioBackupBusy_ || mixerSessionWorker_.busy() || catalog_.mutating() ||
            engine_.isGraphSwitchPending() || engine_.independentClockActive() ||
            engine_.diagnosticRoute()!=armix::diagnostics::Route::normal)return;
         auto* device=engine_.devices().getCurrentAudioDevice();
@@ -24454,7 +24755,7 @@ private:
            !engine_.savedAsioStartupRetryAvailable()||engine_.directRouteAuthorized()||
            engine_.hasRetainedNativeSession()) {cancelStartupAsioRetry();return;}
         if(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||
-           mixerSessionWorker_.busy()||logicalVendorEditor_||catalog_.busy())return;
+           mixerSessionWorker_.busy()||logicalVendorEditor_||catalog_.mutating())return;
         const auto now=monotonicMilliseconds();
         if(!startupAsioRetry_.due(now))return;
         auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery);
@@ -24638,7 +24939,7 @@ private:
         if(!audioEngineStarted_ || !verifiedWasapiSetup_ ||
            engine_.independentClockActive() || deviceApply_.busy() ||
            nativeShowBusy_ || studioBackupBusy_ || mixerSessionWorker_.busy() ||
-           catalog_.busy() || engine_.isGraphSwitchPending() ||
+           catalog_.mutating() || engine_.isGraphSwitchPending() ||
            engine_.diagnosticRoute()!=armix::diagnostics::Route::normal)return;
         auto& manager=engine_.devices();
         auto* device=manager.getCurrentAudioDevice();
@@ -25084,6 +25385,9 @@ private:
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         if(LiveAudioEngine::runtimeVst3IsolationRequired())serviceQualifiedRuntimeVst3();
 #endif
+        servicePendingPortableMixerSave();
+        serviceGracefulMixerClose();
+        if(closeCheckpointHandled_)return;
         if(pendingSecondaryStop_) {
             auto stop=std::move(*pendingSecondaryStop_);
             pendingSecondaryStop_.reset();
@@ -25091,6 +25395,13 @@ private:
         }
         servicePendingDeviceApply(); // latest explicit choice precedes passive recovery
         if(deviceApply_.busy())return;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeAudioIoInventoryPending_&&!sessionLifecycleShuttingDown_&&!updaterProbeMode_&&
+           !nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&!automaticDriverLifecycleBlocked()){
+            nativeAudioIoInventoryPending_=false;
+            emitDeviceInventory(false);
+        }
+#endif
         const bool extSelected=engine_.serviceDlmsEndpointControl(); // worker ACKs, no driver calls
         if(extSelected&&!operatorOutputMuted_&&!engine_.isMonitorEnabled())
             requestAutomaticMain(false); // accepted EXT can be the only intended output
@@ -25109,6 +25420,8 @@ private:
 #endif
         serviceBrowserMediaIntent();
         servicePlayerFirstSound();
+        serviceSoundPadRoute();
+        serviceSoundPadHits();
         serviceSecondaryInventory();
         (void)persistSecondaryPreference();
         servicePhysicalLoopback();
@@ -25398,7 +25711,7 @@ private:
         // verification. Restore once they are visible, never reject a saved
         // factory insert simply because the startup catalog is still busy.
         serviceStartupAsioRetry();
-        if(!mixerSessionStartupInspected_ && !pendingStartupAsioSettings_ && !pendingStartupWasapi_ && !catalog_.busy() &&
+        if(!mixerSessionStartupInspected_ && !pendingStartupAsioSettings_ && !pendingStartupWasapi_ && !catalog_.factoryPending()&&!catalog_.mutating() &&
            !deviceApply_.busy()&&!mixerSessionWorker_.busy()&&!logicalVendorEditor_&&
            !nativeShowBusy_&&!studioBackupBusy_&&!engine_.isGraphSwitchPending()) {
             mixerSessionStartupInspected_=true;
@@ -25564,10 +25877,7 @@ private:
         // instance/catalog/path/uid, or rejects without replacing HEAD.
         // A contained insert fault must not lose unrelated mixer edits.
         // Disk commits stay on the existing serialized IO worker.
-        bool manualSavePreparing=false;
-#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-        manualSavePreparing=pendingRuntimeSave_.has_value();
-#endif
+        const bool manualSavePreparing=pendingRuntimeSave_.has_value();
         // Save the verified machine profile before submitting a new mixer
         // checkpoint, so the same local device can be reopened next launch.
         persistApprovedAudioSettings(false);
@@ -25576,21 +25886,26 @@ private:
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         assistantApplying=nativeMixerHost_&&nativeMixerHost_->starterWorkInFlight();
 #endif
-        const bool checkpointReady=!queuedMixerOpen_&&!assistantApplying&&!liveNewSessionPreparing_&&!manualSavePreparing&&audioEngineStarted_&&mixerSessionStartupInspected_&&
+        const bool checkpointReady=!gracefulClose_&&!queuedMixerOpen_&&!assistantApplying&&!liveNewSessionPreparing_&&!manualSavePreparing&&audioEngineStarted_&&mixerSessionStartupInspected_&&
             !(startupAudioSetupMissingProfile_&&engine_.hasPristineStartupMixer())&&
             (!mixerSessionRecoveryPending_||startupFallbackCheckpointReady())&&!startupFxGuard_&&!vendorSafeRecoveryActive()&&
             !retainedOfflineFxActive_&&!pendingRetainedFxCapture_&&
             !directCallbackStalled_&&engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute()&&
-            !mixerSessionWorker_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!catalog_.busy()&&
+            !mixerSessionWorker_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!catalog_.mutating()&&
             !logicalVendorEditor_&&!engine_.isGraphSwitchPending()&&!engine_.hasTemporaryDiagnosticDevice();
         const auto checkpointNow=monotonicMilliseconds();
         const bool liveFullCheckpoint=checkpointReady&&!engine_.allOutputsDisarmed()&&
             engine_.canCaptureLiveMixerSession();
         bool fullCheckpointSubmitted=false;
         if(sessionCheckpointCadence_.observe(checkpointNow,engine_.allOutputsDisarmed()||liveFullCheckpoint,
-                 checkpointReady&&!engine_.hasRuntimeFxFault(),engine_.sessionCheckpointStamp())) {
+                 checkpointReady&&!engine_.hasRuntimeFxFault(),engine_.automaticSessionCheckpointStamp(),10000)) {
             const auto error=saveMixerSession(false);
-            if(error.isNotEmpty())sessionCheckpointCadence_.failed(checkpointNow);
+            if(error=="RUNTIME_VST3_STATE_PENDING"){
+                sessionCheckpointCadence_.pending(checkpointNow);
+                fullCheckpointSubmitted=true; // prioritize fresh FX receipt over metadata-only IO
+            }else if(error.isNotEmpty()){
+                automaticFxSnapshot_.clear();sessionCheckpointCadence_.failed(checkpointNow);
+            }
             else fullCheckpointSubmitted=true;
         }
         // A pending native edit can reject full capture; retain the ordinary
@@ -25969,7 +26284,7 @@ private:
                startupAudioSetupMissingProfile_||mixerSessionRecoveryPending_||engine_.directRouteAuthorized()))||
              (pendingStartupWasapi_&&wasapiRecovery_.attempts()>=2))&&
             !pendingStartupAsioSettings_&&!deviceApply_.busy()&&!mixerSessionWorker_.busy()&&
-            !nativeShowBusy_&&!studioBackupBusy_&&!catalog_.busy()&&!startupFxGuard_&&
+            !nativeShowBusy_&&!studioBackupBusy_&&!catalog_.mutating()&&!startupFxGuard_&&
             !logicalVendorEditor_&&!mixerFileDialogOpen_&&!namedIoFileChooser_&&!fxRackFileChooser_&&
             !pendingRetainedFxCapture_&&!engine_.isGraphSwitchPending()&&
             !vendorSafeRecoveryActive()&&!engine_.independentClockActive()&&
@@ -26336,7 +26651,7 @@ public:
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         if (armix::vst::RuntimeVst3Worker::isWorker(args)) return true;
 #endif
-        return armix::vst::ScanIsolation::isWorker(args);
+        return armix::vst::ScanIsolation::isWorker(args)||PluginCatalog::isWorker(args);
 #endif
     }
     void anotherInstanceStarted (const juce::String&) override
@@ -26417,13 +26732,13 @@ public:
             return; // JUCE message loop services the worker control plane.
         }
 #endif
-        if (armix::vst::ScanIsolation::isWorker(args)) {
+        if (armix::vst::ScanIsolation::isWorker(args)||PluginCatalog::isWorker(args)) {
             scanWorkerMode_=true;
 #if defined(_WIN32)
             ::SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
             const auto hr=::CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
 #endif
-            int result=armix::vst::ScanIsolation::worker(args);
+            int result=PluginCatalog::isWorker(args)?PluginCatalog::worker(args):armix::vst::ScanIsolation::worker(args);
 #if defined(_WIN32)
             if (SUCCEEDED(hr)) ::CoUninitialize();
 #endif
@@ -26644,6 +26959,16 @@ public:
             launchSmartUpdater (false);
 #endif
         // The compact splash never expands to the mixer bounds.
+    }
+    void systemRequestedQuit() override
+    {
+        // All ordinary native quit requests use the same accepted-state
+        // checkpoint. Workers, probes and pre-window failures quit directly.
+        if(window_&&!isMixerNoAudioProbe()){
+            window_->requestGracefulMixerClose();
+            return;
+        }
+        quit();
     }
     void shutdown() override
     {

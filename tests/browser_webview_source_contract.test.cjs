@@ -140,7 +140,7 @@ test("Browser startup requests MAIN only on playback or a verified startup fallb
  assert.match(app,/const bool startupMedia=startupBrowserFallbackCurrent\(\)&&engine_.browserInputChannel\(\).value;/);
  assert.match(app,/error=="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins"&&\s*engine_.verifiedColdAsioMediaStarter\(\)/);
  assert.match(service,/if\(!mixerSessionStartupInspected_/);
- assert.match(engine,/\(!browserSource&&liveOutputArmFault\(false\)\.isNotEmpty\(\)\)/);
+ assert.match(engine,/\(!browserSource&&!disarmed&&liveOutputArmFault\(false\)\.isNotEmpty\(\)\)/);
  assert.match(read("web/approved-native-bridge.js"),/label:"Browser Audio",mode:"BROWSER"/);
 });
 
@@ -352,7 +352,7 @@ test("DLMS worker owns COM and the real shell timer commits its selected endpoin
  assert.ok(worker.indexOf("} apartment;")<worker.indexOf("output_.open("));
  assert.match(worker,/if\(error\.isEmpty\(\)&&\(!c.keepVerifiedStream\|\|close\|\|output_\.faulted\(\)\|\|!output_\.ready\(\)\|\|\s*output_\.endpointId\(\)!=c.selected.id\)\)\s*error=output_\.open\(name,c.primary,c.rate,c.period,c.selected.id\);/);
  assert.match(worker.trimEnd(),/output_\.stop\(\);\s*\}$/);
- assert.match(shell,/servicePendingDeviceApply\(\);[^\n]*\n\s*if\(deviceApply_\.busy\(\)\)return;\s*const bool extSelected=engine_\.serviceDlmsEndpointControl\(\);/);
+ assert.match(shell,/servicePendingDeviceApply\(\);[^\n]*\n\s*if\(deviceApply_\.busy\(\)\)return;\s*#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*if\(nativeAudioIoInventoryPending_&&!sessionLifecycleShuttingDown_&&!updaterProbeMode_&&\s*!nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_\.busy\(\)&&!automaticDriverLifecycleBlocked\(\)\)\{\s*nativeAudioIoInventoryPending_=false;\s*emitDeviceInventory\(false\);\s*\}\s*#endif\s*const bool extSelected=engine_\.serviceDlmsEndpointControl\(\);/);
  assert.match(engine,/bool serviceDlmsEndpointControl\(\) \{\s*const bool selected=pollExtWasapi\(\);\s*pollDlmsWasapi\(\);\s*return selected;\s*\}/);
  assert.match(engine,/dlmsWasapiFailed_=DlmsWasapiFailure\{p\.id,p\.label\};/);
  assert.match(ws,/pending\.label\+" \(opening\)"/);
@@ -685,4 +685,62 @@ test("Native Browser chrome keeps Unicode punctuation explicit and IPC text UTF-
  assert.match(work,/String::fromUTF8\(m->url,int\(strnlen\(m->url,Mail::textSize\)\)\)/);
  assert.match(work,/String::fromUTF8\(url\.data\(\),static_cast<int>\(url\.size\(\)\)\)/);
  assert.match(work,/memcpy\(e\.text,url\.toRawUTF8\(\),url\.getNumBytesAsUTF8\(\)\)/);
+});
+
+
+test("Browser renderer failure reaches existing bounded host recovery independently of Shields",()=>{
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const workspace=read("src/browser/NativeBrowserWorkspace.h");
+ const mailbox=read("engine/browser/BrowserViewportMailboxWin.h");
+ const fixture=read("tools/browser-source-probe/browser_workspace_smoke_win.cpp");
+ assert.match(broker,/public CefLoadHandler,public CefRequestHandler\s*#if defined\(ARMIX_BROWSER_AD_FILTER\)\s*,public CefResourceRequestHandler/);
+ assert.equal((broker.match(/GetRequestHandler\(\)override/g)||[]).length,1);
+ assert.match(broker,/OnRenderProcessUnresponsive[\s\S]*?Mail::rendererUnresponsiveStage/);
+ assert.match(broker,/OnRenderProcessTerminated[\s\S]*?Mail::rendererTerminatedStage/);
+ assert.match(broker,/Mail::rendererFailed\(Mail::load\(ui_\.startupStage\)\)[\s\S]*?host->CloseBrowser\(true\);return;/);
+ assert.match(mailbox,/rendererUnresponsiveStage=6,rendererTerminatedStage=7/);
+ assert.match(workspace,/if\(Mail::rendererFailed\(Mail::load\(m->startupStage\)\)\)[\s\S]*?recoverOrStop\(now,rendererFailureReason/);
+ assert.match(workspace,/stop\(\); \/\/ Browser PCM only/);
+ assert.match(fixture,/--renderer-hang[\s\S]*?RENDERER_HANG_RECOVERY_SIGNAL_MIC_CONTINUED/);
+});
+
+test("Browser diagnostics retain fault-time job and IPC counters without adding steady polling",()=>{
+ const job=read("engine/browser/BrowserProcessJobWin.h");
+ const ws=read("src/browser/NativeBrowserWorkspace.h");
+ assert.match(job,/memoryReceipt[\s\S]*?PeakJobMemoryUsed[\s\S]*?JobMemoryLimit/);
+ assert.equal((ws.match(/job_\.memoryReceipt\(/g)||[]).length,1);
+ assert.match(ws,/void recoverOrStop[\s\S]*?job_\.memoryReceipt[\s\S]*?Pcm::load\(pcm->dropped\)/);
+ assert.match(ws,/elapsed\(firstWebsiteAt_\)\+lastFailureReport_/);
+});
+
+
+test("Browser OSR copies CEF dirty pixels and coalesces until mailbox acquired",()=>{
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const pixels=read("engine/browser/BrowserViewportPixels.h");
+ const job=read("engine/browser/BrowserProcessJobWin.h");
+ assert.match(broker,/OnPaint[\s\S]*?view_\.accept\(buffer,w,h,dirtyRects,paintedUrl_!=url_\)/);
+ assert.match(broker,/!ui_\.tryFrame\(\)\)return;[\s\S]*?view_\.publish\(ui_\.pixels/);
+ assert.match(broker,/OnPopupShow[\s\S]*?view_\.invalidatePublication\(\)/);
+ assert.match(pixels,/pending_\.merge\(changed\)/);
+ assert.match(pixels,/pending_=\{\};forceFull_=false/);
+ assert.match(job,/browserCommitBudget\(memoryKnown,memory\.ullTotalPhys,memory\.ullAvailPhys,memory\.ullAvailPageFile\)/);
+ assert.match(job,/JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE\|\s*JOB_OBJECT_LIMIT_JOB_MEMORY/);
+});
+
+test("Audio-first CEF capture scheduling and notification remain independent of render callback",()=>{
+ const broker=read("tools/browser-source-probe/cef_workspace_win.cpp");
+ const mailbox=read("engine/browser/BrowserPcmMailboxWin.h");
+ const receive=read("engine/browser/BrowserEngineIngress.h");
+ const policy=read("engine/browser/BrowserAudioFirstPolicy.h");
+ assert.match(broker,/OnAudioStreamStarted[\s\S]{0,900}raiseBrowserCaptureThreadPriority\(\)/);
+ assert.match(broker,/if\(audio_\.push\(pcm,n,pts\)>0\)signalPcm\(\)/);
+ assert.match(broker,/audioFirst_\.update[\s\S]{0,200}SetWindowlessFrameRate\(fps\)/);
+ assert.match(mailbox,/notificationHostSignature/);
+ assert.match(receive,/packetReady&&!backlog/);
+ assert.match(receive,/WaitForMultipleObjects\(2,wake,FALSE,playing\?20:15\)/);
+ assert.match(policy,/normalFps=30,pressureFps=15/);
+ assert.match(receive,/void receive\([\s\S]*?renderPressure\.observe[\s\S]{0,150}mailbox->markPressure\(GetTickCount64\(\)\)/);
+ assert.doesNotMatch(broker,/SetPriorityClass\(|THREAD_PRIORITY_TIME_CRITICAL|REALTIME_PRIORITY_CLASS/);
+ const pull=receive.split("bool pull(float* l,float* r,int frames)noexcept {")[1].split("transferredFrames()")[0];
+ assert.doesNotMatch(pull,/SetEvent|WaitFor|lock_guard|CreateEvent|markPressure|renderPressure/);
 });

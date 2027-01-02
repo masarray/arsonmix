@@ -11,3 +11,17 @@ endif()
 add_subdirectory("${JUCE_ROOT}" "${CMAKE_BINARY_DIR}/juce")
 enable_testing()
 include("${CMAKE_CURRENT_LIST_DIR}/targets.cmake")
+
+# Reuse this scoped Windows JUCE environment for the catalog's real
+# subprocess/cancellation/availability regression. Full app CMake already
+# defines the equivalent target; this CMake is standalone only.
+juce_add_console_app(ARMixPluginCatalogTests PRODUCT_NAME "ArSonMix Native Plugin Catalog Tests")
+target_sources(ARMixPluginCatalogTests PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/../plugin_catalog_persistence_test.cpp")
+target_link_libraries(ARMixPluginCatalogTests PRIVATE
+    juce::juce_audio_processors juce::juce_cryptography juce::juce_events
+    juce::juce_recommended_config_flags ole32)
+target_compile_definitions(ARMixPluginCatalogTests PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_compile_features(ARMixPluginCatalogTests PRIVATE cxx_std_20)
+add_test(NAME NativePluginCatalogScanFolderPersistence COMMAND ARMixPluginCatalogTests)
+set_tests_properties(NativePluginCatalogScanFolderPersistence PROPERTIES TIMEOUT 150)

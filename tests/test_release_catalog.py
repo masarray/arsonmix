@@ -32,6 +32,23 @@ def release(tag="v0.5.0-alpha.1", published="2026-11-08T00:46:00Z", suffixes=Non
 
 
 class ReleaseCatalogContract(unittest.TestCase):
+    def test_release_dates_are_per_platform_and_hydrated_as_semantic_time(self):
+        r = release(suffixes=[
+            ("Windows-x64-Setup.exe", "INSTALLER_PROVENANCE.json"),
+            ("Linux-x86_64.tar.gz", "LINUX_PROVENANCE.json"),
+            ("macOS-universal.dmg", "MACOS_PROVENANCE.json"),
+        ])
+        mac = next(a for a in r["assets"] if a["name"].endswith(".dmg"))
+        mac.update(created_at="2026-11-08T18:00:01Z", updated_at="2026-11-08T18:02:01Z")
+        result = mod.catalog([r])
+        self.assertEqual(result["platforms"]["windows"]["publishedAt"], r["published_at"])
+        self.assertEqual(result["platforms"]["macos"]["publishedAt"], mac["updated_at"])
+        html = (ROOT / "site/index.html").read_text(encoding="utf-8").replace(mod.WINDOWS_HOLD_MARKER, "<body>").replace(mod.WINDOWS_MIN_MARKER, "<body>")
+        rendered = mod.hydrate_landing(html, result)
+        self.assertIn('datetime="2026-11-08T18:02:01Z">Released 8 Nov 2026 · 18:02 UTC</time>', rendered)
+        self.assertEqual(mod.format_release_date(mac["updated_at"], indonesia=True), "Rilis 9 Nov 2026 · 01:02 WIB")
+        self.assertIsNone(mod.catalog([{**r, "published_at": "2026-02-31T00:00:00Z"}])["platforms"]["macos"])
+
     def test_actual_windows_alpha_is_not_a_fake_three_platform_release(self):
         output = mod.catalog([release()])
         self.assertEqual(output["schemaVersion"], 1)
@@ -325,18 +342,199 @@ class ReleaseCatalogContract(unittest.TestCase):
         self.assertEqual(mod.catalog([new, old])["platforms"]["windows"]["tag"],
                          "v0.5.0-beta.12")
 
-    def test_beta13_security_floor_never_falls_back_to_old_or_wrong_bytes(self):
+    def test_beta14_custody_verifier_rejects_modified_archive_and_receipts(self):
+        # Publication uses the immutable candidate rather than a reconstructed Setup.
+        receipt_spec = importlib.util.spec_from_file_location(
+            "verify_beta14_receipt", ROOT / "scripts/verify_native_beta14_receipt.py")
+        receipt = importlib.util.module_from_spec(receipt_spec)
+        receipt_spec.loader.exec_module(receipt)
+        with tempfile.TemporaryDirectory() as folder:
+            candidate = Path(folder) / "unqualified.zip"
+            candidate.write_bytes(b"not the qualified archive")
+            with self.assertRaisesRegex(ValueError, "archive SHA-256 mismatch"):
+                receipt.verify(candidate)
+        # A textual truth value cannot stand in for a tested boolean receipt.
+        with self.assertRaisesRegex(ValueError, "preservedUserFiles"):
+            receipt.require_equal({"preservedUserFiles": "true"},
+                                  {"preservedUserFiles": True}, "Migration")
+        # An unverified draft may not replace the publicly downloadable Beta.13.
+        old = release("v0.5.0-beta.13")
+        old["assets"][1]["digest"] = "sha256:4350b8beaffb38e4101d34723812a5cf0872205505ebe5cdab1b5e4a60bad1e9"
+        new = release("v0.5.0-beta.14")
+        new["draft"] = True
+        new["assets"][1]["digest"] = "sha256:" + receipt.PIN["setup"]
+        self.assertEqual(mod.catalog([new, old])["platforms"]["windows"]["tag"],
+                         "v0.5.0-beta.13")
+
+    def test_beta15_custody_verifier_rejects_modified_archive_and_receipts(self):
+        # Publication uses the immutable candidate rather than a reconstructed Setup.
+        receipt_spec = importlib.util.spec_from_file_location(
+            "verify_beta15_receipt", ROOT / "scripts/verify_native_beta15_receipt.py")
+        receipt = importlib.util.module_from_spec(receipt_spec)
+        receipt_spec.loader.exec_module(receipt)
+        with tempfile.TemporaryDirectory() as folder:
+            candidate = Path(folder) / "unqualified.zip"
+            candidate.write_bytes(b"not the qualified archive")
+            with self.assertRaisesRegex(ValueError, "archive SHA-256 mismatch"):
+                receipt.verify(candidate)
+        # A textual truth value cannot stand in for a tested boolean receipt.
+        with self.assertRaisesRegex(ValueError, "preservedUserFiles"):
+            receipt.require_equal({"preservedUserFiles": "true"},
+                                  {"preservedUserFiles": True}, "Migration")
+        # An unverified draft may not replace the publicly downloadable Beta.14.
+        old = release("v0.5.0-beta.14")
+        old["assets"][1]["digest"] = "sha256:24542d6c660c3eee1098cc074ef4706a1bac02f0f8f38c5631631f2409c7bf01"
+        new = release("v0.5.0-beta.15")
+        new["draft"] = True
+        new["assets"][1]["digest"] = "sha256:" + receipt.PIN["setup"]
+        self.assertEqual(mod.catalog([new, old])["platforms"]["windows"]["tag"],
+                         "v0.5.0-beta.14")
+
+    def test_beta16_custody_verifier_rejects_modified_archive_and_receipts(self):
+        # Publication uses the immutable candidate rather than a reconstructed Setup.
+        receipt_spec = importlib.util.spec_from_file_location(
+            "verify_beta16_receipt", ROOT / "scripts/verify_native_beta16_receipt.py")
+        receipt = importlib.util.module_from_spec(receipt_spec)
+        receipt_spec.loader.exec_module(receipt)
+        with tempfile.TemporaryDirectory() as folder:
+            candidate = Path(folder) / "unqualified.zip"
+            candidate.write_bytes(b"not the qualified archive")
+            with self.assertRaisesRegex(ValueError, "archive SHA-256 mismatch"):
+                receipt.verify(candidate)
+        # A textual truth value cannot stand in for a tested boolean receipt.
+        with self.assertRaisesRegex(ValueError, "preservedUserFiles"):
+            receipt.require_equal({"preservedUserFiles": "true"},
+                                  {"preservedUserFiles": True}, "Migration")
+        # An unverified draft may not replace the publicly downloadable Beta.15.
+        old = release("v0.5.0-beta.15")
+        old["assets"][1]["digest"] = "sha256:e849eb69701c45be1ef50ca0db60e0270e3ca4e63fe286fe49628b6a82f24807"
+        new = release("v0.5.0-beta.16")
+        new["draft"] = True
+        new["assets"][1]["digest"] = "sha256:" + receipt.PIN["setup"]
+        self.assertEqual(mod.catalog([new, old])["platforms"]["windows"]["tag"],
+                         "v0.5.0-beta.15")
+
+    def test_beta16_security_floor_never_falls_back_to_old_or_wrong_bytes(self):
         html = (ROOT / "site/index.html").read_text("utf-8")
         self.assertIn(mod.WINDOWS_MIN_MARKER, html)
-        for tag in ("v0.5.0-beta.9", "v0.5.0-beta.10", "v0.5.0-beta.11", "v0.5.0-beta.12", "v0.5.0-beta.13"):
+        for tag in ("v0.5.0-beta.9", "v0.5.0-beta.10", "v0.5.0-beta.11", "v0.5.0-beta.12", "v0.5.0-beta.13", "v0.5.0-beta.14", "v0.5.0-beta.15", "v0.5.0-beta.16"):
             wrong = mod.catalog([release(tag)])
             self.assertIsNone(mod.site_catalog(wrong, html)["platforms"]["windows"])
             self.assertNotIn(wrong["platforms"]["windows"]["url"], mod.hydrate_landing(html, wrong))
         exact = release(mod.WINDOWS_MIN_RELEASE)
-        exact["assets"][1]["digest"] = "sha256:" + mod.BETA13_SETUP_SHA
+        exact["assets"][1]["digest"] = "sha256:" + mod.BETA16_SETUP_SHA
         public = mod.catalog([exact, release("v0.5.0-beta.11")])
-        self.assertEqual(mod.site_catalog(public, html)["platforms"]["windows"]["sha256"], mod.BETA13_SETUP_SHA)
+        self.assertEqual(mod.site_catalog(public, html)["platforms"]["windows"]["sha256"], mod.BETA16_SETUP_SHA)
         self.assertIn(public["platforms"]["windows"]["url"], mod.hydrate_landing(html, public))
+
+    def test_beta14_native_ports_disclose_runtime_and_preview_scope(self):
+        html = (ROOT / "site/index.html").read_text("utf-8")
+        r = release("v0.5.0-beta.14", suffixes=[("Linux-x86_64.tar.gz","LINUX_PROVENANCE.json"), ("macOS-universal.dmg","MACOS_PROVENANCE.json")])
+        current = release(mod.WINDOWS_MIN_RELEASE)
+        current["assets"][1]["digest"] = "sha256:" + mod.BETA16_SETUP_SHA
+        combined = mod.site_catalog(mod.catalog([current, r]), html)
+        self.assertEqual(combined["platforms"]["windows"]["tag"], "v0.5.0-beta.16")
+        for platform in ("linux", "macos"):
+            self.assertEqual(combined["platforms"][platform]["tag"], "v0.5.0-beta.14")
+        rendered = mod.hydrate_landing(html, combined)
+        self.assertIn("Native preview · Ubuntu 24.04 · Extract and open", rendered)
+        self.assertIn("Native preview · macOS 13.3+ target · Not notarized", rendered)
+        self.assertIn("built-in Browser and some Windows features are not available", rendered)
+
+    def test_beta16_native_ports_disclose_runtime_and_preview_scope(self):
+        html = (ROOT / "site/index.html").read_text("utf-8")
+        r = release("v0.5.0-beta.16", suffixes=[("Windows-x64-Setup.exe","INSTALLER_PROVENANCE.json"), ("Linux-x86_64.tar.gz","LINUX_PROVENANCE.json"), ("macOS-universal.dmg","MACOS_PROVENANCE.json")])
+        r["assets"][1]["digest"] = "sha256:" + mod.BETA16_SETUP_SHA
+        combined = mod.site_catalog(mod.catalog([r]), html)
+        self.assertEqual(combined["platforms"]["windows"]["tag"], "v0.5.0-beta.16")
+        for platform in ("linux", "macos"):
+            self.assertEqual(combined["platforms"][platform]["tag"], "v0.5.0-beta.16")
+        rendered = mod.hydrate_landing(html, combined)
+        self.assertIn("Native preview · Ubuntu 24.04 · Extract and open", rendered)
+        self.assertIn("Native preview · macOS 13.3+ target · Not notarized", rendered)
+        self.assertIn("built-in Browser and some Windows features are not available", rendered)
+
+    def test_beta17_native_only_catalog_preserves_windows_and_requires_each_port_receipt(self):
+        tag = "v0.5.0-beta.17"
+        r = release(tag, suffixes=[("Linux-x86_64.tar.gz","LINUX_PROVENANCE.json"), ("macOS-universal.dmg","MACOS_PROVENANCE.json")])
+        r["target_commitish"] = "4105366b03eb4f3070d473c81cc837e4d79c35d4"
+        r["assets"] = r["assets"][1:]
+        for p, label in (("linux","Linux"), ("macos","macOS")):
+            r["assets"].extend((asset(tag, f"SHA256SUMS-{label}.txt", size=230), asset(tag, f"RELEASE_TRUST-{p}.json", size=450)))
+        windows = release("v0.5.0-beta.16")
+        windows["assets"][1]["digest"] = "sha256:" + mod.BETA16_SETUP_SHA
+        both = mod.catalog([r, windows])
+        self.assertEqual(both["platforms"]["windows"]["tag"], "v0.5.0-beta.16")
+        for platform in ("linux", "macos"):
+            self.assertEqual(both["platforms"][platform]["tag"], tag)
+        self.assertIn("Not notarized", mod.hydrate_landing((ROOT / "site/index.html").read_text("utf-8"), both))
+        r["assets"] = [a for a in r["assets"] if a["name"] != "RELEASE_TRUST-macos.json"]
+        partial = mod.catalog([r, windows])
+        self.assertIsNone(partial["platforms"]["macos"])
+        self.assertEqual(partial["platforms"]["linux"]["tag"], tag)
+        r["target_commitish"] = "f"*40
+        self.assertIsNone(mod.catalog([r, windows])["platforms"]["linux"])
+
+    def test_beta18_custody_verifier_rejects_modified_archives_and_receipts(self):
+        receipt_spec = importlib.util.spec_from_file_location(
+            "verify_beta18_receipt", ROOT / "scripts/verify_native_beta18_receipt.py")
+        receipt = importlib.util.module_from_spec(receipt_spec)
+        receipt_spec.loader.exec_module(receipt)
+        with tempfile.TemporaryDirectory() as folder:
+            candidate = Path(folder) / "unqualified.zip"
+            candidate.write_bytes(b"not the qualified archive")
+            with self.assertRaisesRegex(ValueError, "archive SHA-256 mismatch"):
+                receipt.verify(candidate)
+            with self.assertRaisesRegex(ValueError, "FX evidence archive digest mismatch"):
+                receipt.verify_fx(candidate)
+        with self.assertRaisesRegex(ValueError, "preservedUserFiles"):
+            receipt.require_equal({"preservedUserFiles": "true"},
+                                  {"preservedUserFiles": True}, "Migration")
+
+    def test_beta18_synchronized_catalog_requires_exact_windows_and_native_receipts(self):
+        tag = "v0.5.0-beta.18"
+        r = release(tag, suffixes=[("Windows-x64-Setup.exe","INSTALLER_PROVENANCE.json"), ("Linux-x86_64.tar.gz","LINUX_PROVENANCE.json"), ("macOS-universal.dmg","MACOS_PROVENANCE.json")])
+        r["target_commitish"] = "e69d917573330e4532c0375e8d79beec0e539538"
+        r["assets"][1]["digest"] = "sha256:f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f"
+        r["assets"].extend(asset(tag, name, size=450) for name in ("CORRESPONDING_SOURCE.json", "NATIVE_INSTALLER_MIGRATION.json", "RELEASE_CUSTODY.json"))
+        for p, label in (("linux","Linux"), ("macos","macOS")):
+            r["assets"].extend((asset(tag, f"SHA256SUMS-{label}.txt", size=230), asset(tag, f"RELEASE_TRUST-{p}.json", size=450)))
+        both = mod.catalog([r])
+        for platform in ("windows","linux","macos"):
+            self.assertEqual(both["platforms"][platform]["tag"], tag)
+        r["assets"] = [a for a in r["assets"] if a["name"] != "RELEASE_TRUST-macos.json"]
+        partial = mod.catalog([r])
+        self.assertIsNone(partial["platforms"]["macos"])
+        self.assertEqual(partial["platforms"]["linux"]["tag"], tag)
+        self.assertEqual(partial["platforms"]["windows"]["tag"], tag)
+        r["assets"][1]["digest"] = "sha256:" + "f"*64
+        self.assertIsNone(mod.catalog([r])["platforms"]["linux"])
+        r["assets"][1]["digest"] = "sha256:f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f"
+        r["target_commitish"] = "f"*40
+        self.assertIsNone(mod.catalog([r])["platforms"]["windows"])
+
+    def test_beta19_synchronized_catalog_requires_exact_windows_and_native_receipts(self):
+        tag = "v0.5.0-beta.19"
+        r = release(tag, suffixes=[("Windows-x64-Setup.exe","INSTALLER_PROVENANCE.json"), ("Linux-x86_64.tar.gz","LINUX_PROVENANCE.json"), ("macOS-universal.dmg","MACOS_PROVENANCE.json")])
+        r["target_commitish"] = "f84d8953051905c51b3686507a317512fe02f84f"
+        r["assets"][1]["digest"] = "sha256:db43f944e24be6a0285aded4bcb2ea5fe15806eb853f484aaf314c96931770bc"
+        r["assets"].extend(asset(tag, name, size=450) for name in ("CORRESPONDING_SOURCE.json", "NATIVE_INSTALLER_MIGRATION.json", "RELEASE_CUSTODY.json"))
+        for p, label in (("linux","Linux"), ("macos","macOS")):
+            r["assets"].extend((asset(tag, f"SHA256SUMS-{label}.txt", size=230), asset(tag, f"RELEASE_TRUST-{p}.json", size=450)))
+        both = mod.catalog([r])
+        for platform in ("windows","linux","macos"):
+            self.assertEqual(both["platforms"][platform]["tag"], tag)
+        r["assets"] = [a for a in r["assets"] if a["name"] != "RELEASE_TRUST-macos.json"]
+        partial = mod.catalog([r])
+        self.assertIsNone(partial["platforms"]["macos"])
+        self.assertEqual(partial["platforms"]["linux"]["tag"], tag)
+        self.assertEqual(partial["platforms"]["windows"]["tag"], tag)
+        r["assets"][1]["digest"] = "sha256:" + "f"*64
+        self.assertIsNone(mod.catalog([r])["platforms"]["linux"])
+        r["assets"][1]["digest"] = "sha256:db43f944e24be6a0285aded4bcb2ea5fe15806eb853f484aaf314c96931770bc"
+        r["target_commitish"] = "f"*40
+        self.assertIsNone(mod.catalog([r])["platforms"]["windows"])
+
 
     def test_publisher_does_not_replace_last_good_site_with_empty_catalog(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/core/DynamicNativeSessionPublisher.h"
+#include "../engine/core/SmartMediaChannelPolicy.h"
 #include "../engine/core/FxRackCatalogReplacement.h"
 #include "../engine/core/MonitorTimingEdit.h"
 #include "../engine/builtin_fx/key_control/KeyControlCore.h"
@@ -1328,9 +1329,87 @@ static void verifyUnityWireDepthZeroAddedSamples(){
     }
     std::puts("DRY_WIRE_ZERO_ADDED_SAMPLES_0_2_8_HOPS_PASS");
 }
+
+// Field Beta.19: selected output-only WASAPI, no inputs assigned, CH01
+// retains 640 samples of vocal FX latency, MAIN is already running.
+// Test real prepared graph continuity and exact stereo media contribution,
+// not a fake source label or simulated audio meter.
+static void verifyMediaDemandOnRestoredMixer() {
+    DynamicChannelRoster roster;
+    std::array<ChannelEdit,4> rows{};
+    for(std::size_t i=0;i<rows.size();++i){
+        rows[i].kind=ChannelEdit::Kind::add;rows[i].position=i;
+        rows[i].role=i==0?ChannelRole::main:ChannelRole::input;
+        rows[i].format=ProcessingFormat::stereo;rows[i].text=i==1?"MIC":"Track";
+        rows[i].connectMainOnCreate=i!=0;
+    }
+    const auto made=roster.edit(0,rows);assert(made.ok());
+    const auto main=made.createdIds[0],mic=made.createdIds[1],ch2=made.createdIds[2],ch3=made.createdIds[3];
+    ChannelEdit insert;insert.kind=ChannelEdit::Kind::addInsertReference;insert.id=mic;insert.text="Vocal latency";
+    assert(roster.edit(roster.revision(),std::span<const ChannelEdit>(&insert,1)).ok());
+    DynamicGraphRequest req;req.maxFrames=480;
+    DynamicPreparedMixerBlock original,withBrowser,withPlayer,staged,withPad;
+    DynamicGraphError err;
+    auto prepare=[&](DynamicPreparedMixerBlock& graph){
+        return DynamicPreparedMixerBlock::compile(roster,req,graph,err)&&
+            graph.prepareLatency([&](ChannelId id){return id==mic?640:0;},req.maxScratchBytes,err,
+                SidechainTimingPolicy::causalLive,MainLatencyPolicy::independentChannels);
+    };
+    assert(prepare(original));
+    auto plan=[&](unsigned deck){return planSmartMediaChannel(roster,req.sources,deck,[](ChannelId){return false;});};
+    assert(plan(3).channel==ch2);
+    req.sources.push_back({ch2,-1,-1,true,DynamicSourceKind::playerDeck,3});
+    assert(prepare(withBrowser));
+    DynamicPreparedMixerBlock::ContinuityPlan attach;
+    assert(withBrowser.prepareContinuity(original,{},attach,false,false,false,false,ch2));
+    withBrowser.adoptContinuity(original,attach);
+    std::array<float,480> bl{},br{},pl{},pr{},sl{},sr{},l{},r{};
+    bl.fill(.12f);br.fill(-.07f);pl.fill(.08f);pr.fill(.03f);sl.fill(.04f);sr.fill(.09f);
+    const std::array<DynamicPlayerPcmBlock,3> decks{{{3,bl.data(),br.data()},{1,pl.data(),pr.data()},{2,sl.data(),sr.data()}}};
+    const auto fx=[](ChannelId,float*,float*,int)noexcept{};
+    auto check=[&](DynamicPreparedMixerBlock& graph,std::size_t count,float left,float right){
+        const auto before=allocations;
+        for(int i=0;i<3;++i)assert(graph.process(nullptr,0,l.data(),r.data(),480,fx,nullptr,nullptr,{},{},
+            std::span<const DynamicPlayerPcmBlock>(decks.data(),count)));
+        assert(allocations==before);
+        assert(std::abs(l.back()-left)<1e-5f&&std::abs(r.back()-right)<1e-5f);
+    };
+    check(withBrowser,1,.12f,-.07f);
+    assert(plan(3).action==SmartMediaChannelPlan::Action::existing&&plan(3).channel==ch2);
+    assert(plan(1).channel==ch3);
+    req.sources.push_back({ch3,-1,-1,true,DynamicSourceKind::playerDeck,1});
+    assert(prepare(withPlayer));
+    DynamicPreparedMixerBlock::ContinuityPlan second;
+    assert(withPlayer.prepareContinuity(withBrowser,{},second,false,false,false,false,ch3));
+    withPlayer.adoptContinuity(withBrowser,second);
+    check(withPlayer,2,.20f,-.04f);
+    assert(plan(2).action==SmartMediaChannelPlan::Action::create);
+    ChannelEdit add;add.kind=ChannelEdit::Kind::add;add.position=roster.channels().size();
+    add.role=ChannelRole::input;add.format=ProcessingFormat::stereo;add.text="Sound FX";add.connectMainOnCreate=true;
+    const auto extra=roster.edit(roster.revision(),std::span<const ChannelEdit>(&add,1));assert(extra.ok());
+    const auto pad=extra.createdIds.front();
+    assert(prepare(staged));
+    DynamicPreparedMixerBlock::ContinuityPlan grow;
+    assert(staged.prepareContinuity(withPlayer,{},grow,true));
+    staged.adoptContinuity(withPlayer,grow);
+    check(staged,2,.20f,-.04f);
+    assert(plan(2).channel==pad);
+    req.sources.push_back({pad,-1,-1,true,DynamicSourceKind::playerDeck,2});
+    assert(prepare(withPad));
+    DynamicPreparedMixerBlock::ContinuityPlan third;
+    assert(withPad.prepareContinuity(staged,{},third,false,false,false,false,pad));
+    withPad.adoptContinuity(staged,third);
+    check(withPad,3,.24f,.05f);
+    assert(roster.find(main)&&roster.find(mic)->insertCatalogIds.size()==1);
+    assert(smartMediaRouteRetryable("MEDIA_ROUTE_NOT_READY")&&
+           smartMediaRouteRetryable("NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE")&&
+           !smartMediaRouteRetryable("Music file is missing"));
+    std::puts("OUTPUT_ONLY_RESTORED_BROWSER_PLAYER_SOUNDPAD_DORMANT_JOIN_PASS");
+}
 int main(){
     verifyUnityWireDepthZeroAddedSamples();
     verifyBrowserLiveSourceJoin();
+    verifyMediaDemandOnRestoredMixer();
     verifyArmedRackMovesPreserveIndependentSinks();
     verifyLatencyCheckObservation();
     verifyMultiSourceLiveFirstDownstream();

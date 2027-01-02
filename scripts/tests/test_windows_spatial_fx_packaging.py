@@ -15,7 +15,8 @@ from verify_windows_spatial_fx_packaging import (  # noqa: E402
     FLAGS, NATIVE_CATALOG_MARKERS, PNG_MAGIC, SCENES, main,
     require_spatial_products, require_rappson_product, rappson_configured, RAPPSON_FLAG, RAPPSON_MARKERS,
     ALL_NATIVE_FLAGS, ALL_NATIVE_CATALOG, SONKU_NATIVE_EDITOR_MARKERS, require_all_native_fx,
-    require_native_rc_version,
+    require_native_rc_version, require_dynamic_eq_field, DYNAMIC_EQ_FLAG,
+    DYNAMIC_EQ_MARKERS, DYNAMIC_EQ_DESCRIPTOR_MARKERS,
 )
 
 
@@ -37,16 +38,41 @@ class WindowsSpatialFxArtifactGate(unittest.TestCase):
     def test_versioned_native_rc_packaging_accepts_only_exact_supported_cache(self):
         def row(version):
             return f"ARMIX_NATIVE_WINDOWS_RC_APP_VERSION:INTERNAL={version}\n".encode()
-        for minor in range(7, 14):
+        for minor in (*range(7, 17), 18, 19):
             version = f"0.5.0-beta.{minor}"
             require_native_rc_version(row(version), version)
         for cache, version in ((row("0.5.0-beta.11"), "0.5.0-beta.12"),
-                               (row("0.5.0-beta.14"), "0.5.0-beta.14"),
+                               (row("0.5.0-beta.17"), "0.5.0-beta.17"),
+                               (row("0.5.0-beta.18"), "0.5.0-beta.19"),
+                               (row("0.5.0-beta.20"), "0.5.0-beta.20"),
                                (row("0.5.0-beta.12") * 2, "0.5.0-beta.12"),
                                (row("0.5.0-beta.12") + row("0.5.0-beta.11"), "0.5.0-beta.12"),
                                (b"", "0.5.0-beta.12")):
             with self.subTest(version=version), self.assertRaisesRegex(ValueError, "NATIVE_RC_APP_VERSION_MISMATCH"):
                 require_native_rc_version(cache, version)
+
+    def test_dynamic_eq_recipe_reference_is_not_a_compiled_private_descriptor(self):
+        # Public RC retains an optional recipe catalog ID, but not the gated
+        # processor registration. Reject every compiled descriptor token.
+        identity = DYNAMIC_EQ_MARKERS[0]
+        off = f"{DYNAMIC_EQ_FLAG}:BOOL=OFF\n".encode()
+        on = f"{DYNAMIC_EQ_FLAG}:BOOL=ON\n".encode()
+        exe = self.valid_exe + identity
+        for cache in (b"", off):
+            self.assertFalse(require_dynamic_eq_field(cache, exe, required=False))
+            with self.assertRaisesRegex(ValueError, "FIELD_FEATURE_DISABLED"):
+                require_dynamic_eq_field(cache, exe, required=True)
+            for marker in DYNAMIC_EQ_DESCRIPTOR_MARKERS:
+                with self.subTest(marker=marker), self.assertRaisesRegex(
+                        ValueError, "NATIVE_CATALOG_WITHOUT_CONFIGURED_FEATURE"):
+                    require_dynamic_eq_field(cache, exe + marker, required=False)
+        full = exe + b"".join(DYNAMIC_EQ_DESCRIPTOR_MARKERS)
+        self.assertTrue(require_dynamic_eq_field(on, full, required=True))
+        for marker in DYNAMIC_EQ_MARKERS:
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "CATALOG_MISSING"):
+                require_dynamic_eq_field(on, full.replace(marker, b"OMITTED"), required=True)
+        with self.assertRaisesRegex(ValueError, "CONFIG_AMBIGUOUS"):
+            require_dynamic_eq_field(on + off, full, required=False)
 
     def test_integrated_field_rejects_each_missing_fx_and_editor(self):
         cache = ("\n".join(f"{flag}:BOOL=ON" for flag in ALL_NATIVE_FLAGS) + "\n").encode()

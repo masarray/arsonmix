@@ -13,7 +13,7 @@ from public_community import localize_community_home
 COPY = json.loads(r'''{
   "Watch the ArSonMix demo": "Tonton demo ArSonMix",
   "Set up audio and hear your first mix.": "Atur perangkat audio dan dengarkan hasilnya.",
-  "Windows Native Beta.13 includes Audio Assistant, AntiVals, Enhancer V1/V2, Harmony V2 and Multiband Dynamics.": "Windows Native Beta.13 dilengkapi robot asisten, AntiVals, Enhancer V1/V2, Harmony V2 dan Multiband Dynamics.",
+  "Windows Native Beta.16 includes Audio Assistant, AntiVals, Enhancer V1/V2, Harmony V2 and Multiband Dynamics.": "Windows Native Beta.16 dilengkapi robot asisten, AntiVals, Enhancer V1/V2, Harmony V2 dan Multiband Dynamics.",
   "Windows gets the newest features. Linux and macOS have earlier previews.": "Windows mendapat fitur terbaru. Linux dan macOS menyediakan versi uji coba sebelumnya.",
   "Speak or play a song. Try a ready-made effect or EQ preset to shape your sound.": "Coba bicara ke mic atau putar lagu. Pilih setelan efek atau equalizer (EQ) yang siap dipakai.",
   "Start at low volume. The robot helps connect your mic and can set up starter effects, including a compressor and limiter, on a new mic channel.": "Mulai dengan volume kecil. Robot bantu sambungkan mic. Buat kanal mic baru, robot juga bisa siapin efek dasar, termasuk kompresor dan limiter.",
@@ -80,7 +80,7 @@ COPY = json.loads(r'''{
   "Built-in sound effects": "Efek audio bawaan",
   "Add vocal harmonies, echoes, spacious sound and guitar tones. Shape your mix with EQ and compression, or add compatible VST3 audio plug-ins.": "Tambahkan harmoni vokal, echo, nuansa ruang, dan karakter gitar. Bentuk mix dengan EQ dan kompresi, atau tambahkan plugin audio VST3 yang kompatibel.",
   "Play music alongside your mix, with key and tempo information at hand.": "Putar musik bersama mix Anda, dengan informasi key dan tempo.",
-  "Karaoke with YouTube": "Karaoke dengan YouTube",
+  "Karaoke with YouTube (Windows)": "Karaoke dengan YouTube (Windows)",
   "Play music from YouTube, mix it with your voice and add effects using the built-in browser.": "Putar musik dari YouTube, campur dengan suara kamu, lalu tambahkan efek menggunakan browser bawaan.",
   "03 / BUILT-IN AUDIO EFFECTS": "03 / EFEK AUDIO BAWAAN",
   "Transform your sound.": "Ubah karakter suara Anda.",
@@ -122,7 +122,7 @@ COPY = json.loads(r'''{
   "Solve common audio problems.": "Atasi masalah audio yang umum.",
   "04 / FIRST SOUND": "04 / SUARA PERTAMA",
   "Get started in three steps.": "Mulai dalam tiga langkah.",
-  "Have a microphone and headphones or speakers ready. If you only want to play music, you can start without a microphone. These steps are for Windows Native Beta.13.": "Siapkan mikrofon serta headphone atau speaker. Kalau hanya ingin memutar musik, Anda bisa mulai tanpa mikrofon. Langkah ini untuk Windows Native Beta.13.",
+  "Have a microphone and headphones or speakers ready. If you only want to play music, you can start without a microphone. These steps are for Windows Native Beta.16.": "Siapkan mikrofon serta headphone atau speaker. Kalau hanya ingin memutar musik, Anda bisa mulai tanpa mikrofon. Langkah ini untuk Windows Native Beta.16.",
   "Follow the full beginner guide": "Baca panduan lengkap pemula",
   "Download and install": "Unduh dan instal",
   "Download the Windows installer below and run Setup.exe. Then open ArSonMix.": "Unduh installer Windows di bawah, jalankan Setup.exe, lalu buka ArSonMix.",
@@ -132,12 +132,7 @@ COPY = json.loads(r'''{
   "Speak into the microphone or play a song. Raise the volume slowly, try an effect, and save your mix.": "Bicara ke mikrofon atau putar lagu. Naikkan volume perlahan, coba satu efek, lalu simpan setelan Anda.",
   "05 / DOWNLOAD": "05 / UNDUH",
   "Download ArSonMix.": "Unduh ArSonMix.",
-  "Windows Beta.13 uses the standard BrowserRuntime and passed independent antivirus scans.": "Beta.13 Windows menggunakan BrowserRuntime standar dan lulus pemindaian antivirus independen.",
-  "Notice for users of Beta.10 or Beta.11": "Pemberitahuan untuk pengguna Beta.10 atau Beta.11",
-  "Notice for users of Beta.10 or Beta.11:": "Pemberitahuan untuk pengguna Beta.10 atau Beta.11:",
-  "If you installed Beta.10 or Beta.11, stop using that version. Use the latest version and run a Windows Security scan.": "Jika pernah memasang Beta.10 atau Beta.11, jangan gunakan lagi versi tersebut. Gunakan versi terbaru dan jalankan pemindaian Windows Security.",
-  "Beta.10 and Beta.11 are no longer available. Close the older app, allow quarantine, and do not add antivirus exclusions.": "Beta.10 dan Beta.11 tidak lagi tersedia. Tutup aplikasi versi lama, biarkan Windows Security mengarantina file yang terdeteksi, dan jangan tambahkan pengecualian antivirus.",
-  "Microsoft’s Windows Security scan guide": "Panduan pemindaian Windows Security dari Microsoft",
+  "Windows Beta.19 uses the standard BrowserRuntime. Release scans with Microsoft Defender active reported no detections. The 30-minute synthetic playback check also passed with the microphone path active.": "Beta.19 Windows memakai BrowserRuntime standar. Dipindai dengan Microsoft Defender aktif; tidak ada deteksi dalam pengujian rilis. Uji pemutaran sintetis 30 menit juga lulus dengan jalur mikrofon tetap aktif.",
   "Get ArSonMix for your computer. Free, open source and ready to download. Windows early access brings you the latest mixer and effects.": "Dapatkan ArSonMix untuk komputer Anda. Gratis, open source, dan siap diunduh. Windows early access menghadirkan mixer dan efek terbaru.",
   "Windows is the primary platform. Earlier Linux and macOS releases are listed alongside it.": "Windows merupakan platform utama. Rilis Linux dan macOS sebelumnya juga tersedia di daftar ini.",
   "Checking downloads…": "Mengecek unduhan…",
@@ -173,7 +168,7 @@ COPY = json.loads(r'''{
   "downloaded": "kali diunduh",
   "Official downloads from ArSonMix": "Unduhan resmi ArSonMix",
   "Compatibility and advanced downloads": "Kompatibilitas dan unduhan lanjutan",
-  "Use a compatible audio device and driver. Native Windows Beta.13 uses the bundled BrowserRuntime, not Microsoft Edge WebView2. Older WebView releases have separate requirements. Windows Setup includes the official": "Gunakan perangkat dan driver audio yang kompatibel. Native Windows Beta.13 menggunakan BrowserRuntime bawaan, bukan Microsoft Edge WebView2. Versi WebView lama memiliki persyaratan tersendiri. Windows Setup menyertakan paket resmi",
+  "Use a compatible audio device and driver. Native Windows Beta.19 uses the bundled BrowserRuntime, not Microsoft Edge WebView2. Older WebView releases have separate requirements. Windows Setup includes the official": "Gunakan perangkat dan driver audio yang kompatibel. Native Windows Beta.19 menggunakan BrowserRuntime bawaan, bukan Microsoft Edge WebView2. Versi WebView lama memiliki persyaratan tersendiri. Windows Setup menyertakan paket resmi",
   "Standard package as an optional driver. To install it, open Start Menu → ArSonMix Support → Install optional VB-CABLE. Administrator approval and a restart may be needed. Portable does not include or install the driver. VB-CABLE has": "Standard sebagai driver opsional. Untuk memasangnya, buka Start Menu → ArSonMix Support → Install optional VB-CABLE. Persetujuan administrator dan restart mungkin diperlukan. Portable tidak menyertakan atau memasang driver. VB-CABLE memiliki",
   "separate licensing terms": "ketentuan lisensi tersendiri",
   ". For updates, keep a backup of saved mixes. See the": ". Sebelum memperbarui aplikasi, cadangkan mix yang telah disimpan. Lihat",
@@ -237,7 +232,7 @@ COPY = json.loads(r'''{
   "Close screenshot viewer": "Tutup penampil gambar",
   "Previous screenshot": "Gambar sebelumnya",
   "Next screenshot": "Gambar berikutnya",
-  "Windows Native Beta.13 ships with 23 built-in effects, including Harmony V2 and Multiband Dynamics, and an Audio Assistant that can offer to switch back to a preferred device when it returns.": "Windows Native Beta.13 hadir dengan 23 efek bawaan, termasuk Harmony V2 dan Multiband Dynamics, serta Audio Assistant yang bisa menawarkan kembali perangkat pilihan ketika terdeteksi.",
+  "Windows Native Beta.16 ships with 23 built-in effects, including Harmony V2 and Multiband Dynamics, and an Audio Assistant that can offer to switch back to a preferred device when it returns.": "Windows Native Beta.16 hadir dengan 23 efek bawaan, termasuk Harmony V2 dan Multiband Dynamics, serta Audio Assistant yang bisa menawarkan kembali perangkat pilihan ketika terdeteksi.",
   "FREE DOWNLOAD": "UNDUH GRATIS",
   "AVAILABLE": "TERSEDIA",
   "Download installer ZIP": "Unduh installer ZIP",
@@ -267,8 +262,11 @@ COPY.update({
   "Linux · Preview": "Linux · Pratinjau",
   "Android · ArSonPlay": "Android · ArSonPlay",
   "Video tutorials": "Video tutorial",
-  "ArSonMix for Windows is the latest desktop edition. macOS and Linux have earlier alpha previews; features and system requirements vary.": "ArSonMix untuk Windows adalah edisi desktop terbaru. macOS dan Linux tersedia sebagai versi alpha sebelumnya; fitur dan kebutuhan sistem bisa berbeda.",
-  "Windows Beta.13: improved vocal pitch correction with AntiVals, separate Enhancer V1 and V2, and your choice of Dark Graphite or Silver Chrome mixer skins.": "Di Windows Beta.13, koreksi nada vokal AntiVals lebih halus, Enhancer V1 dan V2 tersedia terpisah, dan kamu bisa pilih tampilan mixer Dark Graphite atau Silver Chrome.",
+  "Linux and macOS are native mixer previews. The built-in Browser and some Windows features are not available in these previews.": "Linux dan macOS tersedia sebagai versi uji mixer native. Browser bawaan dan beberapa fitur Windows belum tersedia di versi ini.",
+  "Beta.19 is available for Windows, Linux and macOS from the same source. On Linux, extract and open ArSonMix. On macOS 13.3+, drag the app from the DMG into Applications. Apple notarization is pending; macOS may prevent opening the preview.": "Beta.19 tersedia untuk Windows, Linux dan macOS dari sumber kode yang sama. Di Linux, ekstrak lalu buka ArSonMix. Di macOS 13.3+, tarik aplikasi dari DMG ke Applications. Notarisasi Apple belum tersedia; macOS mungkin menolak membuka versi uji ini.",
+  " · Native preview · Ubuntu 24.04 · Extract and open": " · Versi uji · Ubuntu 24.04 · Ekstrak lalu buka",
+  " · Native preview · macOS 13.3+ target · Not notarized": " · Versi uji · Target macOS 13.3+ · Belum dinotarisi Apple",
+  "Beta.19: more reliable saving and restoring mixer settings, easier audio device setup, and smoother Browser playback on Windows.": "Beta.19: penyimpanan dan pemulihan setelan mixer lebih andal, pengaturan perangkat audio lebih mudah, serta pemutaran Browser di Windows lebih lancar.",
   "Android 9+ · Test version": "Android 9+ · Versi uji",
   "ArSonPlay: mix on your phone": "ArSonPlay: mixing langsung di HP",
   "Mix from your phone with its mic or a compatible USB sound card. Adjust the sound on the touchscreen, or play music in the built-in player.": "Mix langsung di HP pakai mikrofon bawaan atau sound card USB yang cocok. Atur suara lewat layar sentuh, atau putar musik di pemutar bawaan.",
@@ -290,7 +288,9 @@ def translated(value, extra=None):
     if raw.startswith("Download verified "):
         return raw.replace("Download verified ", COPY["Download verified "], 1)
     if re.match(r"^v\d+\.\d+\.\d+", raw):
-        for key in (" · Alpha preview", " · Extract ZIP, run Setup"):
+        for key in (" · Alpha preview", " · Extract ZIP, run Setup",
+                    " · Native preview · Ubuntu 24.04 · Extract and open",
+                    " · Native preview · macOS 13.3+ target · Not notarized"):
             raw = raw.replace(key, COPY[key])
         return raw
     return None
@@ -324,6 +324,10 @@ def publish_home_locale(destination):
     html = html.replace('<a class="header-cta"', '<a class="locale-switch" href="./id/?lang=id" lang="id" aria-label="Bahasa Indonesia">ID</a><a class="header-cta"', 1)
     home.write_text(html, encoding="utf-8")
     localized = localize_copy(html).replace('<html lang="en">','<html lang="id">',1).replace('content="en_US"','content="id_ID"',1)
+    # Keep the machine-readable UTC instant, but show Indonesian users WIB.
+    from build_release_catalog import format_release_date
+    localized = re.sub(r'(<time class="os-release-date" data-release-date datetime="([^"]+)">)[^<]*(</time>)',
+                       lambda m: m[1] + format_release_date(m[2], indonesia=True) + m[3], localized)
     localized = localized.replace('href="./id/?lang=id" lang="id" aria-label="Bahasa Indonesia">ID','href="../?lang=en" lang="en" aria-label="English">EN')
     localized = localized.replace('href="./id/learn/" lang="id"', 'href="../learn/" lang="en"')
     localized = localized.replace('href="./id/learn/"', 'href="../learn/"')

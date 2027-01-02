@@ -271,7 +271,7 @@ test('FXF1 manifest parser is fail-closed and factory entries do not persist in 
   assert.match(factory,/licenseReview/);
   assert.match(factory,/contained \(appRoot, bundle\)/);
   assert.match(catalog,/scanFactoryIfPresent/);
-  assert.match(catalog,/factoryOnly_/);
+  assert.match(catalog,/factoryOnly/);
   assert.match(catalog,/factoryFavorites_/);
   assert.match(catalog,/verifiedFactory\.add \(entry\.toVar\(\)\)/);
   assert.match(catalog,/if \(! entry\.factory && entry\.path\.isNotEmpty\(\)\)/);

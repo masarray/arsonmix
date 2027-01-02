@@ -23,6 +23,11 @@ AUDIO_IO_BETA = "v0.5.0-beta.6"
 BROWSER_SETUP_BETAS = (BROWSER_SETUP_BETA, BROWSER_HOTFIX_BETA, AUDIO_IO_BETA)
 BROWSER_BETAS = (BROWSER_BETA, *BROWSER_SETUP_BETAS)
 WINDOWS_BETAS = (M9_BETA, WEBVIEW_BETA, *BROWSER_BETAS)
+NATIVE_PORT_SOURCES = {"v0.5.0-beta.14": "143f15feff70b3a5f2502fc5002f3ea939635e61",
+                       "v0.5.0-beta.16": "9f619e1419e548d98a4c67534086774663fbe596",
+                       "v0.5.0-beta.17": "4105366b03eb4f3070d473c81cc837e4d79c35d4",
+                       "v0.5.0-beta.18": "e69d917573330e4532c0375e8d79beec0e539538",
+                       "v0.5.0-beta.19": "f84d8953051905c51b3686507a317512fe02f84f"}
 WEBVIEW_INVENTORY = "webview-full-fx-inventory.json"
 WEBVIEW_PHYSICAL_BASELINE = "30d588fc03f8e4fe86281c7fe5b8b7df8bb3bda6"
 UPDATE_LIMIT = 200 * 1024**2
@@ -209,7 +214,8 @@ def browser_assets(root, binary, hashes, build, installer, portable, sha):
 
 def calculate(root, platform, tag, sha, existing=False):
     if not SHA.fullmatch(sha) or not (TAG.fullmatch(tag) or
-                                      (platform == "windows" and tag in WINDOWS_BETAS)):
+                                      (platform == "windows" and tag in WINDOWS_BETAS) or
+                                      (platform in ("linux","macos") and NATIVE_PORT_SOURCES.get(tag) == sha)):
         raise ValueError("Invalid release identity")
     root = Path(root)
     binary, metadata, sums = layout(platform, tag)
@@ -322,11 +328,19 @@ def calculate(root, platform, tag, sha, existing=False):
                 or provenance.get("platform") != platform or provenance.get("asset") != binary[0]
                 or provenance.get("assetSha256") != hashes[binary[0]]):
             raise ValueError("OS package provenance mismatch")
+        if tag in NATIVE_PORT_SOURCES and (provenance.get("qualificationOnly") is not False or
+                provenance.get("releaseProfile") != "native-platform-preview" or
+                provenance.get("applicationVersion") != "0.5.0-dev+g"+sha[:8] or
+                provenance.get("browserWorkspace") is not False):
+            raise ValueError("Native preview identity/profile mismatch")
+        if platform == "macos" and tag in NATIVE_PORT_SOURCES and provenance.get("minimumMacOSDeploymentTarget") != "13.3":
+            raise ValueError("Native preview macOS deployment target mismatch")
         portable = []
     return {"schema": "arsonmix.release-trust.v1", "repository": "masarray/arsonmix",
             "sourceCommit": sha, "tag": tag, "platform": platform,
             "assets": rows, "portableFileInventory": portable,
-            "inventoryScope": ("installer-only; no Portable published" if tag in BROWSER_SETUP_BETAS
+            "inventoryScope": ("native OS package and provenance; not a transitive dependency SBOM" if platform != "windows" and tag in NATIVE_PORT_SOURCES else
+                               "installer-only; no Portable published" if tag in BROWSER_SETUP_BETAS
                                else "actual Windows portable ZIP files only; not a transitive dependency SBOM")}
 
 def verify_uploaded_draft(root, release, tag, sha):

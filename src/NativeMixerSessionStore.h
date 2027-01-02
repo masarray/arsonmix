@@ -36,10 +36,13 @@ public:
     static constexpr juce::int64 maxTotal=128*1024*1024;
     static constexpr std::size_t maxStates=16384;
 
+    enum class Retention { preserve, rollingCheckpoint };
     juce::String commit(const MixerSessionDocument& doc,
                         const std::vector<armix::shows::BinaryState>& states,
-                        juce::String* committedGeneration=nullptr) const {
+                        juce::String* committedGeneration=nullptr,
+                        Retention retention=Retention::preserve) const {
         const auto head=root_.getChildFile("HEAD");
+        const auto previousPointer=root_.getChildFile("PREVIOUS");
         // A missing HEAD with PREVIOUS is recovery evidence, not a new
         // workspace. A directory or invalid pointer is likewise not fresh.
         if(!head.existsAsFile() && (head.exists()||root_.getChildFile("PREVIOUS").exists()))
@@ -85,6 +88,11 @@ public:
         if(!stage.getChildFile("mixer.json").replaceWithText(json)||
            !stage.getChildFile("mixer.sha256").replaceWithText(checksum))
             return "Cannot write mixer document or checksum";
+        // Only new automatically managed checkpoint generations are eligible
+        // for rotation. Never collect historical unmarked or explicit saves.
+        if(retention==Retention::rollingCheckpoint&&
+           !stage.getChildFile("ROLLING_CHECKPOINT").replaceWithText(id+"\n"))
+            return "Cannot mark rolling mixer checkpoint";
         // Legacy hash filenames remain unchanged for short paths. On deep
         // Windows/portable roots the hash plus TemporaryFile suffix can
         // exceed MAX_PATH even though the generation directory is valid.
@@ -123,19 +131,27 @@ public:
         const auto committed=versions.getChildFile(id);
         if(committed.exists()||!stage.moveFileTo(committed))
             return "Cannot publish immutable mixer generation";
+        juce::String previous,retired;
         if(head.existsAsFile()) {
-            const auto previous=readPointer(head);
+            previous=readPointer(head);
             if(previous.isEmpty())return "Current mixer HEAD invalid; recover explicitly";
             MixerSessionDocument older;
             std::vector<armix::shows::BinaryState> oldStates;
             const auto error=readGeneration(versions.getChildFile(previous),older,oldStates,true,false);
             if(error.isNotEmpty())
                 return "Current mixer generation invalid; preserve it for recovery: "+error;
-            const auto backupError=writePointer(root_.getChildFile("PREVIOUS"),previous);
+            retired=readPointer(previousPointer);
+            const auto backupError=writePointer(previousPointer,previous);
             if(backupError.isNotEmpty())return backupError;
         }
         const auto error=writePointer(head,id);
-        if(error.isEmpty()&&committedGeneration)*committedGeneration=id;
+        if(error.isEmpty()){
+            if(committedGeneration)*committedGeneration=id;
+            // Staging and both pointers are already committed. Retirement is
+            // opportunistic IO only; a cleanup failure is not a Save failure.
+            if(retention==Retention::rollingCheckpoint)
+                try{retireRollingGeneration(retired,id,previous);}catch(...){}
+        }
         return error;
     }
 
@@ -300,7 +316,7 @@ public:
         if(generation.isEmpty()) {
             if(exists()||!draft.inserts.empty())
                 return "Live checkpoint awaits first verified FX snapshot";
-            return commit(draft,{});
+            return commit(draft,{},nullptr,Retention::rollingCheckpoint);
         }
         MixerSessionDocument base;
         std::vector<armix::shows::BinaryState> blobs;
@@ -353,7 +369,7 @@ public:
     // durable HEAD. A recovery snapshot using cached or omitted FX state
     // is not a current complete Save and must never replace an existing file.
     juce::String exportLiveSnapshot(const juce::File& file,MixerSessionDocument draft,
-                                    LivePortableResult& result) const {
+                                    LivePortableResult& result,bool allowOmittedFx=false) const {
         result={};
         if(file.isDirectory()||draft.logicalOnly||!armix::shows::detail::uuid(draft.id))
             return "Cannot save mixer file";
@@ -378,9 +394,10 @@ public:
                 draft=std::move(candidate);
                 result.usedVerifiedFx=true;
             }else{
-                // Do not reindex a half-matched rack (MIDI/shortcuts are
-                // slot-sensitive). An empty rack in the recovery copy can
-                // open normally; the running rack is untouched.
+                // Normal Save must never create a file missing FX. The
+                // controls-only path is reserved for an explicit recovery
+                // export (if requested), not an automatic Save fallback.
+                if(!allowOmittedFx)return "FX settings not ready to save. No complete mixer file was written; previous mixer preserved.";
                 result.omittedFx=count;
                 states.clear();
                 draft.inserts.clear();
@@ -482,6 +499,58 @@ public:
     }
 private:
     juce::File root_;
+    void retireRollingGeneration(const juce::String& retired,const juce::String& current,
+                                 const juce::String& previous) const {
+        if(retired.isEmpty()||retired==current||retired==previous||
+           !armix::shows::detail::uuid(retired))return;
+        const auto head=root_.getChildFile("HEAD"),prev=root_.getChildFile("PREVIOUS");
+        const auto marker=root_.getChildFile("RECOVERED_MUTED");
+        const auto stillRetired=[&]{
+            return readPointer(head)==current&&readPointer(prev)==previous&&
+                readPointer(marker)!=retired;
+        };
+        if(!stillRetired())return;
+        const auto generation=root_.getChildFile("versions").getChildFile(retired);
+        const auto owned=generation.getChildFile("ROLLING_CHECKPOINT");
+        const auto blobs=generation.getChildFile("blobs");
+        if(!Input::managedPath(root_,owned)||readPointer(owned)!=retired||
+           !Input::managedPath(root_,blobs)||!blobs.isDirectory())return;
+        // Retired directories are not a user archive. Still reject unexpected
+        // files, symlinks/reparse points or invalid manifests rather than
+        // recursively deleting a directory. Inspect metadata, not blob bytes.
+        MixerSessionDocument doc;
+        std::vector<armix::shows::BinaryState> unused;
+        if(readGeneration(generation,doc,unused,false,false).isNotEmpty())return;
+        const bool compact=generation.getChildFile("blob-layout").existsAsFile();
+        std::set<juce::String> generationNames{"mixer.json","mixer.sha256","blobs","ROLLING_CHECKPOINT"};
+        if(compact)generationNames.insert("blob-layout");
+        const auto validChildren=[&](const juce::File& dir,const std::set<juce::String>& names){
+            if(!Input::managedPath(root_,dir))return false;
+            const auto children=dir.findChildFiles(juce::File::findFilesAndDirectories,false,"*",
+                juce::File::FollowSymlinks::no);
+            if(children.size()!=static_cast<int>(names.size()))return false;
+            for(const auto& child:children)
+                if(!names.contains(child.getFileName())||!Input::managedPath(root_,child))return false;
+            return true;
+        };
+        std::set<juce::String> hashes,blobNames;
+        for(const auto& fx:doc.inserts)if(!fx.stateUnavailable)hashes.insert(fx.sha256);
+        std::size_t ordinal=0;
+        for(const auto& hash:hashes)blobNames.insert(blobFileName(hash,ordinal++,compact));
+        if(!validChildren(generation,generationNames)||!validChildren(blobs,blobNames)||
+           !stillRetired())return;
+        // Delete only files from the exact known manifest and then the empty
+        // directories. A failed cleanup leaves an unreferenced remnant; HEAD,
+        // PREVIOUS, explicitly saved files and the older legacy journal stay.
+        const auto removeOwned=[&](const juce::File& file){
+            return Input::managedPath(root_,file)&&file.deleteFile();
+        };
+        for(const auto& name:blobNames)if(!removeOwned(blobs.getChildFile(name)))return;
+        if(!removeOwned(blobs))return;
+        for(const auto& name:generationNames)
+            if(name!="blobs"&&name!="ROLLING_CHECKPOINT"&&!removeOwned(generation.getChildFile(name)))return;
+        if(removeOwned(owned))(void)removeOwned(generation);
+    }
     enum class OverlayResult { absent, applied, invalid };
     // Exact durable instance identity, not slot number or plugin display name.
     // MOVE/REMOVE may reuse a blob; ADD/REPLACE with a new instance cannot.

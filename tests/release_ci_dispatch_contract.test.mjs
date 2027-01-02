@@ -561,3 +561,204 @@ test('Beta.5 and Beta.6 reuse Setup-only publication and require actual CEF text
   assert.match(wf,/keyboardTextExactlyOnce -ne \$true/);
   assert.match(wf,/BROWSER_KEYBOARD_TEXT_EXACTLY_ONCE_PASS/);
 });
+
+
+test('Beta14 native preview targets the exact published tag, not a moving product head',async()=>{
+  const sha='143f15feff70b3a5f2502fc5002f3ea939635e61',tag='v0.5.0-beta.14';
+  assert.equal(parsePublicPortCommand('/arsonmix-publish linux '+tag+' '+SHA),null);
+  const calls=[];
+  const event=ev('/arsonmix-publish linux '+tag+' '+sha);
+  const api=async(path,method='GET',data)=>{
+    calls.push({path,method,data});
+    if(path==='/git/ref/tags/'+tag)return {object:{type:'commit',sha}};
+    if(path.startsWith('/issues/450/comments'))return [];
+    if(path==='/releases/tags/'+tag)return {tag_name:tag,target_commitish:sha,draft:false,immutable:false,assets:[{name:'ArSonMix-'+tag+'-Windows-x64-Setup.exe',state:'uploaded'}]};
+    if(path.includes('/native-beta14-port-publish.yml/runs?'))return {workflow_runs:[]};
+    if(path==='/actions/workflows/native-beta14-port-publish.yml/dispatches')return null;
+    throw Error(path);
+  };
+  assert.equal((await portDispatch({event,api})).kind,'dispatched');
+  assert.deepEqual(calls.at(-1).data,{ref:'main',inputs:{platform:'linux'}});
+  const wf=readFileSync(new URL('../.github/workflows/native-beta14-port-publish.yml',import.meta.url),'utf8');
+  assert.match(wf,/needs: \[native, linux-runtime\]/);
+  assert.match(wf,/needs\.linux-runtime\.result == 'success'/);
+  assert.match(wf,/native-beta14-port/);
+  assert.doesNotMatch(wf,/--clobber|ARMIX_RELEASE_TAG=/);
+});
+
+
+test('Beta14 native macOS retry requires new reviewed orchestration and previous actual failure',async()=>{
+  const sha='143f15feff70b3a5f2502fc5002f3ea939635e61',tag='v0.5.0-beta.14',retry='b'.repeat(40),old='a'.repeat(40);
+  const body='/arsonmix-publish macos '+tag+' '+sha;
+  const event=ev(body+' retry '+retry);
+  const run={head_sha:old,display_title:'Beta14 native port macos 143f15fe',status:'completed',conclusion:'failure'};
+  const calls=[];
+  const makeApi=(runs,main=retry,assets=[])=>async(path,method='GET',data)=>{
+    calls.push({path,method,data});
+    if(path==='/git/ref/tags/'+tag)return {object:{type:'commit',sha}};
+    if(path==='/git/ref/heads/main')return {object:{sha:main}};
+    if(path.startsWith('/issues/450/comments'))return [{id:event.comment.id-1,user:{login:'masarray'},author_association:'OWNER',body}];
+    if(path==='/releases/tags/'+tag)return {tag_name:tag,target_commitish:sha,draft:false,immutable:false,assets:[{name:'ArSonMix-'+tag+'-Windows-x64-Setup.exe',state:'uploaded'},...assets]};
+    if(path.includes('/native-beta14-port-publish.yml/runs?'))return {workflow_runs:runs};
+    if(path==='/actions/workflows/native-beta14-port-publish.yml/dispatches')return null;
+    throw Error(path);
+  };
+  assert.equal((await portDispatch({event,api:makeApi([run])})).kind,'dispatched');
+  assert.deepEqual(calls.at(-1).data,{ref:'main',inputs:{platform:'macos',retry_orchestration_sha:retry}});
+  await assert.rejects(portDispatch({event,api:makeApi([run],old)}),/STALE_ORCHESTRATION/);
+  await assert.rejects(portDispatch({event,api:makeApi([])}),/REQUIRES_FAILED_ATTEMPT/);
+  await assert.rejects(portDispatch({event,api:makeApi([{...run,head_sha:retry}])}),/REQUIRES_CHANGED_ORCHESTRATION/);
+  assert.equal((await portDispatch({event,api:makeApi([{...run,status:'in_progress'}])})).kind,'skipped');
+  assert.equal((await portDispatch({event,api:makeApi([{...run,conclusion:'success'}])})).kind,'skipped');
+  assert.equal((await portDispatch({event,api:makeApi([run],retry,[{name:'ArSonMix-'+tag+'-macOS-universal.dmg',state:'uploaded'}])})).kind,'skipped');
+});
+
+
+test('Beta16 native preview targets the exact published tag, not a moving product head',async()=>{
+  const sha='9f619e1419e548d98a4c67534086774663fbe596',tag='v0.5.0-beta.16';
+  assert.equal(parsePublicPortCommand('/arsonmix-publish linux '+tag+' '+SHA),null);
+  const calls=[];
+  const event=ev('/arsonmix-publish linux '+tag+' '+sha);
+  const api=async(path,method='GET',data)=>{
+    calls.push({path,method,data});
+    if(path==='/git/ref/tags/'+tag)return {object:{type:'commit',sha}};
+    if(path.startsWith('/issues/450/comments'))return [];
+    if(path==='/releases/tags/'+tag)return {tag_name:tag,target_commitish:sha,draft:false,immutable:false,assets:[{name:'ArSonMix-'+tag+'-Windows-x64-Setup.exe',state:'uploaded',digest:'sha256:1cb305762221574ac5d38d6b351a3e8d64de97988695251b34423393d364dec5'}]};
+    if(path.includes('/native-beta16-port-publish.yml/runs?'))return {workflow_runs:[]};
+    if(path==='/actions/workflows/native-beta16-port-publish.yml/dispatches')return null;
+    throw Error(path);
+  };
+  await assert.rejects(portDispatch({event,api:async(path,...args)=>{const r=await api(path,...args); if(path.startsWith('/releases/tags/'))r.assets[0].digest='sha256:'+'0'.repeat(64); return r;}}),/PORT_WINDOWS_ASSET_MISSING/);
+  assert.equal((await portDispatch({event,api})).kind,'dispatched');
+  assert.deepEqual(calls.at(-1).data,{ref:'main',inputs:{platform:'linux'}});
+  const wf=readFileSync(new URL('../.github/workflows/native-beta16-port-publish.yml',import.meta.url),'utf8');
+  assert.match(wf,/needs: \[native, linux-runtime\]/);
+  assert.match(wf,/needs\.linux-runtime\.result == 'success'/);
+  assert.match(wf,/native-beta16-port/);
+  assert.doesNotMatch(wf,/--clobber|ARMIX_RELEASE_TAG=/);
+});
+
+
+test('Beta16 native macOS retry requires new reviewed orchestration and previous actual failure',async()=>{
+  const sha='9f619e1419e548d98a4c67534086774663fbe596',tag='v0.5.0-beta.16',retry='b'.repeat(40),old='a'.repeat(40);
+  const body='/arsonmix-publish macos '+tag+' '+sha;
+  const event=ev(body+' retry '+retry);
+  const run={head_sha:old,display_title:'Beta16 native port macos 9f619e14',status:'completed',conclusion:'failure'};
+  const calls=[];
+  const makeApi=(runs,main=retry,assets=[])=>async(path,method='GET',data)=>{
+    calls.push({path,method,data});
+    if(path==='/git/ref/tags/'+tag)return {object:{type:'commit',sha}};
+    if(path==='/git/ref/heads/main')return {object:{sha:main}};
+    if(path.startsWith('/issues/450/comments'))return [{id:event.comment.id-1,user:{login:'masarray'},author_association:'OWNER',body}];
+    if(path==='/releases/tags/'+tag)return {tag_name:tag,target_commitish:sha,draft:false,immutable:false,assets:[{name:'ArSonMix-'+tag+'-Windows-x64-Setup.exe',state:'uploaded',digest:'sha256:1cb305762221574ac5d38d6b351a3e8d64de97988695251b34423393d364dec5'},...assets]};
+    if(path.includes('/native-beta16-port-publish.yml/runs?'))return {workflow_runs:runs};
+    if(path==='/actions/workflows/native-beta16-port-publish.yml/dispatches')return null;
+    throw Error(path);
+  };
+  assert.equal((await portDispatch({event,api:makeApi([run])})).kind,'dispatched');
+  assert.deepEqual(calls.at(-1).data,{ref:'main',inputs:{platform:'macos',retry_orchestration_sha:retry}});
+  await assert.rejects(portDispatch({event,api:makeApi([run],old)}),/STALE_ORCHESTRATION/);
+  await assert.rejects(portDispatch({event,api:makeApi([])}),/REQUIRES_FAILED_ATTEMPT/);
+  await assert.rejects(portDispatch({event,api:makeApi([{...run,head_sha:retry}])}),/REQUIRES_CHANGED_ORCHESTRATION/);
+  assert.equal((await portDispatch({event,api:makeApi([{...run,status:'in_progress'}])})).kind,'skipped');
+  assert.equal((await portDispatch({event,api:makeApi([{...run,conclusion:'success'}])})).kind,'skipped');
+  assert.equal((await portDispatch({event,api:makeApi([run],retry,[{name:'ArSonMix-'+tag+'-macOS-universal.dmg',state:'uploaded',digest:'sha256:1cb305762221574ac5d38d6b351a3e8d64de97988695251b34423393d364dec5'}])})).kind,'skipped');
+});
+
+
+test('Beta17 port-only publication requires canonical corrected source and intact Beta16 Windows', async()=>{
+  const sha='4105366b03eb4f3070d473c81cc837e4d79c35d4',tag='v0.5.0-beta.17',main='a'.repeat(40);
+  assert.equal(parsePublicPortCommand('/arsonmix-publish linux '+tag+' '+SHA),null);
+  const calls=[];
+  const event=ev('/arsonmix-publish linux '+tag+' '+sha);
+  const makeApi=(valid=true,windows=true)=>async(path,method='GET',data)=>{
+    calls.push({path,method,data});
+    if(path==='/git/ref/heads/main')return {object:{sha:main}};
+    if(path==='/compare/'+sha+'...'+main)return {status:valid?'ahead':'diverged',behind_by:valid?0:1};
+    if(path.startsWith('/issues/450/comments'))return [];
+    if(path==='/releases/tags/v0.5.0-beta.16')return {target_commitish:'9f619e1419e548d98a4c67534086774663fbe596',draft:false,assets:[{name:'ArSonMix-v0.5.0-beta.16-Windows-x64-Setup.exe',state:'uploaded',digest:windows?'sha256:1cb305762221574ac5d38d6b351a3e8d64de97988695251b34423393d364dec5':'sha256:'+'0'.repeat(64)}]};
+    if(path==='/releases/tags/'+tag)throw Error('GITHUB_API_404');
+    if(path.includes('/native-beta17-port-publish.yml/runs?'))return {workflow_runs:[]};
+    if(path==='/actions/workflows/native-beta17-port-publish.yml/dispatches')return null;
+    throw Error(path);
+  };
+  await assert.rejects(portDispatch({event,api:makeApi(false)}),/PORT_SOURCE_NOT_CANONICAL/);
+  await assert.rejects(portDispatch({event,api:makeApi(true,false)}),/PORT_WINDOWS_BASELINE_MISMATCH/);
+  assert.equal((await portDispatch({event,api:makeApi()})).kind,'dispatched');
+  assert.deepEqual(calls.at(-1).data,{ref:'main',inputs:{platform:'linux'}});
+  const wf=readFileSync(new URL('../.github/workflows/native-beta17-port-publish.yml',import.meta.url),'utf8');
+  assert.match(wf,/needs: \[native, linux-runtime\]/);
+  assert.match(wf,/inputs\.platform == 'macos' && 'macos-15-intel'/);
+  assert.match(wf,/CMAKE_OSX_ARCHITECTURES=arm64;x86_64/);
+  assert.match(wf,/--prerelease --latest=false/);
+  assert.doesNotMatch(wf,/--clobber|ARMIX_RELEASE_TAG=/);
+});
+
+test('Beta18 native publication is append-only after exact canonical Windows with custody', async()=>{
+  const sha='e69d917573330e4532c0375e8d79beec0e539538',tag='v0.5.0-beta.18',main='a'.repeat(40),digest='sha256:f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f';
+  assert.equal(parsePublicPortCommand('/arsonmix-publish linux '+tag+' '+SHA),null);
+  const event=ev('/arsonmix-publish linux '+tag+' '+sha),calls=[];
+  const assets=[{name:'ArSonMix-'+tag+'-Windows-x64-Setup.exe',state:'uploaded',digest,size:200000000},...['CORRESPONDING_SOURCE.json','INSTALLER_PROVENANCE.json','NATIVE_INSTALLER_MIGRATION.json','RELEASE_CUSTODY.json','SHA256SUMS.txt'].map(name=>({name,state:'uploaded',digest:'sha256:'+'1'.repeat(64),size:250}))];
+  const makeApi=(opts={})=>async(path,method='GET',data)=>{
+    calls.push({path,method,data});
+    if(path==='/git/ref/tags/'+tag)return {object:{type:'commit',sha:opts.wrongTag?SHA:sha}};
+    if(path==='/git/ref/heads/main')return {object:{sha:main}};
+    if(path==='/compare/'+sha+'...'+main)return {status:opts.diverged?'diverged':'ahead',behind_by:opts.diverged?1:0};
+    if(path.startsWith('/issues/450/comments'))return [];
+    if(path==='/releases/tags/'+tag){if(opts.missing)throw Error('GITHUB_API_404');return {tag_name:tag,target_commitish:sha,draft:false,prerelease:true,immutable:false,assets:opts.assets||assets};}
+    if(path.includes('/native-beta18-port-publish.yml/runs?'))return {workflow_runs:opts.runs||[]};
+    if(path==='/actions/workflows/native-beta18-port-publish.yml/dispatches')return null;
+    throw Error(path);
+  };
+  await assert.rejects(portDispatch({event,api:makeApi({wrongTag:true})}),/PORT_STALE_TAG/);
+  await assert.rejects(portDispatch({event,api:makeApi({diverged:true})}),/PORT_SOURCE_NOT_CANONICAL/);
+  await assert.rejects(portDispatch({event,api:makeApi({missing:true})}),/PORT_WINDOWS_RELEASE_REQUIRED/);
+  await assert.rejects(portDispatch({event,api:makeApi({assets:assets.slice(0,-1)})}),/PORT_WINDOWS_BETA18_CUSTODY_MISSING/);
+  await assert.rejects(portDispatch({event,api:makeApi({assets:[{...assets[0],digest:'sha256:'+'0'.repeat(64)},...assets.slice(1)]})}),/PORT_WINDOWS_BETA18_CUSTODY_MISSING/);
+  assert.equal((await portDispatch({event,api:makeApi({assets:[...assets,{name:'ArSonMix-'+tag+'-Linux-x86_64.tar.gz'}]})})).kind,'skipped');
+  assert.equal((await portDispatch({event,api:makeApi({runs:[{head_sha:main,display_title:'Beta18 native port linux e69d9175',status:'in_progress'}]})})).kind,'skipped');
+  assert.equal((await portDispatch({event,api:makeApi()})).kind,'dispatched');
+  assert.deepEqual(calls.at(-1).data,{ref:'main',inputs:{platform:'linux'}});
+  const wf=readFileSync(new URL('../.github/workflows/native-beta18-port-publish.yml',import.meta.url),'utf8');
+  assert.match(wf,/needs: \[native, linux-runtime\]/);
+  assert.match(wf,/inputs\.platform == 'macos' && 'macos-15-intel'/);
+  assert.match(wf,/CMAKE_OSX_ARCHITECTURES=arm64;x86_64/);
+  assert.match(wf,/for prior in before\['assets'\]:/);
+  assert.match(wf,/gh release upload "\$TAG" dist\/\*/);
+  assert.doesNotMatch(wf,/--clobber|ARMIX_RELEASE_TAG=|gh release create /);
+});
+
+test('Beta19 native publication is append-only after exact canonical Windows with custody', async()=>{
+  const sha='f84d8953051905c51b3686507a317512fe02f84f',tag='v0.5.0-beta.19',main='a'.repeat(40),digest='sha256:db43f944e24be6a0285aded4bcb2ea5fe15806eb853f484aaf314c96931770bc';
+  assert.equal(parsePublicPortCommand('/arsonmix-publish linux '+tag+' '+SHA),null);
+  const event=ev('/arsonmix-publish linux '+tag+' '+sha),calls=[];
+  const assets=[{name:'ArSonMix-'+tag+'-Windows-x64-Setup.exe',state:'uploaded',digest,size:200000000},...['CORRESPONDING_SOURCE.json','INSTALLER_PROVENANCE.json','NATIVE_INSTALLER_MIGRATION.json','RELEASE_CUSTODY.json','SHA256SUMS.txt'].map(name=>({name,state:'uploaded',digest:'sha256:'+'1'.repeat(64),size:250}))];
+  const makeApi=(opts={})=>async(path,method='GET',data)=>{
+    calls.push({path,method,data});
+    if(path==='/git/ref/tags/'+tag)return {object:{type:'commit',sha:opts.wrongTag?SHA:sha}};
+    if(path==='/git/ref/heads/main')return {object:{sha:main}};
+    if(path==='/compare/'+sha+'...'+main)return {status:opts.diverged?'diverged':'ahead',behind_by:opts.diverged?1:0};
+    if(path.startsWith('/issues/450/comments'))return [];
+    if(path==='/releases/tags/'+tag){if(opts.missing)throw Error('GITHUB_API_404');return {tag_name:tag,target_commitish:sha,draft:false,prerelease:true,immutable:false,assets:opts.assets||assets};}
+    if(path.includes('/native-beta19-port-publish.yml/runs?'))return {workflow_runs:opts.runs||[]};
+    if(path==='/actions/workflows/native-beta19-port-publish.yml/dispatches')return null;
+    throw Error(path);
+  };
+  await assert.rejects(portDispatch({event,api:makeApi({wrongTag:true})}),/PORT_STALE_TAG/);
+  await assert.rejects(portDispatch({event,api:makeApi({diverged:true})}),/PORT_SOURCE_NOT_CANONICAL/);
+  await assert.rejects(portDispatch({event,api:makeApi({missing:true})}),/PORT_WINDOWS_RELEASE_REQUIRED/);
+  await assert.rejects(portDispatch({event,api:makeApi({assets:assets.slice(0,-1)})}),/PORT_WINDOWS_BETA19_CUSTODY_MISSING/);
+  await assert.rejects(portDispatch({event,api:makeApi({assets:[{...assets[0],digest:'sha256:'+'0'.repeat(64)},...assets.slice(1)]})}),/PORT_WINDOWS_BETA19_CUSTODY_MISSING/);
+  assert.equal((await portDispatch({event,api:makeApi({assets:[...assets,{name:'ArSonMix-'+tag+'-Linux-x86_64.tar.gz'}]})})).kind,'skipped');
+  assert.equal((await portDispatch({event,api:makeApi({runs:[{head_sha:main,display_title:'Beta19 native port linux f84d8953',status:'in_progress'}]})})).kind,'skipped');
+  assert.equal((await portDispatch({event,api:makeApi()})).kind,'dispatched');
+  assert.deepEqual(calls.at(-1).data,{ref:'main',inputs:{platform:'linux'}});
+  const wf=readFileSync(new URL('../.github/workflows/native-beta19-port-publish.yml',import.meta.url),'utf8');
+  assert.match(wf,/needs: \[native, linux-runtime\]/);
+  assert.match(wf,/inputs\.platform == 'macos' && 'macos-15-intel'/);
+  assert.match(wf,/CMAKE_OSX_ARCHITECTURES=arm64;x86_64/);
+  assert.match(wf,/for prior in before\['assets'\]:/);
+  assert.match(wf,/gh release upload "\$TAG" dist\/\*/);
+  assert.doesNotMatch(wf,/--clobber|ARMIX_RELEASE_TAG=|gh release create /);
+});
+

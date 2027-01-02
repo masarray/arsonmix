@@ -75,7 +75,7 @@ test('application menu matches the WebView text em and row scale without restyli
   assert.match(menus,/cssSize\(11\.f\)/);
   assert.match(menus,/flyout\?244:224/);
   assert.match(menus,/class StripRouteSvgMenuLook final/);
-  assert.match(native,/auto menu=makeApplicationSvgMenu\(\);\s*auto projectMenu=makeApplicationSvgMenu\(true\);/);
+  assert.match(native,/auto menu=makeApplicationSvgMenu\(\);\s*if\(nativeActive\(\)&&dispatchFile\)\{\s*auto projectMenu=makeApplicationSvgMenu\(true\);/);
 });
 
 test('mixer device dropdown has a reserved glass rim and a readable accepted route',()=>{
@@ -131,6 +131,16 @@ test('SVG application input shares the asynchronous worker, never an optimistic 
  assert.match(bank,/applicationPickerCurrent\(target\)/);
  assert.match(bank,/setProperty\("lease",lease\);request->setProperty\("index",index\)/);
  assert.match(bank,/sendApplicationInput\(target,"applicationInputSelect",lease,choice-1\)/);
+ const inputMenu=bank.split('void showPhysicalMenu(')[1].split('void showOutMenu(')[0];
+ // Each menu which exposes From Application must dispatch it, including
+ // the early logical-only and empty physical inventory paths.
+ const logical=inputMenu.split('if(!ext&&anchor&&(stripAnchor||includeInternal)&&matrixInternalSourceEditable(id))')[1].split('auto choices=')[0];
+ const empty=inputMenu.split('if(choices.empty()&&wasapi.empty()')[1].split('auto menu=stripAnchor?')[0];
+ assert.match(logical,/addApplicationSource\(menu\)[\s\S]*?handleApplicationInputMenuChoice\(choice,[\s\S]*?if\(choice>3/);
+ assert.match(empty,/addApplicationSource\(menu\)[\s\S]*?handleApplicationInputMenuChoice\(choice,/);
+ assert.equal((inputMenu.match(/handleApplicationInputMenuChoice\(/g)||[]).length,3);
+ assert.match(bank,/bool handleApplicationInputMenuChoice[\s\S]*?applicationPickerCurrent\(target\)[\s\S]*?sendApplicationInput\(target,choice==appListId/);
+
  assert.match(main,/routingBank\(\)\.receiveApplicationInput\(event,payload\)/);
  assert.match(main,/if\(action=="applicationInputList"\|\|action=="applicationInputSelect"\|\|action=="applicationInputStop"\)/);
  assert.doesNotMatch(bank,/source\s*=\s*labels/);
@@ -224,7 +234,7 @@ test('Browser and Mixer status bars share a shell-space band independent of mixe
   assert.match(browser,/removeFromBottom\(mixerStatusBarHeight\)/);
   assert.match(browser,/getHeight\(\)-mixerStatusBarHeight/);
   assert.match(native,/mixerArea\.withTrimmedBottom\(std::min\(mixerArea\.getHeight\(\),mixerStatusBarHeight\)\)/);
-  assert.match(native,/native\.routingBank\(\)\.drawStatusFooter\(g,mixerFooterBounds\)/);
+  assert.match(native,/native\.routingBank\(\)\.drawStatusFooter\(g,mixerFooterBounds,buildVersion\(\)\)/);
   assert.match(native,/int\(std::floor\(bodyWithoutFooter\.getHeight\(\)\/scale\)\)/);
 });
 
@@ -505,7 +515,9 @@ test('Browser-only buffering and receiver scheduling leave the mixer callback fr
   const pcm=read('engine/browser/BrowserPcmSource.h');
   const ingress=read('engine/browser/BrowserEngineIngress.h');
   assert.match(pcm,/ClockBridgeSizing::choose\(captureRate,renderRate,[\s\S]*?capacity,defaultTargetMs\)/);
-  assert.match(ingress,/ReceiverSchedule schedule;[\s\S]*?if\(!schedule\.wait\(process_,playing\)\)break/);
+  assert.match(ingress,/ReceiverSchedule schedule;[\s\S]*?if\(!schedule\.wait\(process_,packetReady,playing,backlog\)\)break/);
+  assert.match(ingress,/if\(packetReady&&!backlog\)[\s\S]*?WaitForMultipleObjects/);
+  assert.match(ingress,/return WaitForSingleObject\(process,5\)==WAIT_TIMEOUT/);
   const render=ingress.split('bool pull(float* l,float* r,int frames)')[1].split('struct Diagnostic')[0];
   assert.doesNotMatch(render,/WaitFor|lock_guard|mailbox|diagnostic\(/);
   const report=main.split('juce::String makeAudioReport()')[1].split('void emitNativeEqSnapshot(')[0];
@@ -586,4 +598,59 @@ test('explicit YouTube shortcuts navigate to the SonKuPik channel, not a retaine
   assert.doesNotMatch(open,/onBrowser\(1\)|toggleMediaPlayback/);
   assert.match(host,/workspace_\.openShortcut\(url\)/);
   assert.match(workspace,/void openShortcut\(const juce::String& url\)\{\s*if\(currentUrl==url\)showSavedPage\(true\);\s*else navigate\(url\);/);
+});
+
+test('Application IN remains discoverable on every source menu path without authorizing unsupported capture',()=>{
+  const bank=read('src/native_mixer/NativeMixerBank.h');
+  const cell=bank.split('void openRoutingCell(')[1].split('void receiveApplicationInput(')[0];
+  assert.match(cell,/if\(column==2\)showPhysicalMenu\(id,false,&anchor,-1,true\)/);
+  const menu=bank.split('void showPhysicalMenu(')[1].split('void showOutMenu(')[0];
+  const capability=menu.split('const auto addApplicationSource=')[1].split('if(ext&&pin<0')[0];
+  assert.match(capability,/support\.isBool\(\)/);
+  assert.match(capability,/support!=juce::var\(true\)[\s\S]*?From Application\.\.\. \(requires Windows 11 \/ Server 2022 or later\)",false/);
+  assert.match(capability,/!routingReady\(\)\|\|!physicalPatchAdmitted[\s\S]*?From Application\.\.\. \(set up audio output first\)",false/);
+  assert.match(capability,/menu\.addItem\(appListId,"From Application\.\.\."\)/);
+  assert.equal((menu.match(/addApplicationSource\(menu\)/g)||[]).length,3);
+  const current=bank.split('bool applicationPickerCurrent(')[1].split('void showApplicationInputStatus(')[0];
+  assert.match(current,/routingReady\(\)&&physicalPatchAdmitted\(projection,physicalSnapshot\)/);
+  assert.match(current,/applicationInputAvailable",\{\}\)==juce::var\(true\)/);
+});
+
+test('Application IN coalesces overlapping list requests and rejects invalid selection with a receipt',()=>{
+ const main=read('src/Main.cpp');
+ const input=main.split('void handleApplicationInput(')[1].split('void onAction (')[0];
+ const listing=input.split('if(action=="applicationInputList")')[1].split('if(applicationChoiceLease_.isEmpty()')[0];
+ // A second picker carries a new frontend request ID. Keep the worker and
+ // publish to that latest ID, not a busy failure followed by a stale receipt.
+ assert.match(listing,/applicationListRequest_=ApplicationListRequest\{request,mixerSessionId_,target,epoch,revision,roster\};[\s\S]*?if\(applicationListPending_\)return;/);
+ assert.match(listing,/std::exchange\(safe->applicationListRequest_,std::nullopt\)[\s\S]*?request=listing->requestId/);
+ assert.match(listing,/listing->session!=safe->mixerSessionId_[\s\S]*?nativeTopologyMatches\(listing->epoch,listing->revision,listing->roster\)/);
+ assert.match(listing,/applicationChoiceChannel_=listing->channel;[\s\S]*?applicationChoiceSession_=listing->session;[\s\S]*?reply->setProperty\("requestId",request\)/);
+ assert.match(input,/applicationChoiceSession_!=mixerSessionId_/);
+ assert.match(input,/if\(index<0\|\|static_cast<std::size_t>\(index\)>=applicationChoices_.size\(\)\)\{\s*applicationInputResult\(request,/);
+ assert.match(input,/if\(action=="applicationInputStop"\)[\s\S]*?applicationListRequest_.reset\(\);[\s\S]*?applicationChoiceLease_.clear\(\);/);
+ assert.doesNotMatch(listing,/Refreshing available applications/);
+});
+
+
+test('Browser PCM demand recovers a missing input independently of the first click',()=>{
+  const service=main.split('void serviceBrowserMediaIntent(){')[1].split('void requestAutomaticMain(')[0];
+  assert.match(service,/presentationAudioActive\(\)/);
+  assert.match(service,/frames>browserMediaObservedFrames_&&!engine_\.browserInputChannel\(\)\.value&&[\s\S]*?browserManualDetachWorkspace_!=workspaceGeneration_&&!browserMediaPending_\)\{\s*queueBrowserMedia\(true\)/);
+  assert.match(service,/browserMediaAttempts_=std::min\(browserMediaAttempts_\+1,4u\)/);
+  assert.doesNotMatch(service,/Select Browser Audio under IN to retry/);
+  assert.match(service,/BROWSER_ROUTE_DEFERRED/);
+  assert.match(service,/BROWSER_ROUTE_ACCEPTED/);
+});
+test('all media sources share the dormant-first allocator; SoundPad hit waits for its exact route',()=>{
+  const router=read('src/LiveDryRoutingLab.h');
+  const allocator=router.split('NativeBusResult ensureSmartMediaSource')[1].split('NativeBusResult ensureNativePlayerA')[0];
+  assert.match(allocator,/!nativeStripDormant\(ep,rev,id\)/);
+  assert.match(allocator,/const auto staged=createNativeInputChannel\(ep,rev,rosterRev,name,\s*ProcessingFormat::stereo,false,\{\},0,false,true,valid\)/);
+  assert.match(allocator,/if\(staged.accepted\)\{[\s\S]*?return reply;/);
+  const hits=main.split('void serviceSoundPadHits()')[1].split('void serviceSoundPadRoute()')[0];
+  assert.match(hits,/hit->workspace!=workspaceGeneration_/);
+  assert.match(hits,/now>=hit->expires\|\|!soundPad_\.validTriggerRequest/);
+  assert.match(hits,/!engine_\.soundPadCanTrigger\(\)/);
+  assert.match(hits,/hit.reset\(\);[\s\S]*?soundPad_\.command\("soundPadTrigger",args,true\)/);
 });

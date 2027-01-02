@@ -386,7 +386,7 @@ test('reviewed Standard stubs retain original URL and normal browser CORS, never
  assert.match(response,/SetStatus\(200\)/);assert.match(response,/SetHeaderByName\("Cache-Control","no-store",true\)/);
  assert.match(response,/SetHeaderByName\("X-Content-Type-Options","nosniff",true\)/);
  assert.doesNotMatch(response,/Access-Control-Allow-Origin|SetURL|SetHeaderByName\("Location"/);
- const filter=broker.split('class StandardResourceRequest final')[1].split('CefRefPtr<CefRequestHandler> GetRequestHandler')[0];
+ const filter=broker.split('class StandardResourceRequest final')[1].split('// Exact-domain protection')[0];
  assert.match(filter,/armix_ad_filter_standard_decide/);assert.match(filter,/decision==1\)\{owner_->recordBlock\(browser,url\);return RV_CANCEL;\}/);
  assert.match(filter,/kind==1&&payload\.mime==1/);assert.match(filter,/kind==4&&payload\.mime==2/);
  assert.match(filter,/kind==2&&payload\.mime==3/);assert.match(filter,/kind==2&&payload\.mime==4/);

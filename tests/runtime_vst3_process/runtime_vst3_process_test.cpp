@@ -9,6 +9,7 @@
 #include "../../engine/core/NativeFxRackTransaction.h"
 #include "../../src/RuntimeVst3SessionRestoreBatch.h"
 #include "../../src/NativeMixerSessionStore.h"
+#include "../../src/SessionCheckpointCadence.h"
 #include "../../src/NativeDryShowChannelMigration.h"
 #include <cassert>
 #include <iostream>
@@ -103,6 +104,33 @@ int main(int argc,char** argv){
     // identifier. Resolve it before crossing the process/format boundary.
     const auto bundle=juce::File(args[0]);
     assert(bundle.exists()&&bundle.hasFileExtension(".vst3"));
+    // Exercise the production scan worker on an actual VST3 binary through
+    // JUCE's no-manifest Windows bundle discovery path. Never modify the
+    // build artifact or request an installed commercial plugin/license.
+    {
+        const auto copy=dir.getChildFile(bundle.getFileName());
+        assert(bundle.copyDirectoryTo(copy));
+        for(const auto& relative:juce::StringArray{"Contents/Resources/moduleinfo.json","Contents/moduleinfo.json"}) {
+            const auto manifest=copy.getChildFile(relative);
+            if(manifest.exists())assert(manifest.deleteFile());
+        }
+        assert(ScanIsolation::windowsBundleBinary(copy).existsAsFile());
+        const auto nonce=juce::Uuid().toString().removeCharacters("-{}");
+        const auto scanDir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+            .getChildFile(juce::String(ScanIsolation::tempPrefix)+nonce);
+        assert(scanDir.createDirectory().wasOk());
+        Cleanup receiptCleanup{scanDir};
+        assert(ScanIsolation::launchAndWait({workerExecutable.getFullPathName(),
+            ScanIsolation::workerFlag,copy.getFullPathName(),nonce},ScanIsolation::timeoutMs)==
+            ScanIsolation::Outcome::ok);
+        ScanIsolation::Descriptions found;
+        assert(ScanIsolation::readReceipt(scanDir.getChildFile("result.xml"),nonce,copy.getFullPathName(),found));
+        assert(found.size()==1&&found[0]->fileOrIdentifier==copy.getFullPathName());
+        DescriptionCache cache(dir.getChildFile("scanned-bundle-cache"));
+        cache.remember(found);
+        assert(cache.find(copy.getFullPathName(),found[0]->uniqueId,found[0]->name).has_value());
+        std::cout<<"ISOLATED_MANIFESTLESS_BUNDLE_DISCOVERY_PASS\n";
+    }
     assert(prepare.start({executable.getFullPathName(),"--prepare-fixture",
         bundle.getFullPathName(),dir.getFullPathName()},
         juce::ChildProcess::wantStdOut|juce::ChildProcess::wantStdErr));
@@ -605,6 +633,90 @@ int main(int argc,char** argv){
         assert(std::abs(pcm.getSample(1,63)+.25f)<1.e-6f);
         std::cout<<"ISOLATED_SESSION_PREPARED_IDENTITY_AND_RESTORED_PCM_PASS\n";
         {
+            // Ordinary running-session checkpoint: a newly inserted vendor
+            // owner must survive launch without an explicit Save command.
+            // Use fresh receipts from both actual isolated DLLs; change the
+            // first gain, retain the second owner's independent state and bypass.
+            using Fresh=RuntimeVst3GraphProcessor::FreshState;
+            const auto params=proxy->browseParameters();
+            const auto gain=std::find_if(params.begin(),params.end(),[](const auto& p){return p.name=="Gain";});
+            assert(gain!=params.end());
+            const auto baselineWrites=proxy->acceptedParameterWrites();
+            (void)proxy->consumeSessionCheckpointChange();
+            assert(!proxy->consumeSessionCheckpointChange());
+            assert(proxy->queueParameterValue(gain->id,.75f));
+            await([&]{proxy->serviceRecovery();return proxy->acceptedParameterWrites()==baselineWrites+1;});
+            assert(proxy->consumeSessionCheckpointChange());
+            assert(!proxy->consumeSessionCheckpointChange());
+            armix::session::SessionCheckpointCadence cadence;
+            armix::session::CheckpointStamp stamp;stamp.epoch=1;stamp.graph=2;
+            stamp.opaqueFxRevision=1; // notification-driven debounce hint
+            assert(!cadence.observe(0,true,true,stamp));
+            assert(cadence.observe(2000,true,true,stamp));
+            assert(proxy->requestFreshState()==Fresh::pending);
+            assert(cloneProxy->requestFreshState()==Fresh::pending);
+            cadence.pending(2000);
+            assert(!cadence.observe(2249,true,true,stamp));
+            assert(cadence.observe(2250,true,true,stamp));
+            await([&]{
+                proxy->serviceRecovery();cloneProxy->serviceRecovery();
+                const auto a=proxy->requestFreshState(),b=cloneProxy->requestFreshState();
+                return a==Fresh::ready&&b==Fresh::ready;
+            });
+            juce::MemoryBlock firstBytes,cloneBytes;
+            assert(proxy->captureQualifiedSessionState(firstBytes)&&!firstBytes.isEmpty());
+            assert(cloneProxy->captureQualifiedSessionState(cloneBytes)&&!cloneBytes.isEmpty());
+            juce::MemoryBlock consumed;
+            assert(!proxy->captureQualifiedSessionState(consumed)&&consumed.isEmpty());
+            assert(firstBytes!=binary.bytes&&cloneBytes==binary.bytes);
+            auto checkpoint=doc;
+            checkpoint.inserts[0].sha256=juce::SHA256(firstBytes).toHexString();
+            checkpoint.inserts[1].sha256=juce::SHA256(cloneBytes).toHexString();
+            checkpoint.inserts[1].bypass=true;
+            const auto folder=dir.getChildFile("AutoCheckpoint");
+            armix::session::NativeMixerSessionStore checkpoints(folder);
+            // Persist the previous zero-FX generation, as a fresh user has.
+            auto before=checkpoint;before.inserts.clear();
+            auto rows=before.roster.channels();
+            for(auto& row:rows)row.insertCatalogIds.clear();
+            assert(before.roster.restoreExact(before.acceptedRevision,rows));
+            assert(checkpoints.commit(before,{}).isEmpty());
+            assert(checkpoints.commit(checkpoint,{{checkpoint.inserts[0].sha256,firstBytes},
+                {checkpoint.inserts[1].sha256,cloneBytes}}).isEmpty());
+            armix::session::MixerSessionDocument reopened;
+            std::vector<armix::shows::BinaryState> savedStates;
+            assert(armix::session::NativeMixerSessionStore(folder).load(reopened,savedStates).isEmpty());
+            assert(armix::session::Codec::encode(reopened)==armix::session::Codec::encode(checkpoint));
+            assert(reopened.inserts.size()==2&&reopened.inserts[1].bypass);
+            Restore restart;
+            std::thread restartIo([&]{error=restart.stage(reopened,savedStates,workerExecutable,
+                48000.,64,[](const juce::String&){return false;},cache);});
+            restartIo.join();assert(error.isEmpty());
+            const auto state=std::find_if(savedStates.begin(),savedStates.end(),[&](const auto& b){
+                return b.sha256==reopened.inserts[0].sha256;});
+            assert(state!=savedStates.end());
+            std::unique_ptr<juce::AudioProcessor> restarted;
+            assert(restart.take(reopened.inserts[0],*state,restarted).isEmpty());
+            auto* freshProxy=dynamic_cast<RuntimeVst3GraphProcessor*>(restarted.get());
+            assert(freshProxy&&freshProxy->activeSharedForControl()!=proxy->activeSharedForControl());
+            for(int block=0;block<4;++block){
+                for(int i=0;i<64;++i){pcm.setSample(0,i,.125f);pcm.setSample(1,i,-.125f);}
+                freshProxy->processBlock(pcm,midi);
+                await([&]{return slotState(freshProxy->activeSharedForControl()->pcm,Box::ready);});
+            }
+            assert(std::abs(pcm.getSample(0,63)-.375f)<1.e-6f);
+            // Restore the original fixture value for subsequent existing tests.
+            assert(proxy->queueParameterValue(gain->id,.5f));
+            await([&]{proxy->serviceRecovery();return proxy->acceptedParameterWrites()==baselineWrites+2;});
+            assert(proxy->consumeSessionCheckpointChange());
+            ++stamp.opaqueFxRevision;
+            // A subsequent vendor edit dirties the full checkpoint even if
+            // graph, roster, routing and output settings remain unchanged.
+            assert(!cadence.observe(2500,true,true,stamp));
+            assert(cadence.observe(4500,true,true,stamp));
+            std::cout<<"AUTOMATIC_FRESH_VENDOR_CHECKPOINT_AND_COLD_DLL_REOPEN_PASS\n";
+        }
+        {
             Restore changed;
             std::thread changeIo([&]{error=changed.stage(doc,binaries,workerExecutable,44100.,128,
                 [](const juce::String&){return false;},cache);});
@@ -1096,9 +1208,30 @@ int main(int argc,char** argv){
         assert(controlOwner->fault()==Host::Fault::none);
         controlOwner->requestEditorClose();
         assert(controlOwner->requestFreshState()==Fresh::pending);
-        await([&]{controlOwner->serviceRecovery();return !controlOwner->activeSharedForControl()->editorOpen.load();});
+        // Normal quit uses the healthy existing worker only, with no
+        // callback-timeline replacement and no nested host message loop.
+        await([&]{return controlOwner->serviceShutdownStateCapture()==Fresh::ready;});
+        assert(!controlOwner->activeSharedForControl()->editorOpen.load());
+        juce::MemoryBlock quitState;
+        assert(controlOwner->captureQualifiedSessionState(quitState)&&quitState==captured);
+        std::cout<<"SHUTDOWN_EDITOR_CLOSE_DRAIN_FRESH_STATE_PASS\n";
         std::cout<<"FRESH_STATE_RECEIPT_SINGLE_USE_EDITOR_FENCE_PASS\n";
         std::cout<<"OPEN_EDITOR_FRESH_STATE_CONTINUITY_PASS\n";
+        // Project Save is a coherent point-in-time receipt, not a perpetual
+        // lock on the current vendor revision. The actual worker completed
+        // getStateInformation before this later listener notification.
+        juce::MemoryBlock projectState;
+        assert(controlOwner->captureProjectSnapshot(101,projectState)==Fresh::pending);
+        await([&]{return shared->controlStatus.load(std::memory_order_acquire)==RuntimeVst3Shared::controlDone;});
+        shared->parameterRevision.fetch_add(1,std::memory_order_release);
+        controlOwner->serviceRecovery();
+        assert(controlOwner->captureProjectSnapshot(101,projectState)==Fresh::ready&&projectState==captured);
+        assert(controlOwner->captureProjectSnapshot(102,projectState)==Fresh::pending);
+        // A canceled job's late receipt cannot be used by a new ticket.
+        assert(controlOwner->captureProjectSnapshot(103,projectState)==Fresh::pending);
+        await([&]{controlOwner->serviceRecovery();return controlOwner->captureProjectSnapshot(103,projectState)==Fresh::ready;});
+        assert(projectState==captured);
+        std::cout<<"PROJECT_SNAPSHOT_LATER_EDIT_AND_TICKET_FENCE_PASS\n";
         {
             const auto params=controlOwner->browseParameters();
             const auto find=[&](const juce::String& name){
@@ -1601,6 +1734,18 @@ int main(int argc,char** argv){
         // Kill real child generations immediately after mailbox adoption,
         // with no second callback that could consume their first receipt.
         newProxy->serviceRecovery(); // previous generation has proven wet
+        // A saved edit with the editor still open must survive worker death,
+        // without relying on an editor-close or a background idle checkpoint.
+        assert(newProxy->beginEditorOpen());
+        await([&]{newProxy->serviceRecovery();return newProxy->pollEditorOpen()==Editor::accepted;});
+        const auto snapshotWrites=newProxy->acceptedParameterWrites();
+        assert(newProxy->queueParameterValue(gain->id,.75f));
+        await([&]{newProxy->serviceRecovery();return newProxy->acceptedParameterWrites()==snapshotWrites+1;});
+        juce::MemoryBlock savedBeforeFailure;
+        await([&]{newProxy->serviceRecovery();
+            return newProxy->captureProjectSnapshot(201,savedBeforeFailure)==Fresh::ready;});
+        assert(!savedBeforeFailure.isEmpty()&&savedBeforeFailure!=recoveredLatency);
+        assert(newProxy->activeSharedForControl()->editorOpen.load());
         const auto stopUnproven=[&]{
             auto* child=const_cast<RuntimeVst3Shared*>(newProxy->activeSharedForControl());
             child->stopRequested.store(1,std::memory_order_release);
@@ -1627,6 +1772,8 @@ int main(int argc,char** argv){
         juce::MemoryBlock recoveryBytes;
         assert(newProxy->captureDetachedState(recoveryBytes)==Fresh::rejected&&recoveryBytes.isEmpty());
         assert(newProxy->copyDetachedRecoveryCheckpoint(recoveryBytes)&&!recoveryBytes.isEmpty());
+        assert(recoveryBytes==savedBeforeFailure);
+        std::cout<<"PROJECT_SNAPSHOT_RECOVERY_CHECKPOINT_SURVIVES_WORKER_LOSS_PASS\n";
         assert(newProxy->requestFreshState()==Fresh::rejected&&!newProxy->stateSnapshotQuiescent());
         std::cout<<"DETACHED_TERMINAL_RECOVERY_CHECKPOINT_NOT_FRESH_STATE_PASS\n";
         std::cout<<"REAL_WORKER_FIRST_WET_FAILURE_CIRCUIT_AND_HEALTHY_CHANNEL_PASS\n";

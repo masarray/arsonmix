@@ -3012,7 +3012,8 @@ public:
     }
     juce::String captureNativeMixerSession(
             armix::session::MixerSessionDocument& document,
-            std::vector<armix::shows::BinaryState>& states,bool retained=false,bool live=false,bool explicitPortable=false) {
+            std::vector<armix::shows::BinaryState>& states,bool retained=false,bool live=false,bool explicitPortable=false,
+            LiveDryRoutingLab::LiveSessionFxBatch* batch=nullptr) {
         if(live&&(retained||!canCaptureLiveMixerSession(explicitPortable)))
             return "Live mixer snapshot capability changed";
         auto* device=deviceManager_.getCurrentAudioDevice();
@@ -3034,7 +3035,7 @@ public:
         if(retained && !acceptedMixerBinding_)
             return "Retained mixer device identity unavailable";
         const auto captureEpoch=dryRoutingLabEpoch();
-        auto error=dryRoutingLab_.captureNativeMixerSession(document,states,retained,live,explicitPortable);
+        auto error=dryRoutingLab_.captureNativeMixerSession(document,states,retained,live,explicitPortable,batch);
         if(error.isNotEmpty())return error;
         // Vendor state capture may re-enter CONTROL or span a driver STOP.
         // Never dereference the pre-capture device pointer after that call.
@@ -3383,12 +3384,12 @@ public:
         }
         const auto ep=dryRoutingLab_.epoch(),rev=dryRoutingLab_.renderedNativeRevision();
         const auto disarmed=allOutputsDisarmed();
-        // Browser input assignment is not hardware output authorization.
-        // Keep observed hardware for a live join; a disarmed Browser join
-        // can use the accepted graph without passing the MAIN arm policy.
+        // Internal source assignment is not hardware output authorization.
+        // A disarmed graph can prepare Browser, Player or SoundPad before
+        // the separate verified MAIN arm; a live join keeps callback proof.
         if(!rev||!dormantAdditionReady(ep,rev)||
-           ((!browserSource||!disarmed)&&!verifiedMainPlaybackObserved())||
-           (!browserSource&&liveOutputArmFault(false).isNotEmpty()))return rejected;
+           (!disarmed&&!verifiedMainPlaybackObserved())||
+           (!browserSource&&!disarmed&&liveOutputArmFault(false).isNotEmpty()))return rejected;
         const auto ticket=secondaryOutput_.captureProducerTicket();
         const auto valid=[this,ep,rev,disarmed,ticket]{
             return dormantAdditionReady(ep,rev)&&disarmed==allOutputsDisarmed()&&
@@ -3413,25 +3414,23 @@ public:
             !routeReconfiguring_.load(std::memory_order_acquire) &&
             diagnosticRoute_.load(std::memory_order_acquire)==armix::diagnostics::Route::normal;
     }
-    // Explicit first-use route creation on CONTROL. Existing assignments are never
-    // overwritten, and output authorization remains with the existing mixer.
+    // First-use route creation on CONTROL, including a disarmed graph.
+    // Existing assignments are never overwritten; output arm is separate.
     juce::String prepareSoundPadRoute() {
         if(soundPadCanTrigger())return {};
         if(!attached_||soundPadRate()<=0||independent_.active()||!directFence_.permitted()||
-           !isMonitorEnabled()||masterMute_.load(std::memory_order_acquire)||
+           masterMute_.load(std::memory_order_acquire)||
            routeReconfiguring_.load(std::memory_order_acquire)||handoff_.busy()||
            fxMovePhase_.load(std::memory_order_acquire)!=0||
            diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)
-            return "SoundPad requires an already active verified MAIN";
-        if(!dryRoutingLab_.channelIdPhysicalPcmActive()||liveOutputArmFault(false).isNotEmpty())
-            return "Native MAIN routing is not ready";
-        if(dryRoutingLab_.nativePlayerSource(soundPadDeckId).value)return "Check SoundPad routing";
+            return "MEDIA_ROUTE_NOT_READY";
+        if(dryRoutingLab_.nativePlayerSource(soundPadDeckId).value)return {};
         // Same trusted internal-source publication as the existing Music
         // Player; the physical MAIN and MON/STREAM bindings are unchanged.
         // Do not use the physical-input edit gate, which rejects armed STREAM.
         const auto result=prepareSmartMediaRoute(soundPadDeckId);
         if(!result.accepted)return juce::String(result.error?result.error:"SoundPad route rejected");
-        return soundPadCanTrigger()?juce::String{}:juce::String("SoundPad route not ready; retry");
+        return {}; // assignment accepted; actual trigger still requires an armed output
     }
     auto soundPadFaderState()const noexcept{
         return dryRoutingLab_.soundPadFaderState(pflOutputAllowed(),pflSecondaryTicket());
@@ -3481,7 +3480,7 @@ public:
                armix::diagnostics::Route::normal ||
            handoff_.busy() || fxMovePhase_.load(std::memory_order_acquire)!=0 ||
            masterMute_.load(std::memory_order_acquire))
-            return "Choose a verified MAIN output; the music and mixer are preserved";
+            return "MEDIA_ROUTE_NOT_READY";
         // Reuse the existing accepted assignment, or allocate a free stereo
         // input on the verified graph. No user PATCH prerequisite.
         const auto result=prepareSmartMediaRoute(1);
@@ -3654,6 +3653,13 @@ public:
             dryRoutingLab_.logicalOutputRevision(),masterGain_.load(std::memory_order_relaxed),
             masterMute_.load(std::memory_order_relaxed),masterMono_.load(std::memory_order_relaxed),
             wantsMainContinuation(),dryRoutingLab_.dlmsDesignRevision(),extWasapiIntentRevision_};
+    }
+    // Keep vendor parameter notifications out of routing/remote/restore
+    // transaction stamps. Only the regular full checkpoint debounce uses this.
+    armix::session::CheckpointStamp automaticSessionCheckpointStamp() const noexcept {
+        auto stamp=sessionCheckpointStamp();
+        stamp.opaqueFxRevision=runtimeStateCheckpointRevision_;
+        return stamp;
     }
     bool setNativeAuxOutputLimiter(std::uint64_t ep,std::uint64_t rev,armix::mixer::ChannelId id,bool enabled) noexcept {
         return dryRoutingLab_.setNativeAuxOutputLimiter(ep,rev,id,enabled);
@@ -4049,15 +4055,17 @@ public:
         }catch(...){fail.error="RUNTIME_VST3_GRAPH_ADMISSION_FAILED";return fail;}
     }
     void serviceQualifiedRuntimeProcessors(bool superviseRetained=false) {
-        bool latencyPending=false;
+        bool latencyPending=false,stateChanged=false;
         const bool detached=superviseRetained&&retainedCaptureAllowed();
         dryRoutingLab_.forEachNativeProcessor([&](armix::mixer::ChannelId,juce::AudioProcessor* processor){
             if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(processor))
                 try{
                     isolated->serviceRecovery();
                     latencyPending|=isolated->latencyReplacementRequired();
+                    stateChanged|=isolated->consumeSessionCheckpointChange();
                 }catch(...){/* retain bounded fallback */}
         },detached);
+        if(stateChanged)++runtimeStateCheckpointRevision_;
         // Same-PDC recovery is mailbox-only. A changed-PDC candidate
         // retimes the same direct ChannelId graph without forcing STOP.
         // Unqualified input maps/ongoing retirement defer in the publisher.
@@ -4070,19 +4078,28 @@ public:
     }
     // Poll all accepted isolated owners before taking any output/render
     // capture gate. A partially ready rack never starts a muted transaction.
-    juce::String prepareQualifiedRuntimeStateCapture() {
+    juce::String prepareQualifiedRuntimeStateCapture(bool shutdownDrain) {
         if(!runtimeVst3IsolationRequired())return {};
         using Proxy=armix::vst::RuntimeVst3GraphProcessor;
         bool pending=false,rejected=false;
         forEachNativeProcessor([&](armix::mixer::ChannelId,juce::AudioProcessor* processor){
             if(auto* isolated=dynamic_cast<Proxy*>(processor)){
-                const auto result=isolated->requestFreshState();
-                pending|=result==Proxy::FreshState::pending;
-                rejected|=result==Proxy::FreshState::rejected;
+                try {
+                    // The regular CONTROL timer is already stopped in the
+                    // destructor. Service the separate worker's editor-close
+                    // and capture receipts, NOT a nested JUCE event loop.
+                    const auto result=shutdownDrain?isolated->serviceShutdownStateCapture():
+                        isolated->requestFreshState();
+                    pending|=result==Proxy::FreshState::pending;
+                    rejected|=result==Proxy::FreshState::rejected;
+                }catch(...){rejected=true;}
             }
         });
         if(rejected)return "Isolated VST3 state unavailable; existing mixer and audio unchanged";
         return pending?juce::String("RUNTIME_VST3_STATE_PENDING"):juce::String{};
+    }
+    juce::String prepareQualifiedRuntimeStateCapture() {
+        return prepareQualifiedRuntimeStateCapture(false);
     }
     juce::String prepareQualifiedRuntimeRackStateCapture(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t roster,armix::mixer::ChannelId target,int slot,const juce::String& token) {
@@ -5726,6 +5743,7 @@ public:
         o->setProperty ("peakRight", outputPeakR_.load());
         o->setProperty ("driverBufferPeakLeft",driverBufferPeakL_.load(std::memory_order_relaxed));
         o->setProperty ("driverBufferPeakRight",driverBufferPeakR_.load(std::memory_order_relaxed));
+        o->setProperty ("driverOverrangeBlocks", static_cast<double>(driverOverrangeBlocks_.load(std::memory_order_relaxed)));
         o->setProperty ("driverBufferProvenance","JUCE_CALLBACK_OUTPUT_POST_GATE");
         o->setProperty ("mainTestLastPeak",mainTestPeak_.load(std::memory_order_relaxed));
         const auto loudness = masterLoudness_.read();
@@ -6097,6 +6115,7 @@ private:
     std::vector<ExtWasapiRoute> extWasapiAccepted_,extWasapiPending_;
     std::vector<armix::session::StoredWasapiExternalOutput> extWasapiIntent_; // CONTROL only
     std::uint64_t extWasapiIntentOwner_=0,extWasapiIntentRevision_=0;
+    std::uint64_t runtimeStateCheckpointRevision_=0; // CONTROL only
     juce::int64 extWasapiRetryAt_=0;
     bool extWasapiReconnectInventory_=false;
 
@@ -6575,6 +6594,7 @@ private:
     armix::rt::CaptureBoundaryEvidence captureBoundary_; // callback-only PCM continuity
     std::atomic<float> outputPeakL_ { 0.f }, outputPeakR_ { 0.f };
     std::atomic<float> driverBufferPeakL_{0.f},driverBufferPeakR_{0.f},mainTestPeak_{0.f};
+    std::atomic<std::uint64_t> driverOverrangeBlocks_{0};
     std::atomic<int> callbackInputs_ { 0 }, callbackOutputs_ { 0 };
     std::atomic<unsigned long long> callbackCount_ { 0 }; // entry/telemetry
     std::atomic<std::uint64_t> callbackCompletedCount_{0};
@@ -6924,6 +6944,7 @@ private:
     }
 
     void publishDriverBufferPeaks(float left,float right) noexcept {
+        if(left>1.f||right>1.f)driverOverrangeBlocks_.fetch_add(1,std::memory_order_relaxed);
         driverBufferPeakL_.store(left,std::memory_order_relaxed);
         driverBufferPeakR_.store(right,std::memory_order_relaxed);
     }
@@ -6976,6 +6997,9 @@ private:
     {
         if (samples <= 0) {renderPressure_.breakSequence();cadence_.breakSequence();return;}
         const std::uint64_t beginUs = clockMicros(); // actual host callback entry
+        // Scope denormal handling across Browser SRC, shared guide and mixer DSP,
+        // not just individual inserts. JUCE restores the calling thread's FP state.
+        juce::ScopedNoDenormals noDenormals;
         // Hold the primary callback lease through the post-render MAIN
         // scratch tap and FIFO publication, not just the graph render.
         armix::rt::PrimaryRenderClock::Lease primaryLease(primaryRenderClock_);

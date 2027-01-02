@@ -154,6 +154,15 @@ public:
         if(result==Submit::queued){flight_=revision;dirty_=false;}
         else if(result!=Submit::busy)fault_=true;
     }
+    // CONTROL-only project state at the Save request. Pending singer intent
+    // was validated by offer(); a rejected/foreign lease is never serialized.
+    // StateCodec excludes the ephemeral HIT cue.
+    bool checkpoint(const Snapshot& s,StateCodec::Bytes& bytes)const noexcept {
+        if(!s.lease.valid()||fault_||(lease_.valid()&&!(lease_==s.lease))||
+           (!s.quiescent&&!pending()))return false;
+        State state{};state.continuous=display(s);
+        return StateCodec::encode(state,bytes);
+    }
     bool pending() const noexcept{return flight_||dirty_;}
     bool fault() const noexcept{return fault_;}
     Parameters display(const Snapshot& s) const noexcept{

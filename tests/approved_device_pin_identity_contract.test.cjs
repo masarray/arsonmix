@@ -1044,3 +1044,35 @@ test("saved mixer remap automatically offers verified playback-only recovery",()
   }),true);
   assert.equal(vm.startupAudioSetupDecision({startupAudioSetupRequired:true},{presented:true}),false);
 });
+
+
+test("native Apply recovers incomplete playback masks and refreshes queued inventory after session work",()=>{
+  const panel=readFileSync("src/native_mixer/NativeAudioIoPanel.h","utf8");
+  const request=panel.split("inline juce::var nativeDeviceRequest(")[1].split("// A strip choice")[0];
+  assert.match(request,/const bool missingOutputs=same&&outputs\.size\(\)<2/);
+  assert.match(request,/const bool recoverAggregate=asio4all&&missingOutputs/);
+  assert.match(request,/\(!same \|\| missingOutputs \|\| active\.getProperty\("audioPathCode"/);
+  assert.match(request,/if\(recoverAggregate\)\{\s*config->setProperty\("enabledInputs",inputs\);\s*config->setProperty\("recoverDefaultOutputPins",true\);/);
+  assert.match(request,/missingOutputs&&!recoverAggregate&&[\s\S]*?outputNames",\{\}\).size\(\)<2/);
+  const coordinator=readFileSync("src/NativeDeviceApplyCoordinator.h","utf8");
+  assert.match(coordinator,/if\(r\.recoverDefaultOutputPins\) \{[\s\S]*?!sameEndpoint\|\|!priorOpen\|\|device->getActiveOutputChannels\(\).countNumberOfSetBits\(\)>=2[\s\S]*?candidate\.inputChannels!=device->getActiveInputChannels\(\)[\s\S]*?candidate\.useDefaultInputChannels=false;\s*candidate\.useDefaultOutputChannels=true;\s*plan\.recovery\.verifyAsioPinIdentity=true/);
+  const host=readFileSync("src/Main.cpp","utf8");
+  assert.match(host,/=="nativeAudioIoInventory"\)\{[\s\S]*?nativeAudioIoInventoryPending_=true;[\s\S]*?nativeAudioIoInventoryPending_=false;\s*emitDeviceInventory\(false\);return;/);
+  assert.match(host,/servicePendingDeviceApply\(\);[^\n]*\n\s*if\(deviceApply_\.busy\(\)\)return;[\s\S]*?if\(nativeAudioIoInventoryPending_&&[^\n]*\n\s*!nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_\.busy\(\)&&!automaticDriverLifecycleBlocked\(\)\)\{\s*nativeAudioIoInventoryPending_=false;\s*emitDeviceInventory\(false\);/);
+});
+
+
+test("native Audio I/O keeps device START generation separate from the route epoch across healthy restart",()=>{
+  const panel=readFileSync("src/native_mixer/NativeAudioIoPanel.h","utf8");
+  const host=readFileSync("src/Main.cpp","utf8");
+  assert.match(host,/setProperty\("audioDeviceGeneration",live\.getProperty\("deviceGeneration",\{\}\)\)/);
+  assert.match(panel,/draft->opened\.getProperty\("readbackRouteEpoch",\{\}\)\.toString\(\)!=decimalText\(projection\.epoch\)/);
+  assert.match(panel,/active\.getProperty\("readbackRouteEpoch",\{\}\)\.toString\(\)!=decimalText\(projection\.epoch\)/);
+  assert.doesNotMatch(panel,/getProperty\("deviceGeneration",\{\}\)\.toString\(\)!=decimalText\(projection\.epoch\)/);
+  assert.match(panel,/quickCapture->generation=generation;\s*quickCapture->epoch=juce::String\(\*routeEpoch\)/);
+  assert.match(panel,/quickCapture->generation==observedGeneration&&quickCapture->epoch==epoch/);
+  assert.match(panel,/AudioPinDraft::integer\(safe->routingBank->routingSnapshot\(\)\.getProperty\("audioDeviceGeneration",\{\}\)\)!=generation/);
+  assert.match(panel,/pinAckGeneration=generation;pinAckRouteEpoch=routeEpoch/);
+  assert.match(panel,/observedRouteEpoch!=\*pinAckRouteEpoch\|\|\*observedGeneration!=\*pinAckGeneration[\s\S]*?finishPins\(false/);
+  assert.match(panel,/if\(canonical&&isVisible\(\)&&!busy\(\)&&inventoryFresh\)\{[\s\S]*?\*observedGeneration>\*generation[\s\S]*?observedRouteEpoch>\*routeEpoch[\s\S]*?rejectInventory\([\s\S]*?scheduleInventoryRefresh\(\);/);
+});

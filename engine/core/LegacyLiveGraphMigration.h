@@ -21,6 +21,14 @@ struct LegacyChannelIds final {
     std::array<ChannelId,stripCount> inputs{};
     std::array<ChannelId,auxBusCount> aux{};
     ChannelId main{},monitor{};
+    // Input/AUX aliases are historical slot identities, not another roster.
+    // After an accepted native deletion, only remove aliases whose ChannelId
+    // no longer exists. MAIN/MONITOR and mismatched live roles are never
+    // rewritten here; the normal session validator still owns those checks.
+    void forgetRetiredStrips(const DynamicChannelRoster& roster) noexcept {
+        for(auto& id:inputs)if(id.value&&!roster.find(id))id={};
+        for(auto& id:aux)if(id.value&&!roster.find(id))id={};
+    }
     int legacyFxIndex(ChannelId id) const noexcept {
         for(int i=0;i<stripCount;++i)if(inputs[i]==id)return i;
         for(int b=0;b<auxBusCount;++b)if(aux[b]==id)return stripCount+b;

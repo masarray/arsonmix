@@ -61,7 +61,9 @@ test('CEF ad-filter readiness updates preserve the complete browser media receip
 });
 test('CEF publishes the address for the actual paint, not the address of the next document',()=>{
     const broker=read('tools/browser-source-probe/cef_workspace_win.cpp');
-    assert.match(broker,/type==PET_VIEW\)\{viewW_=w;viewH_=h;paintedUrl_=url_;/);
+    const paint=broker.split('void OnPaint(')[1].split('bool GetAudioParameters(')[0];
+    assert.match(paint,/if\(type==PET_VIEW\)\{\s*view_\.accept\(buffer,w,h,dirtyRects,paintedUrl_!=url_\);\s*paintedUrl_=url_;\s*\}else\{/);
+    assert.equal((paint.match(/paintedUrl_=url_/g)??[]).length,1);
     assert.match(broker,/std::memcpy\(ui_\.url,paintedUrl_\.data\(\),n\)/);
     const address=broker.split('void OnAddressChange(')[1].split('void OnPopupShow(')[0];
     assert.match(address,/if\(fragmentOnly\)\{paintedUrl_=url_;publishPending_=true;\}/);

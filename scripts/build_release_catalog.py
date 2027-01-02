@@ -6,6 +6,7 @@ unverified / absent OS binaries.
 """
 import argparse
 import json
+from datetime import datetime, timedelta, timezone
 from html import escape
 import os
 import re
@@ -92,6 +93,45 @@ def app_downloads(releases):
     return total if 0 < total <= 2**53 - 1 else None
 
 
+def valid_release_time(value):
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value):
+        return False
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return True
+    except ValueError:
+        return False
+
+
+def platform_release_time(release, binary, platform):
+    """The tag becomes public once published; appended native ports have their own upload time."""
+    published = release["published_at"]
+    names = {binary["name"], PROVENANCE[platform]}
+    if platform != "windows":
+        names.update({"SHA256SUMS-Linux.txt" if platform == "linux" else "SHA256SUMS-macOS.txt",
+                      f"RELEASE_TRUST-{platform}.json"})
+    appended = []
+    for asset in release["assets"]:
+        if not isinstance(asset, dict) or asset.get("name") not in names:
+            continue
+        if not signed_asset(asset, asset["name"], release["tag_name"]):
+            continue
+        created, updated = asset.get("created_at"), asset.get("updated_at")
+        if valid_release_time(created) and created > published:
+            appended.append(updated if valid_release_time(updated) and updated >= created else created)
+    return max([published, *appended])
+
+
+def format_release_date(published, indonesia=False):
+    instant = datetime.fromisoformat(published.replace("Z", "+00:00"))
+    if indonesia:
+        instant = instant.astimezone(timezone(timedelta(hours=7)))
+    months = ("Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des" if indonesia else
+              "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec").split()
+    return (f"{'Rilis' if indonesia else 'Released'} {instant.day} {months[instant.month - 1]} "
+            f"{instant.year} · {instant:%H:%M} {'WIB' if indonesia else 'UTC'}")
+
+
 def catalog(releases):
     if not isinstance(releases, list):
         raise ValueError("Release API response must be an array")
@@ -106,13 +146,30 @@ def catalog(releases):
         tag, assets = release.get("tag_name"), release.get("assets")
         if (not isinstance(tag, str) or not TAG.fullmatch(tag) or
                 not isinstance(assets, list) or
-                not isinstance(release.get("published_at"), str) or
+                not valid_release_time(release.get("published_at")) or
                 not isinstance(release.get("target_commitish"), str) or
                 not SHA.fullmatch(release["target_commitish"])):
             continue
-        if sum(signed_asset(a, "SHA256SUMS.txt", tag) for a in assets) != 1:
+        native_only = tag == "v0.5.0-beta.17"
+        synced = tag in ("v0.5.0-beta.18", "v0.5.0-beta.19")
+        sync_source, sync_setup = (("f84d8953051905c51b3686507a317512fe02f84f", "sha256:db43f944e24be6a0285aded4bcb2ea5fe15806eb853f484aaf314c96931770bc") if tag == "v0.5.0-beta.19" else ("e69d917573330e4532c0375e8d79beec0e539538", "sha256:f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f"))
+        if synced:
+            setup = [a for a in assets if signed_asset(a, f"ArSonMix-{tag}-Windows-x64-Setup.exe", tag, binary=True)]
+            if (release["target_commitish"] != sync_source or not release.get("prerelease") or
+                    len(setup) != 1 or setup[0]["digest"] != sync_setup or
+                    any(sum(signed_asset(a, name, tag) for a in assets) != 1 for name in ("CORRESPONDING_SOURCE.json", "NATIVE_INSTALLER_MIGRATION.json", "RELEASE_CUSTODY.json", "INSTALLER_PROVENANCE.json"))):
+                continue
+        if native_only and (release["target_commitish"] != "4105366b03eb4f3070d473c81cc837e4d79c35d4" or not release.get("prerelease")):
+            continue
+        if not native_only and sum(signed_asset(a, "SHA256SUMS.txt", tag) for a in assets) != 1:
             continue
         for platform, suffixes in SUFFIXES.items():
+            if native_only and platform == "windows":
+                continue
+            if native_only or (synced and platform != "windows"):
+                sums = "SHA256SUMS-Linux.txt" if platform == "linux" else "SHA256SUMS-macOS.txt"
+                if any(sum(signed_asset(a, name, tag) for a in assets) != 1 for name in (sums, f"RELEASE_TRUST-{platform}.json")):
+                    continue
             if selected[platform] is not None:
                 continue
             if sum(signed_asset(a, PROVENANCE[platform], tag) for a in assets) != 1:
@@ -127,7 +184,7 @@ def catalog(releases):
                     "tag": tag, "name": name, "url": a["browser_download_url"],
                     "size": a["size"], "sha256": DIGEST.fullmatch(a["digest"]).group(1),
                     "prerelease": bool(release.get("prerelease")),
-                    "publishedAt": release["published_at"],
+                    "publishedAt": platform_release_time(release, a, platform),
                 }
                 break
     return {"schemaVersion": 1, "platforms": selected, "appDownloads": app_downloads(releases)}
@@ -144,9 +201,9 @@ def replace_plain_text(html, opening, closing, text):
 
 
 WINDOWS_HOLD_MARKER = '<body data-windows-security-hold="true">'
-WINDOWS_MIN_MARKER = '<body data-windows-min-release="v0.5.0-beta.13">'
-WINDOWS_MIN_RELEASE = "v0.5.0-beta.13"
-BETA13_SETUP_SHA = "4350b8beaffb38e4101d34723812a5cf0872205505ebe5cdab1b5e4a60bad1e9"
+WINDOWS_MIN_MARKER = '<body data-windows-min-release="v0.5.0-beta.16">'
+WINDOWS_MIN_RELEASE = "v0.5.0-beta.16"
+BETA16_SETUP_SHA = "1cb305762221574ac5d38d6b351a3e8d64de97988695251b34423393d364dec5"
 
 
 def site_catalog(verified, html_source):
@@ -158,7 +215,7 @@ def site_catalog(verified, html_source):
         if item is not None and (release_sort_key({"tag_name": item.get("tag")})[:5] <
                                  release_sort_key({"tag_name": WINDOWS_MIN_RELEASE})[:5] or
                                  (item.get("tag") == WINDOWS_MIN_RELEASE and
-                                  (item.get("sha256") != BETA13_SETUP_SHA or
+                                  (item.get("sha256") != BETA16_SETUP_SHA or
                                    item.get("name") != f"ArSonMix-{WINDOWS_MIN_RELEASE}-Windows-x64-Setup.exe"))):
             return {**verified, "platforms": {**verified["platforms"], "windows": None}}
     return verified
@@ -215,8 +272,7 @@ def hydrate_landing(html_source, verified):
                 type(size) is not int or size < 2097152 or
                 not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{64}", sha) or
                 type(item.get("prerelease")) is not bool or
-                not isinstance(published, str) or
-                not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", published)):
+                not valid_release_time(published)):
             raise ValueError("Unverified download cannot be embedded: " + platform)
         attrib = {
             "release-tag": tag, "release-name": name,
@@ -239,6 +295,10 @@ def hydrate_landing(html_source, verified):
                   "rc": " · Release candidate"}.get(tag.partition("-")[2].partition(".")[0], "")
                  if item["prerelease"] else "") +
                 (" · Extract ZIP, run Setup" if label == "Download installer ZIP" else ""))
+        if tag in ("v0.5.0-beta.14", "v0.5.0-beta.16", "v0.5.0-beta.17", "v0.5.0-beta.18", "v0.5.0-beta.19") and platform != "windows":
+            note = tag + " · " + format(size / 1048576, ".1f") + " MB" + (
+                " · Native preview · Ubuntu 24.04 · Extract and open" if platform == "linux" else
+                " · Native preview · macOS 13.3+ target · Not notarized")
         changes = [
             ('data-release-state>CHECKING</span>',
              'data-release-state>' + status + '</span>'),
@@ -252,6 +312,11 @@ def hydrate_landing(html_source, verified):
             card = card.replace(old, new, 1)
         card = replace_plain_text(card, '<span data-link-label>', '</span>', label)
         card = replace_plain_text(card, '<div class="os-note" data-release-note>', '</div>', note)
+        date_slot = '<time class="os-release-date" data-release-date hidden></time>'
+        if card.count(date_slot) != 1:
+            raise ValueError("Landing release-date slot changed: " + platform)
+        card = card.replace(date_slot, '<time class="os-release-date" data-release-date datetime="' +
+                            escape(published, quote=True) + '">' + format_release_date(published) + '</time>', 1)
         rendered = rendered[:left] + card + rendered[right:]
         available.append((platform, tag))
     if available:

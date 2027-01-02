@@ -597,7 +597,7 @@ test('silent post-install GUI probe cannot automatically arm ASIO or save a user
   const engine=main.indexOf('startupError_ = engine_.start (saved.get());', guard);
   assert.ok(guard >= 0 && engine > guard, 'GUI-only return must precede audio device startup');
   assert.match(main.slice(guard,engine), /return;\s*\}\s*auto saved/);
-  assert.match(main, /if \(!updaterProbeMode_ &&\s*\(static_cast<bool>\(lab\.getProperty/);
+  assert.match(main, /if \(!updaterProbeMode_ && !closeCheckpointHandled_ &&\s*\(static_cast<bool>\(lab\.getProperty/);
   assert.match(main, /if \(!isAutoUpdateHealthProbe\(\)\)\s*launchSmartUpdater \(false\)/);
   assert.match(main, /if \(hadMixerWindow && !recoveryOnly_ && !innoIsClosing && !isAutoUpdateHealthProbe\(\) &&/);
   assert.match(main, /updateProbeCompleteTick_ >= 3500u/);

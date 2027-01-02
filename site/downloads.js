@@ -12,7 +12,7 @@
   const keys = ["windows", "linux", "macos"];
   const windowsHold = document.body?.dataset.windowsSecurityHold === "true";
   const windowsMinRelease = document.body?.dataset.windowsMinRelease;
-  const beta13SetupSha = "4350b8beaffb38e4101d34723812a5cf0872205505ebe5cdab1b5e4a60bad1e9";
+  const beta16SetupSha = "1cb305762221574ac5d38d6b351a3e8d64de97988695251b34423393d364dec5";
   const labels = { windows: "Windows", linux: "Linux", macos: "macOS" };
   const suffixes = {
     windows: ["Windows-x64-Setup.zip", "Windows-x64-Setup.exe"],
@@ -54,9 +54,12 @@
         || !/^[a-f0-9]{64}$/.test(data.sha256)
         || !Number.isSafeInteger(data.size) || data.size < 2097152
         || typeof data.name !== "string" || unsafe.test(data.name.toLowerCase())) return false;
+    if (platform === "windows" && data.tag === "v0.5.0-beta.17") return false;
+    if (platform === "windows" && data.tag === "v0.5.0-beta.18" && (data.sha256 !== "f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f" || !data.name.endsWith("-Setup.exe"))) return false;
+    if (platform === "windows" && data.tag === "v0.5.0-beta.19" && (data.sha256 !== "db43f944e24be6a0285aded4bcb2ea5fe15806eb853f484aaf314c96931770bc" || !data.name.endsWith("-Setup.exe"))) return false;
     if (platform === "windows" && windowsMinRelease) {
       if (!versionParts(windowsMinRelease) || compareTags(data.tag, windowsMinRelease) < 0) return false;
-      if (data.tag === "v0.5.0-beta.13" && (data.sha256 !== beta13SetupSha || !data.name.endsWith("-Setup.exe"))) return false;
+      if (data.tag === "v0.5.0-beta.16" && (data.sha256 !== beta16SetupSha || !data.name.endsWith("-Setup.exe"))) return false;
     }
     return suffixes[platform].some(s => data.name === "ArSonMix-" + data.tag + "-" + s)
       && validUrl(data.url, data.name, data.tag);
@@ -67,7 +70,11 @@
     const order = compareTags(candidate.tag, current.tag);
     if (order !== 0) return order > 0;
     const rank = item => suffixes[platform].findIndex(s => item.name.endsWith("-" + s));
-    return rank(candidate) >= 0 && rank(candidate) < rank(current);
+    if (rank(candidate) >= 0 && rank(candidate) < rank(current)) return true;
+    // Refresh date metadata for the identical verified asset, never replace its bytes.
+    return candidate.name === current.name && candidate.sha256 === current.sha256 &&
+      candidate.size === current.size && validReleaseTime(candidate.publishedAt) &&
+      (!validReleaseTime(current.publishedAt) || candidate.publishedAt > current.publishedAt);
   }
   function emptyCatalog() { return { windows: null, linux: null, macos: null }; }
   // The published HTML may already contain build-time verified direct links.
@@ -203,16 +210,73 @@
     }, {threshold: 0.35});
     meterVisibility.observe(stats);
   }
+  function validReleaseTime(value) {
+    return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)
+      && Number.isFinite(Date.parse(value))
+      && new Date(value).toISOString().replace(".000Z", "Z") === value.replace(".000Z", "Z");
+  }
+  function platformReleaseTime(release, binary, platform) {
+    const published = release.published_at;
+    const names = new Set([binary.name, provenance[platform]]);
+    if (platform !== "windows") {
+      names.add(platform === "linux" ? "SHA256SUMS-Linux.txt" : "SHA256SUMS-macOS.txt");
+      names.add("RELEASE_TRUST-" + platform + ".json");
+    }
+    let latest = published;
+    for (const asset of release.assets) {
+      if (!asset || !names.has(asset.name) || !signedAsset(asset, asset.name, release.tag_name)) continue;
+      const {created_at:created, updated_at:updated} = asset;
+      if (validReleaseTime(created) && created > published) {
+        const time = validReleaseTime(updated) && updated >= created ? updated : created;
+        if (time > latest) latest = time;
+      }
+    }
+    return latest;
+  }
+  function updateReleaseDate(card, item) {
+    const date = card.querySelector("[data-release-date]");
+    if (!date) return;
+    const published = item?.publishedAt;
+    if (!validReleaseTime(published)) {
+      date.hidden = true;
+      date.removeAttribute("datetime");
+      date.textContent = "";
+      return;
+    }
+    const instant = new Date(Date.parse(published) + (idLang ? 7 * 3600000 : 0));
+    const months = tr("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec", "Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des").split(" ");
+    const pad = n => String(n).padStart(2, "0");
+    const copy = tr("Released", "Rilis") + " " + instant.getUTCDate() + " " + months[instant.getUTCMonth()] +
+      " " + instant.getUTCFullYear() + " · " + pad(instant.getUTCHours()) + ":" + pad(instant.getUTCMinutes()) + tr(" UTC", " WIB");
+    if (date.textContent !== copy) date.textContent = copy;
+    date.setAttribute("datetime", published);
+    date.hidden = false;
+  }
   function liveCatalog(releases) {
     if (!Array.isArray(releases)) throw Error("Invalid GitHub Releases response");
     const selected = emptyCatalog();
     for (const release of releases) {
       if (!release || release.draft || !versionParts(release.tag_name)
           || !/^[a-f0-9]{40}$/.test(release.target_commitish)
-          || !Array.isArray(release.assets)) continue;
+          || !Array.isArray(release.assets) || !validReleaseTime(release.published_at)) continue;
       const tag = release.tag_name, assets = release.assets;
-      if (assets.filter(a => signedAsset(a, "SHA256SUMS.txt", tag)).length !== 1) continue;
+      const nativeOnly = tag === "v0.5.0-beta.17";
+      const synced = tag === "v0.5.0-beta.18" || tag === "v0.5.0-beta.19";
+      const syncSource = tag === "v0.5.0-beta.19" ? "f84d8953051905c51b3686507a317512fe02f84f" : "e69d917573330e4532c0375e8d79beec0e539538";
+      const syncSetup = tag === "v0.5.0-beta.19" ? "sha256:db43f944e24be6a0285aded4bcb2ea5fe15806eb853f484aaf314c96931770bc" : "sha256:f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f";
+      if (synced) {
+        const setup = assets.filter(a => signedAsset(a, "ArSonMix-" + tag + "-Windows-x64-Setup.exe", tag, 2097152));
+        const custody = ["CORRESPONDING_SOURCE.json", "NATIVE_INSTALLER_MIGRATION.json", "RELEASE_CUSTODY.json", "INSTALLER_PROVENANCE.json"];
+        if (release.target_commitish !== syncSource || !release.prerelease || setup.length !== 1 || setup[0].digest !== syncSetup || custody.some(name => assets.filter(a => signedAsset(a, name, tag)).length !== 1)) continue;
+      }
+      if (nativeOnly && (release.target_commitish !== "4105366b03eb4f3070d473c81cc837e4d79c35d4" || !release.prerelease)) continue;
+      if (!nativeOnly && assets.filter(a => signedAsset(a, "SHA256SUMS.txt", tag)).length !== 1) continue;
       for (const platform of keys) {
+        if (nativeOnly && platform === "windows") continue;
+        if (nativeOnly || (synced && platform !== "windows")) {
+          const sums = platform === "linux" ? "SHA256SUMS-Linux.txt" : "SHA256SUMS-macOS.txt";
+          if ([sums, "RELEASE_TRUST-" + platform + ".json"].some(name => assets.filter(a => signedAsset(a, name, tag)).length !== 1)) continue;
+        }
         if (assets.filter(a => signedAsset(a, provenance[platform], tag)).length !== 1) continue;
         for (const suffix of suffixes[platform]) {
           const name = "ArSonMix-" + tag + "-" + suffix;
@@ -220,7 +284,7 @@
           if (matches.length !== 1) continue;
           const candidate = { tag, name, url: matches[0].browser_download_url,
             sha256: matches[0].digest.slice(7), size: matches[0].size,
-            prerelease: Boolean(release.prerelease), publishedAt: release.published_at };
+            prerelease: Boolean(release.prerelease), publishedAt: platformReleaseTime(release, matches[0], platform) };
           if (isPreferred(candidate, selected[platform], platform))
             selected[platform] = candidate;
           break;
@@ -241,6 +305,7 @@
   }
   function unavailable(card, message) {
     updateNewBadge(card, null);
+    updateReleaseDate(card, null);
     card.classList.remove("is-available");
     const link = card.querySelector("[data-release-link]");
     link.removeAttribute("href");
@@ -257,6 +322,7 @@
     const zipped = card.dataset.platform === "windows" && item.name.endsWith("-Setup.zip");
     card.classList.add("is-available");
     updateNewBadge(card, item);
+    updateReleaseDate(card, item);
     card.querySelector("[data-release-state]").textContent =
       item.prerelease ? tr("FREE DOWNLOAD", "UNDUH GRATIS") : tr("AVAILABLE", "TERSEDIA");
     card.querySelector("[data-link-label]").textContent =
@@ -268,7 +334,10 @@
     link.removeAttribute("tabindex");
     link.setAttribute("aria-label", tr("Download verified ", "Unduh paket terverifikasi ") + item.name);
     const stage = tagPattern.exec(item.tag)?.[4];
-    const stageLabel = {
+    const nativePortPreview = ["v0.5.0-beta.14", "v0.5.0-beta.16", "v0.5.0-beta.17", "v0.5.0-beta.18", "v0.5.0-beta.19"].includes(item.tag) && card.dataset.platform !== "windows";
+    const stageLabel = nativePortPreview ? (card.dataset.platform === "linux"
+      ? tr(" · Native preview · Ubuntu 24.04 · Extract and open", " · Versi uji · Ubuntu 24.04 · Ekstrak lalu buka")
+      : tr(" · Native preview · macOS 13.3+ target · Not notarized", " · Versi uji · Target macOS 13.3+ · Belum dinotarisi Apple")) : {
       alpha: tr(" · Alpha preview", " · Preview alpha"),
       beta: tr(" · Public beta", " · Beta publik"),
       rc: tr(" · Release candidate", " · Kandidat rilis")
