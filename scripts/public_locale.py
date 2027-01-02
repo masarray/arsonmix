@@ -132,7 +132,7 @@ COPY = json.loads(r'''{
   "Speak into the microphone or play a song. Raise the volume slowly, try an effect, and save your mix.": "Bicara ke mikrofon atau putar lagu. Naikkan volume perlahan, coba satu efek, lalu simpan setelan Anda.",
   "05 / DOWNLOAD": "05 / UNDUH",
   "Download ArSonMix.": "Unduh ArSonMix.",
-  "Windows includes the standard BrowserRuntime. The verified version and publication time for each platform appear below.": "Windows menyertakan BrowserRuntime standar. Versi dan waktu rilis terverifikasi untuk setiap platform ditampilkan di bawah.",
+  "Windows Beta.20 includes the standard BrowserRuntime. Release scans with Microsoft Defender active reported no detections. The 30-minute synthetic playback check passed with the microphone path active.": "Beta.20 Windows menyertakan BrowserRuntime standar. Pemindaian rilis dengan Microsoft Defender aktif tidak menemukan deteksi. Uji pemutaran sintetis 30 menit lulus dengan jalur mikrofon tetap aktif.",
   "Get ArSonMix for your computer. Free, open source and ready to download. Windows early access brings you the latest mixer and effects.": "Dapatkan ArSonMix untuk komputer Anda. Gratis, open source, dan siap diunduh. Windows early access menghadirkan mixer dan efek terbaru.",
   "Windows is the primary platform. Earlier Linux and macOS releases are listed alongside it.": "Windows merupakan platform utama. Rilis Linux dan macOS sebelumnya juga tersedia di daftar ini.",
   "Checking downloads…": "Mengecek unduhan…",
