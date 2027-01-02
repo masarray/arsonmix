@@ -266,7 +266,7 @@ COPY.update({
   "On Linux, extract and open ArSonMix. On macOS 13.3+, drag the app from the DMG into Applications. Apple notarization is pending; macOS may prevent opening the preview.": "Di Linux, ekstrak lalu buka ArSonMix. Di macOS 13.3+, tarik aplikasi dari DMG ke Applications. Notarisasi Apple belum tersedia; macOS mungkin menolak membuka versi uji ini.",
   " · Native preview · Ubuntu 24.04 · Extract and open": " · Versi uji · Ubuntu 24.04 · Ekstrak lalu buka",
   " · Native preview · macOS 13.3+ target · Not notarized": " · Versi uji · Target macOS 13.3+ · Belum dinotarisi Apple",
-  "New in Windows Beta.20: Browser, Audio Player and SoundPad automatically connect to an available mixer channel or create one when needed.": "Baru di Beta.20 Windows: Browser, Audio Player dan SoundPad otomatis tersambung ke channel mixer yang kosong atau membuat channel baru bila diperlukan.",
+  "Since Windows Beta.20, Browser, Audio Player and SoundPad automatically connect to an available mixer channel or create one when needed.": "Sejak Beta.20 Windows, Browser, Audio Player dan SoundPad otomatis tersambung ke channel mixer yang kosong atau membuat channel baru bila diperlukan.",
   "Android 9+ · Test version": "Android 9+ · Versi uji",
   "ArSonPlay: mix on your phone": "ArSonPlay: mixing langsung di HP",
   "Mix from your phone with its mic or a compatible USB sound card. Adjust the sound on the touchscreen, or play music in the built-in player.": "Mix langsung di HP pakai mikrofon bawaan atau sound card USB yang cocok. Atur suara lewat layar sentuh, atau putar musik di pemutar bawaan.",
