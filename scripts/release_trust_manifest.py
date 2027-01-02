@@ -27,7 +27,8 @@ NATIVE_PORT_SOURCES = {"v0.5.0-beta.14": "143f15feff70b3a5f2502fc5002f3ea939635e
                        "v0.5.0-beta.16": "9f619e1419e548d98a4c67534086774663fbe596",
                        "v0.5.0-beta.17": "4105366b03eb4f3070d473c81cc837e4d79c35d4",
                        "v0.5.0-beta.18": "e69d917573330e4532c0375e8d79beec0e539538",
-                       "v0.5.0-beta.19": "f84d8953051905c51b3686507a317512fe02f84f"}
+                       "v0.5.0-beta.19": "f84d8953051905c51b3686507a317512fe02f84f",
+                       "v0.5.0-beta.20": "e097954190fc27fc5e437200efc12c635c8e9d0a"}
 WEBVIEW_INVENTORY = "webview-full-fx-inventory.json"
 WEBVIEW_PHYSICAL_BASELINE = "30d588fc03f8e4fe86281c7fe5b8b7df8bb3bda6"
 UPDATE_LIMIT = 200 * 1024**2

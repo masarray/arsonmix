@@ -33,15 +33,19 @@ const NATIVE_BETA16_WINDOWS_DIGEST = 'sha256:1cb305762221574ac5d38d6b351a3e8d64d
 const NATIVE_BETA17_PORT_SHA = '4105366b03eb4f3070d473c81cc837e4d79c35d4';
 const NATIVE_BETA18_SHA = 'e69d917573330e4532c0375e8d79beec0e539538';
 const NATIVE_BETA19_SHA = 'f84d8953051905c51b3686507a317512fe02f84f';
+const NATIVE_BETA20_SHA = 'e097954190fc27fc5e437200efc12c635c8e9d0a';
 const NATIVE_BETA18_WINDOWS_DIGEST = 'sha256:f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f';
 const NATIVE_BETA19_WINDOWS_DIGEST = 'sha256:db43f944e24be6a0285aded4bcb2ea5fe15806eb853f484aaf314c96931770bc';
+const NATIVE_BETA20_WINDOWS_DIGEST = 'sha256:9170df7bf2026ad09a697aaa7b73db5cd0eb7d5b1aea46001e76f97de1f937d0';
 export function parsePublicPortCommand(body) {
   const beta17=/^\/arsonmix-publish (linux|macos) v0\.5\.0-beta\.17 ([0-9a-f]{40})(?: retry ([0-9a-f]{40}))?$/.exec(typeof body==='string'?body.trim():'');
   if(beta17) return beta17[2]===NATIVE_BETA17_PORT_SHA ? {platform:beta17[1],tag:'v0.5.0-beta.17',sha:beta17[2],branch:'main',nativeBeta17:true,...(beta17[3]?{retryOrchestrationSha:beta17[3]}:{})}:null;
   const beta18=/^\/arsonmix-publish (linux|macos) v0\.5\.0-beta\.18 ([0-9a-f]{40})(?: retry ([0-9a-f]{40}))?$/.exec(typeof body==='string'?body.trim():'');
   const beta19=/^\/arsonmix-publish (linux|macos) v0\.5\.0-beta\.19 ([0-9a-f]{40})(?: retry ([0-9a-f]{40}))?$/.exec(typeof body==='string'?body.trim():'');
+  const beta20=/^\/arsonmix-publish (linux|macos) v0\.5\.0-beta\.20 ([0-9a-f]{40})(?: retry ([0-9a-f]{40}))?$/.exec(typeof body==='string'?body.trim():'');
   if(beta18) return beta18[2]===NATIVE_BETA18_SHA ? {platform:beta18[1],tag:'v0.5.0-beta.18',sha:beta18[2],branch:'main',nativeBeta18:true,...(beta18[3]?{retryOrchestrationSha:beta18[3]}:{})}:null;
   if(beta19) return beta19[2]===NATIVE_BETA19_SHA ? {platform:beta19[1],tag:'v0.5.0-beta.19',sha:beta19[2],branch:'main',nativeBeta19:true,...(beta19[3]?{retryOrchestrationSha:beta19[3]}:{})}:null;
+  if(beta20) return beta20[2]===NATIVE_BETA20_SHA ? {platform:beta20[1],tag:'v0.5.0-beta.20',sha:beta20[2],branch:'main',nativeBeta20:true,...(beta20[3]?{retryOrchestrationSha:beta20[3]}:{})}:null;
   const beta16=/^\/arsonmix-publish (linux|macos) v0\.5\.0-beta\.16 ([0-9a-f]{40})(?: retry ([0-9a-f]{40}))?$/.exec(typeof body==='string'?body.trim():'');
   if(beta16) return beta16[2]===NATIVE_BETA16_SHA ? {platform:beta16[1],tag:'v0.5.0-beta.16',sha:beta16[2],branch:'main',nativeBeta16:true,...(beta16[3]?{retryOrchestrationSha:beta16[3]}:{})}:null;
   const beta=/^\/arsonmix-publish (linux|macos) v0\.5\.0-beta\.14 ([0-9a-f]{40})(?: retry ([0-9a-f]{40}))?$/.exec(typeof body==='string'?body.trim():'');
@@ -179,7 +183,7 @@ export async function portDispatch({event,api}) {
     if(cmd.retryOrchestrationSha&&main?.object?.sha!==cmd.retryOrchestrationSha)throw Error('PORT_RETRY_STALE_ORCHESTRATION_SHA');
     const ancestor=await api('/compare/'+cmd.sha+'...'+main?.object?.sha);
     if(!['ahead','identical'].includes(ancestor?.status)||ancestor?.behind_by!==0)throw Error('PORT_SOURCE_NOT_CANONICAL');
-  } else if(cmd.nativeBeta18||cmd.nativeBeta19){
+  } else if(cmd.nativeBeta18||cmd.nativeBeta19||cmd.nativeBeta20){
     const ref=await api('/git/ref/tags/'+cmd.tag);
     if(ref?.object?.type!=='commit'||ref?.object?.sha!==cmd.sha)throw Error('PORT_STALE_TAG');
     const main=await api('/git/ref/heads/main');
@@ -240,9 +244,9 @@ export async function portDispatch({event,api}) {
     if(!release?.assets?.some(a=>a.name?.endsWith('Windows-x64-Setup.exe')
                                     &&a.state==='uploaded' && (!cmd.nativeBeta16 || a.digest===NATIVE_BETA16_WINDOWS_DIGEST)))
       throw Error('PORT_WINDOWS_ASSET_MISSING');
-    if(cmd.nativeBeta18||cmd.nativeBeta19){
+    if(cmd.nativeBeta18||cmd.nativeBeta19||cmd.nativeBeta20){
       const required=['CORRESPONDING_SOURCE.json','INSTALLER_PROVENANCE.json','NATIVE_INSTALLER_MIGRATION.json','RELEASE_CUSTODY.json','SHA256SUMS.txt'];
-      if(!release.prerelease||release.assets.filter(a=>a.name==='ArSonMix-'+cmd.tag+'-Windows-x64-Setup.exe'&&a.state==='uploaded'&&a.digest===(cmd.nativeBeta19?NATIVE_BETA19_WINDOWS_DIGEST:NATIVE_BETA18_WINDOWS_DIGEST)).length!==1||required.some(name=>release.assets.filter(a=>a.name===name&&a.state==='uploaded'&&a.size>0&&/^sha256:[0-9a-f]{64}$/.test(a.digest)).length!==1))throw Error(cmd.nativeBeta19?'PORT_WINDOWS_BETA19_CUSTODY_MISSING':'PORT_WINDOWS_BETA18_CUSTODY_MISSING');
+      if(!release.prerelease||release.assets.filter(a=>a.name==='ArSonMix-'+cmd.tag+'-Windows-x64-Setup.exe'&&a.state==='uploaded'&&a.digest===(cmd.nativeBeta20?NATIVE_BETA20_WINDOWS_DIGEST:cmd.nativeBeta19?NATIVE_BETA19_WINDOWS_DIGEST:NATIVE_BETA18_WINDOWS_DIGEST)).length!==1||required.some(name=>release.assets.filter(a=>a.name===name&&a.state==='uploaded'&&a.size>0&&/^sha256:[0-9a-f]{64}$/.test(a.digest)).length!==1))throw Error(cmd.nativeBeta20?'PORT_WINDOWS_BETA20_CUSTODY_MISSING':cmd.nativeBeta19?'PORT_WINDOWS_BETA19_CUSTODY_MISSING':'PORT_WINDOWS_BETA18_CUSTODY_MISSING');
     }
     const osPrefix='ArSonMix-'+cmd.tag+(cmd.platform==='linux'?'-Linux-':'-macOS-');
     if(release.assets.some(a=>a.name?.startsWith(osPrefix)))
@@ -250,14 +254,14 @@ export async function portDispatch({event,api}) {
   }
   // Workflow run-name includes platform+SHA. Avoid repeats even if an owner
   // posts a differently worded request or Actions already started.
-  const workflow=cmd.nativeBeta19?'native-beta19-port-publish.yml':cmd.nativeBeta18?'native-beta18-port-publish.yml':cmd.nativeBeta17?'native-beta17-port-publish.yml':cmd.nativeBeta16?'native-beta16-port-publish.yml':cmd.nativeBeta14?'native-beta14-port-publish.yml':'crossplatform-native-qualification.yml';
+  const workflow=cmd.nativeBeta20?'native-beta20-port-publish.yml':cmd.nativeBeta19?'native-beta19-port-publish.yml':cmd.nativeBeta18?'native-beta18-port-publish.yml':cmd.nativeBeta17?'native-beta17-port-publish.yml':cmd.nativeBeta16?'native-beta16-port-publish.yml':cmd.nativeBeta14?'native-beta14-port-publish.yml':'crossplatform-native-qualification.yml';
   const path='/actions/workflows/'+workflow+'/runs'
     +'?event=workflow_dispatch&branch='+encodeURIComponent(cmd.branch)+'&per_page=100';
   const runs=(await api(path)).workflow_runs||[];
   // A qualification run is NOT a publication. Preserve reuse/anti-duplicate
   // within each mode while allowing one later publish from the same SHA.
   const runLabel='Port '+cmd.platform+' '+(publish?cmd.tag:'QUALIFY')+' ';
-  const previous=runs.filter(r=>cmd.nativeBeta19 ? r.display_title===`Beta19 native port ${cmd.platform} f84d8953` : cmd.nativeBeta18 ? r.display_title===`Beta18 native port ${cmd.platform} e69d9175` : cmd.nativeBeta17 ? r.display_title===`Beta17 native port ${cmd.platform} 4105366b` : cmd.nativeBeta16 ? r.display_title===`Beta16 native port ${cmd.platform} 9f619e14` : cmd.nativeBeta14 ? r.display_title===`Beta14 native port ${cmd.platform} 143f15fe` : (r.head_sha===cmd.sha && String(r.display_title||'').startsWith(runLabel)));
+  const previous=runs.filter(r=>cmd.nativeBeta20 ? r.display_title===`Beta20 native port ${cmd.platform} e0979541` : cmd.nativeBeta19 ? r.display_title===`Beta19 native port ${cmd.platform} f84d8953` : cmd.nativeBeta18 ? r.display_title===`Beta18 native port ${cmd.platform} e69d9175` : cmd.nativeBeta17 ? r.display_title===`Beta17 native port ${cmd.platform} 4105366b` : cmd.nativeBeta16 ? r.display_title===`Beta16 native port ${cmd.platform} 9f619e14` : cmd.nativeBeta14 ? r.display_title===`Beta14 native port ${cmd.platform} 143f15fe` : (r.head_sha===cmd.sha && String(r.display_title||'').startsWith(runLabel)));
   if(previous.some(r=>r.status!=='completed'))
     return {kind:'skipped',reason:'OS qualification already running',...cmd};
   if(previous.some(r=>r.conclusion==='success'))
@@ -267,7 +271,7 @@ export async function portDispatch({event,api}) {
     if(previous.some(r=>r.head_sha===cmd.retryOrchestrationSha))throw Error('PORT_RETRY_REQUIRES_CHANGED_ORCHESTRATION');
   }else if(previous.length)throw Error('PORT_FAILED_SAME_SHA_REQUIRES_FIX_NOT_RETRY');
   await api('/actions/workflows/'+workflow+'/dispatches','POST',
-    {ref:cmd.branch,inputs:(cmd.nativeBeta14||cmd.nativeBeta16||cmd.nativeBeta17||cmd.nativeBeta18||cmd.nativeBeta19)?{platform:cmd.platform,...(cmd.retryOrchestrationSha?{retry_orchestration_sha:cmd.retryOrchestrationSha}:{})}:{platform:cmd.platform,source_branch:cmd.branch,
+    {ref:cmd.branch,inputs:(cmd.nativeBeta14||cmd.nativeBeta16||cmd.nativeBeta17||cmd.nativeBeta18||cmd.nativeBeta19||cmd.nativeBeta20)?{platform:cmd.platform,...(cmd.retryOrchestrationSha?{retry_orchestration_sha:cmd.retryOrchestrationSha}:{})}:{platform:cmd.platform,source_branch:cmd.branch,
                              expected_sha:cmd.sha,release_tag:publish?cmd.tag:''}});
   return {kind:'dispatched',...cmd};
 }

@@ -151,8 +151,8 @@ def catalog(releases):
                 not SHA.fullmatch(release["target_commitish"])):
             continue
         native_only = tag == "v0.5.0-beta.17"
-        synced = tag in ("v0.5.0-beta.18", "v0.5.0-beta.19")
-        sync_source, sync_setup = (("f84d8953051905c51b3686507a317512fe02f84f", "sha256:db43f944e24be6a0285aded4bcb2ea5fe15806eb853f484aaf314c96931770bc") if tag == "v0.5.0-beta.19" else ("e69d917573330e4532c0375e8d79beec0e539538", "sha256:f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f"))
+        synced = tag in ("v0.5.0-beta.18", "v0.5.0-beta.19", "v0.5.0-beta.20")
+        sync_source, sync_setup = (("e097954190fc27fc5e437200efc12c635c8e9d0a", "sha256:9170df7bf2026ad09a697aaa7b73db5cd0eb7d5b1aea46001e76f97de1f937d0") if tag == "v0.5.0-beta.20" else ("f84d8953051905c51b3686507a317512fe02f84f", "sha256:db43f944e24be6a0285aded4bcb2ea5fe15806eb853f484aaf314c96931770bc") if tag == "v0.5.0-beta.19" else ("e69d917573330e4532c0375e8d79beec0e539538", "sha256:f616d9eba73d0399a98cad716a883a21af2569e32c6787fe96afa8e28675e62f"))
         if synced:
             setup = [a for a in assets if signed_asset(a, f"ArSonMix-{tag}-Windows-x64-Setup.exe", tag, binary=True)]
             if (release["target_commitish"] != sync_source or not release.get("prerelease") or
@@ -295,7 +295,7 @@ def hydrate_landing(html_source, verified):
                   "rc": " · Release candidate"}.get(tag.partition("-")[2].partition(".")[0], "")
                  if item["prerelease"] else "") +
                 (" · Extract ZIP, run Setup" if label == "Download installer ZIP" else ""))
-        if tag in ("v0.5.0-beta.14", "v0.5.0-beta.16", "v0.5.0-beta.17", "v0.5.0-beta.18", "v0.5.0-beta.19") and platform != "windows":
+        if tag in ("v0.5.0-beta.14", "v0.5.0-beta.16", "v0.5.0-beta.17", "v0.5.0-beta.18", "v0.5.0-beta.19", "v0.5.0-beta.20") and platform != "windows":
             note = tag + " · " + format(size / 1048576, ".1f") + " MB" + (
                 " · Native preview · Ubuntu 24.04 · Extract and open" if platform == "linux" else
                 " · Native preview · macOS 13.3+ target · Not notarized")
