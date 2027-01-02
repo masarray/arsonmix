@@ -2983,7 +2983,7 @@ private:
     int playerOutputPendingIndex_=-1; // only after explicit Choose output gesture
     struct PendingPlayerFirstSound {
         juce::File file;
-        std::uint64_t deviceEpoch,expiresAt;
+        std::uint64_t deviceEpoch,workspace,nextTry;
     };
     std::optional<PendingPlayerFirstSound> playerFirstSound_;
 
@@ -6179,8 +6179,7 @@ private:
 
     void fireNativeHotkey(const armix::hotkey::Mapping& mapping) {
         if(mapping.operation=="TRIGGER_SOUND_PAD") {
-            if(operatorOutputMuted_||deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||
-               engine_.isGraphSwitchPending())return;
+            if(operatorOutputMuted_)return;
             const auto request=soundPad_.hotkeyTriggerRequest(mapping.pad,++firedHotkeySerial_);
             if(request.isObject())handleSoundPad("soundPadTrigger",request);
             return;
@@ -7269,7 +7268,7 @@ private:
                 onAction(juce::var(args.release()));break;
             }
             if(a.target.param==P::soundPadTrigger){
-                if(a.target.actionId&&a.target.actionId<=decltype(soundPad_)::padCount&&engine_.soundPadCanTrigger()){
+                if(a.target.actionId&&a.target.actionId<=decltype(soundPad_)::padCount){
                     armix::hotkey::Mapping mapping;mapping.operation="TRIGGER_SOUND_PAD";
                     mapping.pad=static_cast<int>(a.target.actionId-1);fireNativeHotkey(mapping);
                 }
@@ -9711,7 +9710,7 @@ private:
 
     bool browserMediaPending_=false,browserMediaPlaybackRequested_=false;
     unsigned browserMediaAttempts_=0;
-    std::uint64_t browserMediaNextTick_=0;
+    std::uint64_t browserMediaNextTick_=0,browserMediaObservedFrames_=0,browserMediaObserveAt_=0;
     // A deliberate detach wins over auto-allocation for this mixer workspace.
     std::optional<std::uint64_t> browserManualDetachWorkspace_;
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
@@ -9840,11 +9839,34 @@ private:
         }
         serviceBrowserAdFilterAssistant();
 #endif
-        if(!browserMediaPending_)return;
         if(!browserHost_||!browserHost_->audioSessionActive()||
-           sessionLifecycleShuttingDown_||updaterProbeMode_){
-            browserMediaPending_=false;browserMediaPlaybackRequested_=false;return;
+           sessionLifecycleShuttingDown_||updaterProbeMode_||
+           !engine_.browserInput().presentationAudioActive()){
+            browserMediaObservedFrames_=engine_.browserInput().transferredFrames();
+            // A pending launch may precede broker attachment; keep the
+            // explicit intent until the host closes or cancels it.
+            if(!browserHost_||!browserHost_->audioSessionActive()||
+               sessionLifecycleShuttingDown_||updaterProbeMode_){
+                browserMediaPending_=false;browserMediaPlaybackRequested_=false;
+            }
+            return;
         }
+        // Route demand is level-triggered by real Browser PCM, not only
+        // by the one-shot navigation/first click. Reconcile on the existing
+        // CONTROL tick after device/session restore, even when the page
+        // auto-plays or the first graph publication was deferred.
+        const auto observedAt=static_cast<std::uint64_t>(monotonicMilliseconds());
+        if(observedAt>=browserMediaObserveAt_){
+            browserMediaObserveAt_=observedAt+250;
+            const auto frames=engine_.browserInput().transferredFrames();
+            if(frames>browserMediaObservedFrames_&&!engine_.browserInputChannel().value&&
+               browserManualDetachWorkspace_!=workspaceGeneration_&&!browserMediaPending_){
+                queueBrowserMedia(true);
+                diagnostics_.record("BROWSER_ROUTE_PCM_DEMAND","Browser PCM active without an assigned mixer input");
+            }
+            browserMediaObservedFrames_=frames;
+        }
+        if(!browserMediaPending_||browserManualDetachWorkspace_==workspaceGeneration_)return;
         // Explicit STOP cancels auto-arm, not input assignment. Do not carry
         // a Play gesture through a later device Apply or manual unmute.
         if(operatorOutputMuted_)browserMediaPlaybackRequested_=false;
@@ -9870,17 +9892,20 @@ private:
                     result.pcmRevision,workspaceGeneration_,now+10'000};
 #endif
             browserMediaPending_=false;
+            diagnostics_.record("BROWSER_ROUTE_ACCEPTED",juce::String(std::to_string(result.created.value)));
             if(std::exchange(browserMediaPlaybackRequested_,false)||startupBrowserFallbackCurrent()||vendorSafePlaybackCurrent())
                 requestAutomaticMain(false);
             emitApprovedNativeSnapshot();
             return;
         }
-        // Readiness is cheap and may change after a device reconnect.
-        // Limit failed graph publications; do not repeatedly rebuild PCM.
-        if(juce::String(result.error?result.error:"")!="MEDIA_ROUTE_NOT_READY"&&++browserMediaAttempts_>=3){
-            browserMediaPending_=false;browserMediaPlaybackRequested_=false;
-            emitNotice("Browser Audio could not attach to an empty channel. Select Browser Audio under IN to retry.",true);
-        }
+        // Never consume the only playback intent on a transient restore,
+        // graph or FX-owner failure. Bound expensive retries; keep the
+        // reason in diagnostics rather than telling novices to patch IN.
+        if(browserMediaAttempts_==0)
+            diagnostics_.record("BROWSER_ROUTE_DEFERRED",result.error?result.error:"Unknown route preparation failure");
+        browserMediaAttempts_=std::min(browserMediaAttempts_+1,4u);
+        if(juce::String(result.error?result.error:"")!="MEDIA_ROUTE_NOT_READY")
+            browserMediaNextTick_=now+(500u<<browserMediaAttempts_);
 #endif
     }
     void requestAutomaticMain(bool requireInput=true) {
@@ -17252,17 +17277,23 @@ private:
         const auto& pending=*playerFirstSound_;
         if(sessionLifecycleShuttingDown_||updaterProbeMode_||operatorOutputMuted_||
            pending.deviceEpoch!=engine_.dryRoutingLabEpoch()||
-           pending.expiresAt<=monotonicMilliseconds()||playerSelected_<0||
+           pending.workspace!=workspaceGeneration_||playerSelected_<0||
            playerSelected_>=static_cast<int>(playerLibrary_.size())||
            playerLibrary_[static_cast<std::size_t>(playerSelected_)]!=pending.file){
             playerFirstSound_.reset();
             return;
         }
-        if(!engine_.smartMediaRouteReadbackReady())return;
-        // Consume once. An explicit newer Play/Pause/Stop wins, and a new
-        // soundcard or song never inherits this pending Play.
+        const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
+        if(now<pending.nextTry||!engine_.smartMediaRouteReadbackReady())return;
+        // The same accepted song can still encounter a graph transition.
+        // Requeue on transient route failure without replaying a newer song.
+        const auto retry=pending;
         playerFirstSound_.reset();
         playSelectedMusic(false);
+        if(!playerError_.isEmpty()&&armix::mixer::smartMediaRouteRetryable(playerError_.toStdString())){
+            playerFirstSound_=retry;
+            playerFirstSound_->nextTry=now+1000;
+        }
     }
     void playSelectedMusic(bool deferFirstSound=true) {
         playerFirstSound_.reset();
@@ -17314,10 +17345,11 @@ private:
                 controls.cueIn,controls.cueOut);
             playerError_=error;
             if(deferFirstSound&&!hasCurrent&&!operatorOutputMuted_&&
-               error=="MEDIA_ROUTE_NOT_READY"&&engine_.directRouteAuthorized()){
+               armix::mixer::smartMediaRouteRetryable(error.toStdString())&&engine_.directRouteAuthorized()){
                 playerFirstSound_.emplace(PendingPlayerFirstSound{
                     playerLibrary_[static_cast<std::size_t>(playerSelected_)],
-                    engine_.dryRoutingLabEpoch(),monotonicMilliseconds()+3000});
+                    engine_.dryRoutingLabEpoch(),workspaceGeneration_,
+                    static_cast<std::uint64_t>(monotonicMilliseconds())+250});
             }
             if(error.isEmpty()) {
                 playerLoopCurrent_=false;
@@ -17834,17 +17866,78 @@ private:
         }
 #endif
     }
+    struct PendingSoundPadHit {juce::var args;std::uint64_t workspace,expires;};
+    std::array<std::optional<PendingSoundPadHit>,armix::soundpad::NativeSoundPadController::padCount> soundPadHits_{};
+    bool soundPadRouteDemand_=false;
+    std::uint64_t soundPadRouteNext_=0,soundPadRouteWorkspace_=0;
+    void queueSoundPadRoute(){
+        soundPadRouteDemand_=true;soundPadRouteWorkspace_=workspaceGeneration_;soundPadRouteNext_=0;
+    }
+    void acknowledgeSoundPadHit(const juce::String& id,bool ok,const juce::String& error){
+        auto ack=std::make_unique<juce::DynamicObject>();
+        ack->setProperty("requestId",id);ack->setProperty("ok",ok);
+        ack->setProperty("sequence",juce::String(std::to_string(ok?soundPad_.lastAdmittedSequence():0)));
+        if(!ok)ack->setProperty("error",error);
+        const juce::var receipt(ack.release());
+        if(soundPadSubscribed_&&browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSoundPadAck",receipt);
+#if JUCE_WEB_BROWSER
+        if(soundPadWindow_)soundPadWindow_->emit("arMixSoundPadAck",receipt);
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready())nativeSoundPadDetached_->panel.strip.ack(receipt);
+        if(nativeMixerHost_&&nativeMixerHost_->soundPadShowing())nativeMixerHost_->soundPadStrip()->ack(receipt);
+#endif
+    }
+    void cancelSoundPadHit(std::size_t pad,const juce::String& reason){
+        if(pad>=soundPadHits_.size()||!soundPadHits_[pad])return;
+        const auto id=soundPadHits_[pad]->args.getProperty("requestId","").toString();
+        soundPadHits_[pad].reset();
+        acknowledgeSoundPadHit(id,false,reason);
+    }
+    void serviceSoundPadHits(){
+        const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
+        for(std::size_t i=0;i<soundPadHits_.size();++i){
+            auto& hit=soundPadHits_[i];
+            if(!hit)continue;
+            if(operatorOutputMuted_||sessionLifecycleShuttingDown_||hit->workspace!=workspaceGeneration_||
+               now>=hit->expires||!soundPad_.validTriggerRequest(hit->args)){
+                cancelSoundPadHit(i,"SoundPad request expired or was cancelled");continue;
+            }
+            if(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||mixerSessionRecoveryPending_||
+               automaticDriverLifecycleBlocked()||engine_.isGraphSwitchPending())continue;
+            if(!engine_.soundPadCanTrigger()){
+                if(engine_.soundPadFaderState().channel&&!engine_.isMonitorEnabled()&&
+                   autoMainEpoch_!=engine_.dryRoutingLabEpoch())requestAutomaticMain(false);
+                continue;
+            }
+            const auto args=hit->args;hit.reset();
+            const auto ok=soundPad_.command("soundPadTrigger",args,true);
+            acknowledgeSoundPadHit(args.getProperty("requestId","").toString(),ok,soundPad_.lastError());
+        }
+    }
+    void serviceSoundPadRoute(){
+        if(!soundPadRouteDemand_)return;
+        if(sessionLifecycleShuttingDown_||updaterProbeMode_||operatorOutputMuted_||
+           soundPadRouteWorkspace_!=workspaceGeneration_){soundPadRouteDemand_=false;return;}
+        if(engine_.soundPadFaderState().channel){soundPadRouteDemand_=false;return;}
+        const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
+        if(now<soundPadRouteNext_||deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||
+           mixerSessionRecoveryPending_||automaticDriverLifecycleBlocked())return;
+        soundPadRouteNext_=now+1000;
+        if(engine_.prepareSoundPadRoute().isEmpty()){
+            soundPadRouteDemand_=false;emitApprovedNativeSnapshot();
+        }
+    }
     void handleSoundPad(const juce::String& action,const juce::var& args){
         if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
         if(action=="soundPadQuery"){
             soundPadSubscribed_=true;
             // Opening the performance strip is an explicit first-use request.
-            // Prepare its native channel before the first hit, only on the
-            // already authorized MAIN. Never arm/start a device or replay a pad.
-            if(!engine_.soundPadFaderState().channel&&!operatorOutputMuted_&&
-               !deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&
-               engine_.prepareSoundPadRoute().isEmpty())
-                emitApprovedNativeSnapshot();
+            // Prepare its native channel before the first hit. Opening the
+            // panel never arms/starts hardware or replays a pad.
+            if(!engine_.soundPadFaderState().channel&&!operatorOutputMuted_){
+                queueSoundPadRoute();serviceSoundPadRoute();
+            }
             publishSoundPad(true);return;
         }
         if(action=="soundPadUnsubscribe"){soundPadSubscribed_=false;return;}
@@ -17909,8 +18002,7 @@ private:
                        !safe->nativeShowBusy_&&!safe->studioBackupBusy_&&
                        !safe->engine_.soundPadCanTrigger()){
                         // Explicit sample load, never auto-play or arm outputs.
-                        if(safe->engine_.prepareSoundPadRoute().isEmpty())
-                            safe->emitApprovedNativeSnapshot();
+                        safe->queueSoundPadRoute();safe->serviceSoundPadRoute();
                     }
                     safe->publishSoundPad(true);
                     juce::MessageManager::callAsync([safe]{if(safe)safe->soundPadChooser_.reset();});
@@ -17928,28 +18020,34 @@ private:
             (void)soundPad_.command(action,args,allow);
             publishSoundPad(true);return;
         }
+        if(action=="soundPadStopAll")
+            for(std::size_t i=0;i<soundPadHits_.size();++i)cancelSoundPadHit(i,"SoundPad stopped");
+        if(action=="soundPadClear"||action=="soundPadStop"||action=="soundPadPlaybackStyle"||action=="soundPadLoop"){
+            const auto pad=args.getProperty("pad",-1);
+            if(pad.isInt()&&int(pad)>=0)cancelSoundPadHit(static_cast<std::size_t>(int(pad)),"SoundPad changed");
+        }
         if(action=="soundPadTrigger"){
             const auto id=args.getProperty("requestId","").toString();
             bool ok=false;
             if(id.startsWith("soundpad-trigger-")&&id.length()<=64&&!acceptedControlRequests_.contains(id)){
                 acceptedControlRequests_.add(id);
                 if(acceptedControlRequests_.size()>512)acceptedControlRequests_.remove(0);
-                const bool hadRoute=engine_.soundPadCanTrigger();
+                if(!operatorOutputMuted_&&soundPad_.validTriggerRequest(args)&&
+                   (!allow||!engine_.soundPadCanTrigger()||engine_.isGraphSwitchPending())){
+                    const auto pad=static_cast<std::size_t>(int(args.getProperty("pad",0)));
+                    cancelSoundPadHit(pad,"Replaced by a newer SoundPad hit");
+                    soundPadHits_[pad]=PendingSoundPadHit{args,workspaceGeneration_,
+                        static_cast<std::uint64_t>(monotonicMilliseconds())+3000};
+                    queueSoundPadRoute();serviceSoundPadRoute();
+                    // Only the explicit hit, not opening the panel or loading
+                    // a sample, may request playback on the verified MAIN.
+                    if(allow)requestAutomaticMain(false);
+                    serviceSoundPadHits();
+                    publishSoundPad();return;
+                }
                 ok=soundPad_.command(action,args,allow);
-                if(!hadRoute&&engine_.soundPadCanTrigger())emitApprovedNativeSnapshot();
             }
-            auto ack=std::make_unique<juce::DynamicObject>();ack->setProperty("requestId",id);
-            ack->setProperty("ok",ok);ack->setProperty("sequence",juce::String(std::to_string(ok?soundPad_.lastAdmittedSequence():0)));
-            if(!ok)ack->setProperty("error",soundPad_.lastError());
-            const juce::var receipt(ack.release());
-            if(soundPadSubscribed_&&browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSoundPadAck",receipt);
-#if JUCE_WEB_BROWSER
-            if(soundPadWindow_)soundPadWindow_->emit("arMixSoundPadAck",receipt);
-#endif
-#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-            if(nativeSoundPadDetached_&&nativeSoundPadDetached_->ready())nativeSoundPadDetached_->panel.strip.ack(receipt);
-            if(nativeMixerHost_&&nativeMixerHost_->soundPadShowing())nativeMixerHost_->soundPadStrip()->ack(receipt);
-#endif
+            acknowledgeSoundPadHit(id,ok,soundPad_.lastError());
         }else (void)soundPad_.command(action,args,allow);
         publishSoundPad();
     }
@@ -25322,6 +25420,8 @@ private:
 #endif
         serviceBrowserMediaIntent();
         servicePlayerFirstSound();
+        serviceSoundPadRoute();
+        serviceSoundPadHits();
         serviceSecondaryInventory();
         (void)persistSecondaryPreference();
         servicePhysicalLoopback();

@@ -631,3 +631,26 @@ test('Application IN coalesces overlapping list requests and rejects invalid sel
  assert.match(input,/if\(action=="applicationInputStop"\)[\s\S]*?applicationListRequest_.reset\(\);[\s\S]*?applicationChoiceLease_.clear\(\);/);
  assert.doesNotMatch(listing,/Refreshing available applications/);
 });
+
+
+test('Browser PCM demand recovers a missing input independently of the first click',()=>{
+  const service=main.split('void serviceBrowserMediaIntent(){')[1].split('void requestAutomaticMain(')[0];
+  assert.match(service,/presentationAudioActive\(\)/);
+  assert.match(service,/frames>browserMediaObservedFrames_&&!engine_\.browserInputChannel\(\)\.value&&[\s\S]*?browserManualDetachWorkspace_!=workspaceGeneration_&&!browserMediaPending_\)\{\s*queueBrowserMedia\(true\)/);
+  assert.match(service,/browserMediaAttempts_=std::min\(browserMediaAttempts_\+1,4u\)/);
+  assert.doesNotMatch(service,/Select Browser Audio under IN to retry/);
+  assert.match(service,/BROWSER_ROUTE_DEFERRED/);
+  assert.match(service,/BROWSER_ROUTE_ACCEPTED/);
+});
+test('all media sources share the dormant-first allocator; SoundPad hit waits for its exact route',()=>{
+  const router=read('src/LiveDryRoutingLab.h');
+  const allocator=router.split('NativeBusResult ensureSmartMediaSource')[1].split('NativeBusResult ensureNativePlayerA')[0];
+  assert.match(allocator,/!nativeStripDormant\(ep,rev,id\)/);
+  assert.match(allocator,/const auto staged=createNativeInputChannel\(ep,rev,rosterRev,name,\s*ProcessingFormat::stereo,false,\{\},0,false,true,valid\)/);
+  assert.match(allocator,/if\(staged.accepted\)\{[\s\S]*?return reply;/);
+  const hits=main.split('void serviceSoundPadHits()')[1].split('void serviceSoundPadRoute()')[0];
+  assert.match(hits,/hit->workspace!=workspaceGeneration_/);
+  assert.match(hits,/now>=hit->expires\|\|!soundPad_\.validTriggerRequest/);
+  assert.match(hits,/!engine_\.soundPadCanTrigger\(\)/);
+  assert.match(hits,/hit.reset\(\);[\s\S]*?soundPad_\.command\("soundPadTrigger",args,true\)/);
+});

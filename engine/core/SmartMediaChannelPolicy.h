@@ -1,7 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "DynamicPreparedMixerBlock.h"
+#include <string_view>
 namespace armix::mixer {
+// Transient CONTROL publication outcomes are retried by the source owner,
+// not by an audio callback or an unconditional driver restart.
+inline bool smartMediaRouteRetryable(std::string_view error) noexcept {
+    return error=="MEDIA_ROUTE_NOT_READY"||
+        error=="NATIVE_GRAPH_NOT_READY"||
+        error=="NATIVE_SOURCE_LIVE_CONTINUITY_UNAVAILABLE"||
+        error=="NATIVE_INPUT_PCM_COMMIT_REJECTED"||
+        error=="NATIVE_FX_LEASE_REJECTED"||
+        error=="CHANNEL_PCM_COMMIT_REJECTED"||
+        error=="SILENT_TRACK_CONTINUITY_NOT_VERIFIED";
+}
 // Pure CONTROL decision. No meter inference, no hardware selection, no
 // optimistic channel reservation. Caller commits against the same revision.
 struct SmartMediaChannelPlan {

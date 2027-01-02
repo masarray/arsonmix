@@ -114,6 +114,13 @@ public:
         request->setProperty("generation",decimal(pads_[static_cast<std::size_t>(pad)].generation));
         return juce::var(request.release());
     }
+    bool validTriggerRequest(const juce::var& request) const {
+        const auto pad=request.getProperty("pad",{});
+        if(!pad.isInt()||int(pad)<0||int(pad)>=int(padCount))return false;
+        const auto i=static_cast<std::size_t>(int(pad));
+        return ready(i)&&request.getProperty("epoch","").toString()==decimal(engine_.soundPadEpoch())&&
+            request.getProperty("generation","").toString()==decimal(pads_[i].generation);
+    }
     bool command(const juce::String& action,const juce::var& request,bool allowTrigger) {
         if(action=="soundPadFader"){
             const auto f=engine_.soundPadFaderState();
@@ -153,8 +160,7 @@ public:
         const auto i=static_cast<std::size_t>(static_cast<int>(raw));auto& p=pads_[i];
         if(action=="soundPadTrigger"){
             if(!allowTrigger){setError("Output stopped or mixer busy");return false;}
-            if(!ready(i)||request.getProperty("epoch","").toString()!=decimal(engine_.soundPadEpoch())||
-               request.getProperty("generation","").toString()!=decimal(p.generation)){
+            if(!validTriggerRequest(request)){
                 setError("Sample not ready");return false;
             }
             if(!engine_.soundPadCanTrigger()){

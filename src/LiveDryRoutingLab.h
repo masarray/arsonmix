@@ -2483,7 +2483,11 @@ public:
         if(!valid||!valid()||!channelIdPhysicalPcmActive()||!nativeAccepted_.fxOwners)return reply;
         const auto decision=planSmartMediaChannel(nativeAccepted_.graph.roster,nativeAccepted_.graph.request.sources,deck,
             [&](ChannelId id){
-                return logicalInputs_.assignedPort(id.value)||logicalOutputs_.assignedPort(id.value)||
+                // A visually empty strip can still own a running key or
+                // secondary dependency. Prefer a truly dormant source lane
+                // rather than repeatedly trying an inadmissible live join.
+                return (!outputsDisarmed&&!nativeStripDormant(ep,rev,id))||
+                    logicalInputs_.assignedPort(id.value)||logicalOutputs_.assignedPort(id.value)||
                     nativeAccepted_.fxOwners->insertCount(id)>0||nativeAccepted_.fxOwners->externalChannel()==id||
                     std::any_of(waitingAsioInputs_.begin(),waitingAsioInputs_.end(),[id](const auto& x){return x.id==id;})||
                     std::any_of(externalOutputAssignments_.begin(),externalOutputAssignments_.end(),[id](const auto& x){return x.channel==id;})||
@@ -2503,8 +2507,21 @@ public:
             return reply;
         }
         if(decision.action!=Action::create)return reply;
-        return createNativeInputChannel(ep,rev,rosterRev,deck==1?"MUSIC":deck==2?"Sound FX":"Browser",
-            ProcessingFormat::stereo,outputsDisarmed,{},deck,true,false,valid);
+        const char* name=deck==1?"MUSIC":deck==2?"Sound FX":"Browser";
+        if(outputsDisarmed)
+            return createNativeInputChannel(ep,rev,rosterRev,name,
+                ProcessingFormat::stereo,true,{},deck,true,false,valid);
+        // All usable inputs are occupied. Publish one dormant strip first,
+        // then let the same source intent attach after callback adoption.
+        // This is the existing continuity-preserving native add path: do
+        // not reset the microphone or MAIN FX history just to add media.
+        const auto staged=createNativeInputChannel(ep,rev,rosterRev,name,
+            ProcessingFormat::stereo,false,{},0,false,true,valid);
+        if(staged.accepted){
+            reply.pcmRevision=staged.pcmRevision;reply.rosterRevision=staged.rosterRevision;
+            return reply; // MEDIA_ROUTE_NOT_READY; next tick sees the free strip
+        }
+        return staged;
     }
 
     // CONTROL only: existing trusted MAIN + one owned PLAYER A channel.
