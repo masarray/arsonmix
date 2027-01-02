@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Compile and run isolated native core
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -pthread tests/midi_core_test.cpp -o "$RUNNER_TEMP/midi-core"
@@ -41,7 +41,7 @@ jobs:
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/midi_mixer_scalar_test.cpp -o "$RUNNER_TEMP/midi-scalar"
           "$RUNNER_TEMP/midi-scalar"
       - name: Checkout pinned JUCE headers (no app/module build)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: juce-framework/JUCE
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
@@ -80,7 +80,7 @@ jobs:
           if ! command -v google-chrome && ! command -v chromium && ! command -v google-chrome-stable; then python -m playwright install chromium; fi
           python tests/midi_manager_chromium_smoke.py
           python tests/midi_contextual_chromium_smoke.py
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ always() }}
         with:
           name: midi-ui-visual-evidence
@@ -100,7 +100,7 @@ jobs:
           import os
           Path(os.environ['RUNNER_TEMP'],'midi-fixture','ArSonMix-MIDI-UI-fixture.html').write_text(html)
           PY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: midi-ui-fixture-not-native
           path: ${{ runner.temp }}/midi-fixture/ArSonMix-MIDI-UI-fixture.html
@@ -109,8 +109,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: juce-framework/JUCE
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
