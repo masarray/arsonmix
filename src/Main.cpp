@@ -2984,6 +2984,7 @@ private:
     struct PendingPlayerFirstSound {
         juce::File file;
         std::uint64_t deviceEpoch,workspace,nextTry;
+        bool resumeCurrent=false; // maintain CURRENT even when NEXT is selected
     };
     std::optional<PendingPlayerFirstSound> playerFirstSound_;
 
@@ -17258,6 +17259,22 @@ private:
             });
     }
 
+    // Two explicit Play intents share one retry slot. A transport resume
+    // always owns CURRENT, never the highlighted NEXT song.
+    void deferPlayerFirstSound(int index,bool resumeCurrent) {
+        if(operatorOutputMuted_||index<0||index>=static_cast<int>(playerLibrary_.size())||
+           !armix::mixer::smartMediaRouteRetryable(playerError_.toStdString()))return;
+        playerFirstSound_.emplace(PendingPlayerFirstSound{
+            playerLibrary_[static_cast<std::size_t>(index)],
+            engine_.dryRoutingLabEpoch(),workspaceGeneration_,
+            static_cast<std::uint64_t>(monotonicMilliseconds())+250,resumeCurrent});
+    }
+    void playCurrentMusic(bool deferFirstSound=true) {
+        playerFirstSound_.reset();
+        playerError_=engine_.playerPlay();
+        if(playerError_.isEmpty())requestAutomaticMain(false);
+        else if(deferFirstSound)deferPlayerFirstSound(playerCurrent_,true);
+    }
     void playTransportMusic() {
         const auto phase=engine_.playerStatus().getProperty(
             "state","EMPTY").toString().toStdString();
@@ -17265,8 +17282,7 @@ private:
         // the actual deck; double-click / Next explicitly change song.
         if(armix::player::SetlistPolicy::resumeCurrentOnPlay(
                 phase,playerCurrent_)) {
-            playerError_=engine_.playerPlay();
-            if(playerError_.isEmpty())requestAutomaticMain(false);
+            playCurrentMusic();
             emitPlayerState();
             return;
         }
@@ -17275,21 +17291,24 @@ private:
     void servicePlayerFirstSound() {
         if(!playerFirstSound_)return;
         const auto& pending=*playerFirstSound_;
+        const int index=pending.resumeCurrent?playerCurrent_:playerSelected_;
         if(sessionLifecycleShuttingDown_||updaterProbeMode_||operatorOutputMuted_||
            pending.deviceEpoch!=engine_.dryRoutingLabEpoch()||
-           pending.workspace!=workspaceGeneration_||playerSelected_<0||
-           playerSelected_>=static_cast<int>(playerLibrary_.size())||
-           playerLibrary_[static_cast<std::size_t>(playerSelected_)]!=pending.file){
+           pending.workspace!=workspaceGeneration_||index<0||
+           index>=static_cast<int>(playerLibrary_.size())||
+           playerLibrary_[static_cast<std::size_t>(index)]!=pending.file){
             playerFirstSound_.reset();
             return;
         }
         const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
-        if(now<pending.nextTry||!engine_.smartMediaRouteReadbackReady())return;
+        if(now<pending.nextTry||deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||
+           automaticDriverLifecycleBlocked()||!engine_.smartMediaRouteReadbackReady())return;
         // The same accepted song can still encounter a graph transition.
         // Requeue on transient route failure without replaying a newer song.
         const auto retry=pending;
         playerFirstSound_.reset();
-        playSelectedMusic(false);
+        if(retry.resumeCurrent){playCurrentMusic(false);emitPlayerState(true);}
+        else playSelectedMusic(false);
         if(!playerError_.isEmpty()&&armix::mixer::smartMediaRouteRetryable(playerError_.toStdString())){
             playerFirstSound_=retry;
             playerFirstSound_->nextTry=now+1000;
@@ -17310,8 +17329,7 @@ private:
             "state","EMPTY").toString();
         if(playerCurrent_==playerSelected_ && phase!="ERROR" &&
            phase!="EMPTY") {
-            playerError_=engine_.playerPlay();
-            if(playerError_.isEmpty())requestAutomaticMain(false);
+            playCurrentMusic(deferFirstSound);
         } else {
             // Song-level KEY/TEMPO is installed before decoder generation
             // starts. Never transpose microphone input or alter ASIO clock.
@@ -17344,13 +17362,7 @@ private:
                 playerLibrary_[static_cast<std::size_t>(playerSelected_)],
                 controls.cueIn,controls.cueOut);
             playerError_=error;
-            if(deferFirstSound&&!hasCurrent&&!operatorOutputMuted_&&
-               armix::mixer::smartMediaRouteRetryable(error.toStdString())&&engine_.directRouteAuthorized()){
-                playerFirstSound_.emplace(PendingPlayerFirstSound{
-                    playerLibrary_[static_cast<std::size_t>(playerSelected_)],
-                    engine_.dryRoutingLabEpoch(),workspaceGeneration_,
-                    static_cast<std::uint64_t>(monotonicMilliseconds())+250});
-            }
+            if(deferFirstSound&&!hasCurrent)deferPlayerFirstSound(playerSelected_,false);
             if(error.isEmpty()) {
                 playerLoopCurrent_=false;
                 playerPendingIndex_=-1;
@@ -17365,7 +17377,8 @@ private:
         emitPlayerState(true);
     }
     void playNextMusic(bool automatic=false) {
-        if(playerPendingIndex_>=0)return;
+        if(playerPendingIndex_>=0||(automatic&&playerFirstSound_))return;
+        playerFirstSound_.reset(); // explicit NEXT supersedes deferred Play
         playerAutomaticPending_=false;
         // Next is a deliberate escape from rehearsal looping.
         playerLoopCurrent_=false;
@@ -18936,7 +18949,10 @@ private:
         if(action=="playerSelect" || action=="playerPlayNow") {
             const int i=static_cast<int>(value);
             if(i>=0 && i<static_cast<int>(playerLibrary_.size())) {
-                if(i!=playerSelected_)playerOutputPendingIndex_=-1;
+                if(i!=playerSelected_){
+                    playerOutputPendingIndex_=-1;
+                    if(playerFirstSound_&&!playerFirstSound_->resumeCurrent)playerFirstSound_.reset();
+                }
                 if(i!=playerSelected_ || action=="playerPlayNow")
                     playerAutoAdvanceGate_.rearm();
                 playerSelected_=i;
