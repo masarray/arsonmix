@@ -3384,12 +3384,12 @@ public:
         }
         const auto ep=dryRoutingLab_.epoch(),rev=dryRoutingLab_.renderedNativeRevision();
         const auto disarmed=allOutputsDisarmed();
-        // Browser input assignment is not hardware output authorization.
-        // Keep observed hardware for a live join; a disarmed Browser join
-        // can use the accepted graph without passing the MAIN arm policy.
+        // Internal source assignment is not hardware output authorization.
+        // A disarmed graph can prepare Browser, Player or SoundPad before
+        // the separate verified MAIN arm; a live join keeps callback proof.
         if(!rev||!dormantAdditionReady(ep,rev)||
-           ((!browserSource||!disarmed)&&!verifiedMainPlaybackObserved())||
-           (!browserSource&&liveOutputArmFault(false).isNotEmpty()))return rejected;
+           (!disarmed&&!verifiedMainPlaybackObserved())||
+           (!browserSource&&!disarmed&&liveOutputArmFault(false).isNotEmpty()))return rejected;
         const auto ticket=secondaryOutput_.captureProducerTicket();
         const auto valid=[this,ep,rev,disarmed,ticket]{
             return dormantAdditionReady(ep,rev)&&disarmed==allOutputsDisarmed()&&
@@ -3414,25 +3414,23 @@ public:
             !routeReconfiguring_.load(std::memory_order_acquire) &&
             diagnosticRoute_.load(std::memory_order_acquire)==armix::diagnostics::Route::normal;
     }
-    // Explicit first-use route creation on CONTROL. Existing assignments are never
-    // overwritten, and output authorization remains with the existing mixer.
+    // First-use route creation on CONTROL, including a disarmed graph.
+    // Existing assignments are never overwritten; output arm is separate.
     juce::String prepareSoundPadRoute() {
         if(soundPadCanTrigger())return {};
         if(!attached_||soundPadRate()<=0||independent_.active()||!directFence_.permitted()||
-           !isMonitorEnabled()||masterMute_.load(std::memory_order_acquire)||
+           masterMute_.load(std::memory_order_acquire)||
            routeReconfiguring_.load(std::memory_order_acquire)||handoff_.busy()||
            fxMovePhase_.load(std::memory_order_acquire)!=0||
            diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)
-            return "SoundPad requires an already active verified MAIN";
-        if(!dryRoutingLab_.channelIdPhysicalPcmActive()||liveOutputArmFault(false).isNotEmpty())
-            return "Native MAIN routing is not ready";
-        if(dryRoutingLab_.nativePlayerSource(soundPadDeckId).value)return "Check SoundPad routing";
+            return "MEDIA_ROUTE_NOT_READY";
+        if(dryRoutingLab_.nativePlayerSource(soundPadDeckId).value)return {};
         // Same trusted internal-source publication as the existing Music
         // Player; the physical MAIN and MON/STREAM bindings are unchanged.
         // Do not use the physical-input edit gate, which rejects armed STREAM.
         const auto result=prepareSmartMediaRoute(soundPadDeckId);
         if(!result.accepted)return juce::String(result.error?result.error:"SoundPad route rejected");
-        return soundPadCanTrigger()?juce::String{}:juce::String("SoundPad route not ready; retry");
+        return {}; // assignment accepted; actual trigger still requires an armed output
     }
     auto soundPadFaderState()const noexcept{
         return dryRoutingLab_.soundPadFaderState(pflOutputAllowed(),pflSecondaryTicket());
@@ -3482,7 +3480,7 @@ public:
                armix::diagnostics::Route::normal ||
            handoff_.busy() || fxMovePhase_.load(std::memory_order_acquire)!=0 ||
            masterMute_.load(std::memory_order_acquire))
-            return "Choose a verified MAIN output; the music and mixer are preserved";
+            return "MEDIA_ROUTE_NOT_READY";
         // Reuse the existing accepted assignment, or allocate a free stereo
         // input on the verified graph. No user PATCH prerequisite.
         const auto result=prepareSmartMediaRoute(1);

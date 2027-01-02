@@ -105,8 +105,8 @@ test('Browser and Player share silent graph admission before native callback rea
   assert.ok(prepare.indexOf('admitChannelIdFromAcceptedM4')<prepare.indexOf('renderedNativeRevision'));
   // An audible join still requires hardware readback. A disarmed Browser
   // input can be prepared before MAIN arm preflight; Player still needs it.
-  assert.match(prepare,/\(\(!browserSource\|\|!disarmed\)&&!verifiedMainPlaybackObserved\(\)\)/);
-  assert.match(prepare,/\(!browserSource&&liveOutputArmFault\(false\)\.isNotEmpty\(\)\)/);
+  assert.match(prepare,/\(!disarmed&&!verifiedMainPlaybackObserved\(\)\)/);
+  assert.match(prepare,/\(!browserSource&&!disarmed&&liveOutputArmFault\(false\)\.isNotEmpty\(\)\)/);
   const arm=main.split('void serviceAutomaticMain()')[1].split('void serviceBrowserMediaIntent()')[0];
   assert.match(arm,/!engine_\.verifiedMainPlaybackObserved\(\)/);
   assert.match(arm,/const auto fault=engine_\.liveOutputArmFault\(requireInput\);[\s\S]*?if\(fault\.isNotEmpty\(\)\)\s*\{[\s\S]*?return;[\s\S]*?engine_\.setMonitorEnabled\(true\)/);
@@ -117,14 +117,16 @@ test('Browser and Player share silent graph admission before native callback rea
   assert.match(main,/prepareSmartMediaRoute\(armix::browser::sourceId\)/);
 });
 
-test('first Play waits for the same hardware and song, only once',()=>{
+test('first Play persists until the same hardware and song can be routed, then plays once',()=>{
   const retry=main.split('void servicePlayerFirstSound()')[1].split('void playNextMusic')[0];
   for(const contract of [
     /pending\.deviceEpoch!=engine_\.dryRoutingLabEpoch\(\)/,
-    /pending\.expiresAt<=monotonicMilliseconds\(\)/,
+    /pending\.workspace!=workspaceGeneration_/,
+    /now<pending\.nextTry/,
     /playerLibrary_\[static_cast<std::size_t>\(playerSelected_\)\]!=pending\.file/,
     /operatorOutputMuted_/,
-    /if\(!engine_\.smartMediaRouteReadbackReady\(\)\)return;\s*[\s\S]*?playerFirstSound_\.reset\(\);\s*playSelectedMusic\(false\)/,
+    /!engine_\.smartMediaRouteReadbackReady\(\)\)return;[\s\S]*?playerFirstSound_\.reset\(\);\s*playSelectedMusic\(false\)/,
+    /smartMediaRouteRetryable\(playerError_\.toStdString\(\)\)[\s\S]*?playerFirstSound_=retry;/,
     /deferFirstSound&&!hasCurrent&&!operatorOutputMuted_/,
   ])assert.match(retry,contract);
   for(const action of ['playerStop','playerPause'])

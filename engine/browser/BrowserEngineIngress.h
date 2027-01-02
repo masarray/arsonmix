@@ -95,6 +95,12 @@ public:
         return false;
     }
     std::uint64_t transferredFrames()const noexcept{return transferred_.load(std::memory_order_relaxed);}
+    // CONTROL observes actual admitted PCM without taking the receiver mutex.
+    // A muted/closed presentation must never manufacture a new route intent.
+    bool presentationAudioActive()const noexcept {
+        return connected_.load(std::memory_order_acquire)&&
+            !(presentation_.load(std::memory_order_acquire)&1u);
+    }
     struct Diagnostic {
         device::AdaptiveClockBridge::Status fifo;
         std::uint64_t transferred=0,ipcDropped=0,maxPumpGapUs=0;

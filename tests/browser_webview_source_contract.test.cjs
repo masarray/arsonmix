@@ -140,7 +140,7 @@ test("Browser startup requests MAIN only on playback or a verified startup fallb
  assert.match(app,/const bool startupMedia=startupBrowserFallbackCurrent\(\)&&engine_.browserInputChannel\(\).value;/);
  assert.match(app,/error=="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins"&&\s*engine_.verifiedColdAsioMediaStarter\(\)/);
  assert.match(service,/if\(!mixerSessionStartupInspected_/);
- assert.match(engine,/\(!browserSource&&liveOutputArmFault\(false\)\.isNotEmpty\(\)\)/);
+ assert.match(engine,/\(!browserSource&&!disarmed&&liveOutputArmFault\(false\)\.isNotEmpty\(\)\)/);
  assert.match(read("web/approved-native-bridge.js"),/label:"Browser Audio",mode:"BROWSER"/);
 });
 
