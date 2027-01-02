@@ -117,20 +117,34 @@ test('Browser and Player share silent graph admission before native callback rea
   assert.match(main,/prepareSmartMediaRoute\(armix::browser::sourceId\)/);
 });
 
-test('first Play persists until the same hardware and song can be routed, then plays once',()=>{
+test('first Play and CURRENT resume persist through transient route admission',()=>{
+  const engine=read('src/LiveAudioEngine.h');
   const retry=main.split('void servicePlayerFirstSound()')[1].split('void playNextMusic')[0];
+  const current=main.split('void playCurrentMusic(')[1].split('void playTransportMusic()')[0];
+  const transport=main.split('void playTransportMusic()')[1].split('void servicePlayerFirstSound()')[0];
+  assert.match(current,/engine_\.playerPlay\(\)[\s\S]*?else if\(deferFirstSound\)deferPlayerFirstSound\(playerCurrent_,true\)/);
+  assert.match(transport,/resumeCurrentOnPlay[\s\S]*?playCurrentMusic\(\)/);
   for(const contract of [
     /pending\.deviceEpoch!=engine_\.dryRoutingLabEpoch\(\)/,
     /pending\.workspace!=workspaceGeneration_/,
     /now<pending\.nextTry/,
-    /playerLibrary_\[static_cast<std::size_t>\(playerSelected_\)\]!=pending\.file/,
+    /pending\.resumeCurrent\?playerCurrent_:playerSelected_/,
+    /playerLibrary_\[static_cast<std::size_t>\(index\)\]!=pending\.file/,
     /operatorOutputMuted_/,
-    /!engine_\.smartMediaRouteReadbackReady\(\)\)return;[\s\S]*?playerFirstSound_\.reset\(\);\s*playSelectedMusic\(false\)/,
+    /!engine_\.smartMediaRouteReadbackReady\(\)\)return;[\s\S]*?playerFirstSound_\.reset\(\);[\s\S]*?if\(retry\.resumeCurrent\)\{playCurrentMusic\(false\);[\s\S]*?else playSelectedMusic\(false\)/,
     /smartMediaRouteRetryable\(playerError_\.toStdString\(\)\)[\s\S]*?playerFirstSound_=retry;/,
-    /deferFirstSound&&!hasCurrent&&!operatorOutputMuted_/,
+    /deferFirstSound&&!hasCurrent\)deferPlayerFirstSound\(playerSelected_,false\)/,
   ])assert.match(retry,contract);
+  const admit=engine.split('bool smartMediaRouteReadbackReady()')[1].split('LiveDryRoutingLab::NativeBusResult prepareSmartMediaRoute')[0];
+  assert.match(admit,/!dryRoutingLab_\.channelIdPhysicalPcmActive\(\)\)return allOutputsDisarmed\(\)&&dryRoutingLab_\.ready\(\)/);
+  assert.doesNotMatch(admit,/liveOutputArmFault|setMonitorEnabled|setOutputMuted/);
+  const play=engine.split('juce::String playerPlay()')[1].split('bool setPlayerPitchTempo')[0];
+  assert.match(play,/!smartMediaRouteReadbackReady\(\)\)return "MEDIA_ROUTE_NOT_READY"/);
+  assert.match(play,/liveOutputArmFault\(false\)\.isNotEmpty\(\)/);
   for(const action of ['playerStop','playerPause'])
     assert.ok(main.includes('if(action=="'+action+'") {\n            playerFirstSound_.reset();'));
+  assert.match(main,/if\(playerPendingIndex_>=0\|\|\(automatic&&playerFirstSound_\)\)return;\s*playerFirstSound_\.reset\(\)/);
+  assert.match(main,/if\(playerFirstSound_&&!playerFirstSound_->resumeCurrent\)playerFirstSound_\.reset\(\)/);
 });
 
 test("ASIO artwork is optional, registered locally and never opens a driver",()=>{
