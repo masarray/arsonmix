@@ -3352,10 +3352,17 @@ public:
     }
     // Shared media first-sound admission: same verified MAIN, no device reopen.
     // Actual automatic MAIN activation stays in the existing host coordinator.
-    bool smartMediaRouteReadbackReady() {
+    bool smartMediaRouteReadbackReady() const noexcept {
+        // Retry admission is deliberately weaker than playback admission.
+        // The same CONTROL operation must be allowed to create the initial
+        // native graph, even when resume arrived before its first callback.
+        if(driverReadbackBlocked_||!attached_||!directFence_.permitted()||independent_.active()||
+           masterMute_.load(std::memory_order_acquire)||routeReconfiguring_.load(std::memory_order_acquire)||
+           handoff_.busy()||fxMovePhase_.load(std::memory_order_acquire)!=0||
+           diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)return false;
+        if(!dryRoutingLab_.channelIdPhysicalPcmActive())return allOutputsDisarmed()&&dryRoutingLab_.ready();
         const auto ep=dryRoutingLab_.epoch(),rev=dryRoutingLab_.renderedNativeRevision();
-        return rev&&dormantAdditionReady(ep,rev)&&verifiedMainPlaybackObserved()&&
-            !masterMute_.load(std::memory_order_acquire)&&liveOutputArmFault(false).isEmpty();
+        return rev&&dormantAdditionReady(ep,rev)&&(allOutputsDisarmed()||verifiedMainPlaybackObserved());
     }
     LiveDryRoutingLab::NativeBusResult prepareSmartMediaRoute(std::uint64_t deck) {
         LiveDryRoutingLab::NativeBusResult rejected;rejected.error="MEDIA_ROUTE_NOT_READY";
@@ -3505,12 +3512,12 @@ public:
         // the user-selected song to the newly VERIFIED device epoch.
         // Device reopen by itself never starts music or unmutes a port.
         if((playerBoundEpoch_!=dryRoutingLab_.epoch() ||
+            !dryRoutingLab_.channelIdPhysicalPcmActive() ||
             dryRoutingLab_.nativePlayerSource()!=playerChannelId_) &&
            playerFile_!=juce::File{})
             return loadPlayerMusic(playerFile_,playerCueIn_,playerCueOut_);
-        if(!playerChannelId_.value || !directFence_.permitted() ||
-           !dryRoutingLab_.channelIdPhysicalPcmActive() ||
-           masterMute_.load(std::memory_order_acquire) ||
+        if(!smartMediaRouteReadbackReady())return "MEDIA_ROUTE_NOT_READY";
+        if(!playerChannelId_.value || !dryRoutingLab_.channelIdPhysicalPcmActive() ||
            liveOutputArmFault(false).isNotEmpty())
             return "Choose a verified MAIN output; player remains ready";
         playerDeck_.play();
